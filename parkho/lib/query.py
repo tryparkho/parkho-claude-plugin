@@ -269,17 +269,34 @@ def cmd_opportunities(conn, a) -> None:
     rows = conn.execute(f"SELECT o.*, d.decision FROM opportunity o LEFT JOIN decision d USING (opportunity_key) "
                         f"{'WHERE ' + ' AND '.join(where) if where else ''} "
                         "ORDER BY o.qualifies DESC, o.runs DESC, o.occurrences DESC", args).fetchall()
-    print(f"{'#':>2} {'status':<18} {'fix':<14} {'signal':<21} {'runs':>4} {'sess':>4} {'days':>4} {'times':>5}  "
-          "key · what code saw")
+    print(f"{'#':>2} {'status':<18} {'fix':<14} {'signal':<21} {'repo':<18} {'runs':>4} {'sess':>4} {'days':>4} "
+          f"{'times':>5}  key · what code saw")
     for i, o in enumerate(rows, 1):
         decided = f" [{o['decision']}]" if o["decision"] else ""
-        print(f"{i:>2} {o['status']:<18} {o['fix_type']:<14} {o['signal']:<21} {o['runs']:>4} {o['sessions']:>4} "
-              f"{o['days']:>4} {o['occurrences']:>5}  {o['opportunity_key']}{decided} · {one_line(o['summary'], a.width - 90)}")
+        print(f"{i:>2} {o['status']:<18} {o['fix_type']:<14} {o['signal']:<21} {repo_of(conn, o)[:18]:<18} {o['runs']:>4} "
+              f"{o['sessions']:>4} {o['days']:>4} {o['occurrences']:>5}  {o['opportunity_key']}{decided} · "
+              f"{one_line(o['summary'], a.width - 109)}")
         if o["qualifies"]:  # enough to show the row without opening it
             print(f"{'':>6}saw    {one_line(o['summary'], 400)}")
             print(f"{'':>6}fix    {o['fix']} · {where_of(conn, o)}")
             for m in json.loads(o["also"]) if o["also"] else []:
                 print(f"{'':>6}also   {m['key']} · {one_line(m['summary'], 200)}")
+
+
+def repos_of(conn, o) -> list[str]:
+    """The repositories a row's runs happened in (runs outside any repository leave none)."""
+    keys = json.loads(o["run_keys"])
+    return sorted({r[0] for r in conn.execute(
+        f"SELECT DISTINCT repo FROM run WHERE repo IS NOT NULL AND run_key IN ({', '.join('?' * len(keys))})", keys)})
+
+
+def repo_of(conn, o) -> str:
+    """The repository a row's fix belongs to: its folder name; "global" when the fix goes in your own ~/.claude
+    because the row was seen in more than one repository; "-" when its runs were in no repository."""
+    if o["scope"] == "repo":
+        return Path(o["repo"]).name if o["repo"] else "-"
+    repos = repos_of(conn, o)
+    return Path(repos[0]).name if len(repos) == 1 else ("global" if repos else "-")
 
 
 def where_of(conn, o) -> str:
@@ -288,9 +305,7 @@ def where_of(conn, o) -> str:
         return f"workflow {o['workflow_key']}"
     if o["scope"] == "repo":
         return f"repo {Path(o['repo']).name} ({o['repo']})" if o["repo"] else "repo unknown"
-    keys = json.loads(o["run_keys"])
-    repos = sorted({r[0] for r in conn.execute(
-        f"SELECT DISTINCT repo FROM run WHERE repo IS NOT NULL AND run_key IN ({', '.join('?' * len(keys))})", keys)})
+    repos = repos_of(conn, o)
     return f"global: seen in {', '.join(Path(r).name for r in repos)}" if repos else "global"
 
 

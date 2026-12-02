@@ -17,13 +17,19 @@ If a tool returns an error, stop: show the error in one line, and what it says t
 ## Steps
 
 1. **Refresh.** Call `refresh`. The first time it reads the whole history and can take a few minutes; say so once, then wait for it. Done when it returns.
-2. **List.** Call `opportunities` with no filters. Rows that qualify come first, and each one carries three more lines: `saw` (what code saw, in full), `fix` (the cheapest fix and where it goes) and, when present, `also` (rows merged into it because they share its runs and cause). Keep each row's `#` exactly as printed: `/parkho:apply-fix <#>` resolves numbers from this same listing. Done when you hold every qualifying row.
-3. **Show the list.** One item per qualifying row, in listed order:
+2. **List.** Call `opportunities` with no filters. Each row names its `repo`: the repository the fix belongs to, `global` when it goes in the user's own `~/.claude` because it was seen in several repositories, or `-` when its runs were in none. Rows that qualify come first, and each one carries three more lines: `saw` (what code saw, in full), `fix` (the cheapest fix and where it goes) and, when present, `also` (rows merged into it because they share its runs and cause). Keep each row's `#` exactly as printed: `/parkho:apply-fix <#>` resolves numbers from this same listing. Done when you hold every qualifying row.
+3. **Show the list** as a table, one row per qualifying row, in listed order:
 
-   ```
-   #2  Subagents keep getting refused when they run git inside their worktrees
-       4 runs in 4 sessions over 4 days, 143 times · cheapest fix: a CLAUDE.md line, global (api, web)
-   ```
+   | # | What keeps happening | Repo | How often | Cheapest fix |
+   |---|---|---|---|---|
+   | 2 | Subagents keep getting refused when they run git inside their worktrees | Global (api, web) | 4 runs · 4 sessions · 4 days · 143 times | A CLAUDE.md line |
+   | 6 | Edits to `.env.example` are blocked by a deny rule | web | 2 runs · 2 sessions · 2 days · 26 times | A CLAUDE.md line |
 
-   Line one: the `#` and what keeps happening, said in the user's terms (their request, the error, the step they do by hand), from `saw`. Line two: runs, sessions, days and times from the row, then the cheapest fix and where it goes, from `fix`. When a row has `also`, end line one with what that row adds, in a few words. Keep names and numbers as the row gives them and add nothing it does not say: whether the setup already covers a row, and what the runs show, is for `/parkho:apply-fix`. Below the list, one line: how many more are "Too early to tell" (seen, not yet often enough).
+   - **#**: exactly as printed.
+   - **What keeps happening**: from `saw`, said in the user's terms (their request, the error, the step they do by hand). When a row has `also`, end with what that row adds, in a few words.
+   - **Repo**: the row's `repo`. For `global`, write Global and, in brackets, the repositories `fix` names after "seen in". For `-`, write "no repo".
+   - **How often**: runs, sessions, days and times from the row.
+   - **Cheapest fix**: from `fix`, without where it goes; the Repo column carries that.
+
+   Keep names and numbers as the row gives them and add nothing it does not say: whether the setup already covers a row, and what the runs show, is for `/parkho:apply-fix`. Below the table, one line: how many more are "Too early to tell" (seen, not yet often enough).
 4. **Close** with one line: `Run /parkho:apply-fix <number> to draft and apply one.` When nothing qualifies, say how many are still gathering evidence and that the store fills as the user keeps working.
