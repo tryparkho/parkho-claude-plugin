@@ -1,0 +1,11 @@
+{
+  "description": "Keeps the Parkho store current: the first session after install builds it from your history, later sessions add what is new. Runs in the background; no session waits.",
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/digest.py"], "timeout": 30 } ] }
+    ],
+    "SessionEnd": [
+      { "hooks": [ { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/digest.py"], "timeout": 30 } ] }
+    ]
+  }
+}

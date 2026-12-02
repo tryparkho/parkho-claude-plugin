@@ -1,0 +1,15 @@
+{
+  "name": "parkho",
+  "owner": {
+    "name": "Parkho",
+    "url": "https://github.com/tryparkho"
+  },
+  "description": "Parkho plugins for Claude Code.",
+  "plugins": [
+    {
+      "name": "parkho",
+      "source": "./parkho",
+      "description": "Finds repeated work and struggle in your Claude Code history and applies the cheapest fix."
+    }
+  ]
+}

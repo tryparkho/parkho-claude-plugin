@@ -1,0 +1,606 @@
+"""Opportunities beyond skills, found by code only (part of L6).
+
+Each detector looks for one kind of repeated work or repeated trouble across runs and names the cheapest fix
+that would remove it. No transcript text is read here: detectors use L2 facts (command templates, hosts,
+paths, error templates, fingerprints, permission decisions) and L5 runs.
+
+| fix_type      | signal               | what code sees                                                              |
+|---------------|----------------------|-----------------------------------------------------------------------------|
+| script        | same_commands        | the same sequence of distinctive commands (values ignored) in several runs |
+| slash_command | same_request         | near-identical requests typed in several runs                               |
+| hook          | after_edit           | the same command run after edits in most runs that edit files in a repo     |
+| claude_md     | early_read           | the same file read at the start of several runs                             |
+| claude_md     | recurring_error      | the same error in several sessions (one global row when in two repos)       |
+| claude_md     | repeated_instruction | a similar short instruction typed in several sessions                       |
+| claude_md     | blocked_repeatedly   | calls blocked by deny rules that guard one thing, or by the classifier      |
+| permission    | you_approved         | the same kind of call approved by you again and again                       |
+| mcp_server    | external_host        | the agent reaches the same external service in several runs                 |
+| mcp_server    | pasted_content       | you paste content into requests in several runs                             |
+| subagent      | same_delegation      | the same task handed to the same kind of subagent in several runs           |
+| skill         | help_chain           | the agent probes the same program's --help in several sessions              |
+| skill         | struggle             | a workflow that qualifies on the struggle route                             |
+| skill_edit    | skill_struggles      | a workflow that already has a skill, yet struggles in most runs             |
+
+A blocked call never becomes a proposal to loosen the rule that blocked it; it becomes a CLAUDE.md line that
+tells the agent the allowed way. Blocked calls are grouped by the deny rule that blocked them (read from the
+settings files as they are now), so one rule hit through grep, cat and git diff is one row. Thresholds are starting
+values, not validated cut-offs.
+
+Rows that share one cause become one row, so each row can be read on its own without opening its runs: a recurring
+error that sits in most struggling runs of a workflow is that workflow's struggle (merge_shared_causes).
+"""
+from __future__ import annotations
+
+import fnmatch
+import hashlib
+import json
+import os
+import re
+from collections import Counter, defaultdict
+from itertools import combinations
+from pathlib import Path
+
+from extract import SHELL_WORDS, similarity
+from rollup import CHECKS, FOLLOW_UP_MAX_WORDS, GENERIC_COMMANDS, UnionFind
+from turns import parse_ts
+
+# signal: (min runs, min days, min sessions, min occurrences)
+RULES = {
+    "same_commands": (3, 2, 1, 0),
+    "same_request": (3, 2, 1, 0),
+    "after_edit": (3, 2, 1, 0),
+    "early_read": (3, 2, 1, 0),
+    "recurring_error": (2, 1, 2, 0),
+    "repeated_instruction": (2, 1, 2, 0),
+    "blocked_repeatedly": (2, 1, 2, 0),
+    "you_approved": (1, 1, 2, 3),
+    "external_host": (3, 2, 1, 0),
+    "pasted_content": (3, 2, 1, 0),
+    "same_delegation": (3, 2, 1, 0),
+    "help_chain": (2, 1, 2, 0),
+    "struggle": (3, 2, 1, 0),
+    "skill_struggles": (3, 2, 1, 0),
+    "repeated_work": (3, 2, 1, 0),
+}
+ERROR_FAMILY_WORDS = 8    # errors whose first 8 words match are one family (one guard, several wordings)
+FIX_FOR = {
+    "script": "a script or Makefile target that runs these commands",
+    "slash_command": "a slash command you call by name instead of typing the request",
+    "hook": "a hook that runs it after every edit",
+    "claude_md": "a CLAUDE.md line",
+    "permission": "an allow rule in your Claude Code settings",
+    "mcp_server": "an MCP server or connector for it",
+    "subagent": "a custom subagent with these instructions",
+    "skill": "a skill",
+    "skill_edit": "an edit to the existing skill",
+}
+SAME_REQUEST = 0.8        # requests this similar are "the same request"
+SAME_INSTRUCTION = 0.8
+SAME_DELEGATION = 0.6
+EARLY_STEPS = 5           # a file read within a run's first 5 tool calls counts as an early read
+AFTER_EDIT_SHARE = 0.7    # share of a repository's editing runs that run the command after an edit
+PASTED_MIN_CHARS = 200
+MAX_PER_SIGNAL = 15
+EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+ROUTINE = ("git ", "gh ")  # version-control routine is not a script or a hook on its own
+# A help probe: `--help`, a `help` subcommand, or `-h` as the only argument. Templates are lowercased, so `-H`
+# reads as `-h`; where `-h`/`-H` is a real option it takes a value (`curl -H <str>`, `pg_isready -h localhost`)
+# or, on these programs, alone means human-readable sizes (`df -h`, `sort -h`).
+HUMAN_READABLE_H = frozenset({"df", "du", "ls", "sort", "free"})
+HELP_AS_TEXT = frozenset({"echo", "printf", "grep", "rg", "sed", "awk"})  # `help` here is text, not a subcommand
+SEGMENT = re.compile(r"\s*(?:&&|\|\||;|\|)\s*")
+REDIRECT = re.compile(r"(?:<n>|&)?>")
+ASSIGNMENT = re.compile(r"[a-z_][a-z0-9_]*=\S*")
+# Commands that check work (tests, lint, format, types, build): the kind a hook should run after edits
+# Tools that ask you something by design; answering them is not approving a permission
+ASKS_YOU = {"AskUserQuestion", "ExitPlanMode", "EnterPlanMode"}
+# Claude Code's own files (memory, settings); reading them early is Claude's housekeeping, not your project
+CLAUDE_OWN = ("~/.claude/",)
+# A recurring error and a struggling workflow are one cause when the error is in this share of the workflow's
+# struggling runs, and this share of the error's runs are in the workflow
+MERGE_STRUGGLE_SHARE = 0.5
+MERGE_ERROR_SHARE = 2 / 3
+# Which tools a file rule covers: Read(...) also stops Grep, Glob and shell commands reading the file
+FILE_RULE_TOOLS = {"Read": {"Read", "Grep", "Glob", "Bash"},
+                   "Edit": {"Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"},
+                   "Write": {"Write", "Bash"}}
+RULE = re.compile(r"^\s*([\w*.-]+)\s*(?:\((.*)\))?\s*$", re.S)
+
+
+def _ref(e: dict) -> str:
+    return f"{e['file_key']}:{e['line_no']}"
+
+
+def _generic(command_class: str | None) -> bool:
+    return not command_class or command_class in GENERIC_COMMANDS or command_class.split(" ")[0] in GENERIC_COMMANDS
+
+
+class Builder:
+    """Turns what a detector found into an opportunity row, with the counts and the qualifying check."""
+
+    def __init__(self, runs_by_key: dict[str, dict]) -> None:
+        self.runs_by_key = runs_by_key
+        self.rows: dict[str, dict] = {}
+
+    def add(self, fix_type: str, signal: str, subject: str, summary: str, run_keys, refs, *, repo=None,
+            scope=None, workflow_key=None, occurrences=None) -> None:
+        rs = [self.runs_by_key[k] for k in dict.fromkeys(run_keys) if k in self.runs_by_key]
+        if not rs:
+            return
+        sessions = len({r["session_id"] for r in rs})
+        days = len({r["day"] for r in rs})
+        repos = {r["repo"] for r in rs if r["repo"]}
+        times = sorted(r["start_ts"] for r in rs if r["start_ts"])
+        span = (parse_ts(times[-1]) - parse_ts(times[0])).total_seconds() / 86400 if len(times) > 1 else 0
+        occurrences = occurrences if occurrences is not None else len(rs)
+        min_runs, min_days, min_sessions, min_occ = RULES[signal]
+        unmet = [f"{label} {have} < {need}" for label, have, need in (
+            ("runs", len(rs), min_runs), ("days", days, min_days), ("sessions", sessions, min_sessions),
+            ("occurrences", occurrences, min_occ)) if have < need]
+        key = f"{fix_type}:{signal}:{hashlib.sha1(subject.encode()).hexdigest()[:8]}"
+        self.rows[key] = {
+            "opportunity_key": key, "fix_type": fix_type, "signal": signal,
+            "scope": scope or ("workflow" if workflow_key else "global" if len(repos) > 1 else "repo"),
+            "repo": repo if repo is not None else (next(iter(repos)) if len(repos) == 1 else None),
+            "workflow_key": workflow_key, "subject": subject[:300], "summary": summary[:400],
+            "fix": FIX_FOR[fix_type], "runs": len(rs), "sessions": sessions, "days": days,
+            "occurrences": occurrences, "first_ts": times[0] if times else None,
+            "last_ts": times[-1] if times else None, "runs_per_week": round(len(rs) / max(1.0, span / 7), 2),
+            "qualifies": int(not unmet), "unmet": json.dumps(unmet) if unmet else None,
+            "run_keys": json.dumps([r["run_key"] for r in rs]),
+            "refs": json.dumps(list(dict.fromkeys(refs))[:20]),
+            "status": "Qualifies" if not unmet else "Too early to tell", "also": None,
+        }
+
+
+# ---------------------------------------------------------------- detectors
+
+
+def same_commands(b: Builder, runs, steps, commands: dict[int, str]) -> None:
+    found: dict[tuple, dict[str, str]] = defaultdict(dict)
+    for r in runs:
+        seq: list[tuple[int, str, str]] = []
+        for e in steps.get(r["run_key"], []):
+            if e["tool"] != "Bash" or not e["command_template_id"] or _generic(e["command_class"]):
+                continue
+            if not seq or seq[-1][0] != e["command_template_id"]:
+                seq.append((e["command_template_id"], _ref(e), e["command_class"] or ""))
+        for n in (2, 3, 4):
+            for i in range(len(seq) - n + 1):
+                window = seq[i:i + n]
+                if all(x[2].startswith(ROUTINE) for x in window):
+                    continue
+                found[tuple(x[0] for x in window)].setdefault(r["run_key"], window[0][1])
+    kept = {g: rs for g, rs in found.items() if len(rs) >= 2}
+    by_runs: dict[frozenset, list[tuple]] = defaultdict(list)
+    for g, rs in kept.items():
+        by_runs[frozenset(rs)].append(g)
+
+    def inside(small: tuple, big: tuple) -> bool:
+        return any(big[i:i + len(small)] == small for i in range(len(big) - len(small) + 1))
+
+    maximal = [g for group in by_runs.values() for g in group
+               if not any(len(h) > len(g) and inside(g, h) for h in group)]
+    for g in sorted(maximal, key=lambda g: (-len(kept[g]), -len(g)))[:MAX_PER_SIGNAL]:
+        text = " → ".join(commands.get(i, "?") for i in g)
+        b.add("script", "same_commands", text, f"The same {len(g)} commands, values aside, in {len(kept[g])} runs: {text}",
+              kept[g].keys(), kept[g].values())
+
+
+def same_request(b: Builder, runs) -> None:
+    asks = [r for r in runs if r["fingerprint"] and not r["entry_skill"]
+            and (r["request_words"] or 0) > FOLLOW_UP_MAX_WORDS]
+    uf = UnionFind(r["run_key"] for r in asks)
+    for x, y in combinations(asks, 2):
+        if similarity(x["fingerprint"], y["fingerprint"]) >= SAME_REQUEST:
+            uf.union(x["run_key"], y["run_key"])
+    groups: dict[str, list[dict]] = defaultdict(list)
+    for r in asks:
+        groups[uf.find(r["run_key"])].append(r)
+    for root, g in sorted(groups.items(), key=lambda kv: -len(kv[1]))[:MAX_PER_SIGNAL]:
+        if len(g) >= 2:
+            b.add("slash_command", "same_request", f"request:{root}",
+                  f"A near-identical request typed in {len(g)} runs (open one to read it)",
+                  [r["run_key"] for r in g], [f"{r['file_key']}:{r['opener_line']}" for r in g if r["opener_line"]])
+
+
+def after_edit(b: Builder, runs, steps) -> None:
+    by_repo: dict[str, list[dict]] = defaultdict(list)
+    for r in runs:
+        if any(e["tool"] in EDIT_TOOLS for e in steps.get(r["run_key"], [])):
+            by_repo[r["repo"] or "?"].append(r)
+    for repo, edit_runs in by_repo.items():
+        seen: dict[str, dict[str, str]] = defaultdict(dict)
+        for r in edit_runs:
+            edited = False
+            for e in steps.get(r["run_key"], []):
+                if e["tool"] in EDIT_TOOLS:
+                    edited = True
+                elif edited and e["tool"] == "Bash" and not _generic(e["command_class"]) \
+                        and not (e["command_class"] or "").startswith(ROUTINE) and CHECKS.search(e["command_class"]):
+                    seen[e["command_class"]].setdefault(r["run_key"], _ref(e))
+        for cls, rs in seen.items():
+            if len(rs) >= 2 and len(rs) / len(edit_runs) >= AFTER_EDIT_SHARE:
+                b.add("hook", "after_edit", f"{repo}|{cls}",
+                      f"In {len(rs)} of {len(edit_runs)} runs that edit files, the agent runs `{cls}` after editing",
+                      rs.keys(), rs.values(), repo=None if repo == "?" else repo)
+
+
+def early_read(b: Builder, runs, steps) -> None:
+    seen: dict[tuple[str, str], dict[str, str]] = defaultdict(dict)
+    for r in runs:
+        calls = [e for e in steps.get(r["run_key"], []) if e["kind"] == "tool_call" and e["file_key"] == r["file_key"]]
+        for e in calls[:EARLY_STEPS]:
+            if e["tool"] == "Read" and e["paths"] and not e["skill"]:
+                for p in json.loads(e["paths"]):
+                    if not p.startswith(CLAUDE_OWN):
+                        seen[(r["repo"] or "?", p)].setdefault(r["run_key"], _ref(e))
+    for (repo, path), rs in sorted(seen.items(), key=lambda kv: -len(kv[1]))[:MAX_PER_SIGNAL * 2]:
+        if len(rs) >= 2:
+            b.add("claude_md", "early_read", f"{repo}|{path}",
+                  f"The agent reads {path} at the start of {len(rs)} runs; a CLAUDE.md line could carry what it needs from it",
+                  rs.keys(), rs.values(), repo=None if repo == "?" else repo)
+
+
+def error_family(template: str) -> str:
+    return " ".join(template.split()[:ERROR_FAMILY_WORDS])
+
+
+def recurring_error(b: Builder, runs, steps, errors: dict[int, str]) -> None:
+    """One error family across every repository: seen in two, it is one row whose fix is global."""
+    seen: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    wordings: dict[str, Counter] = defaultdict(Counter)
+    for r in runs:
+        for e in steps.get(r["run_key"], []):
+            if e["status"] == "error" and not e["soft_error"] and e["error_template_id"]:
+                text = errors.get(e["error_template_id"], "?")
+                family = error_family(text)
+                seen[family][r["run_key"]].append(_ref(e))
+                wordings[family][text] += 1
+    ranked = sorted(seen.items(), key=lambda kv: -len({b.runs_by_key[k]["session_id"] for k in kv[1]}))
+    for family, rs in ranked[:MAX_PER_SIGNAL]:
+        sessions = len({b.runs_by_key[k]["session_id"] for k in rs})
+        if sessions >= 2:
+            n = sum(len(v) for v in rs.values())
+            repos = {b.runs_by_key[k]["repo"] for k in rs if b.runs_by_key[k]["repo"]}
+            common = wordings[family].most_common(1)[0][0]
+            more = f" ({len(wordings[family])} wordings)" if len(wordings[family]) > 1 else ""
+            across = f" across {len(repos)} repositories" if len(repos) > 1 else ""
+            b.add("claude_md", "recurring_error", family,
+                  f"The same error {n} times in {sessions} sessions{across}{more}: {common}",
+                  rs.keys(), [x for v in rs.values() for x in v], occurrences=n)
+
+
+def repeated_instruction(b: Builder, runs, steps) -> None:
+    said = []
+    for r in runs:
+        for e in steps.get(r["run_key"], []):
+            if e["kind"] == "prompt" and e["origin"] in (None, "human") and not e["via_button"] \
+                    and e["fingerprint"] and 4 <= (e["words"] or 0) <= 40 \
+                    and not (e["file_key"] == r["file_key"] and e["line_no"] == r["opener_line"]):
+                said.append((r, e))
+    uf = UnionFind(range(len(said)))
+    for i, j in combinations(range(len(said)), 2):
+        if said[i][0]["session_id"] != said[j][0]["session_id"] \
+                and similarity(said[i][1]["fingerprint"], said[j][1]["fingerprint"]) >= SAME_INSTRUCTION:
+            uf.union(i, j)
+    groups: dict[int, list[int]] = defaultdict(list)
+    for i in range(len(said)):
+        groups[uf.find(i)].append(i)
+    for root, members in groups.items():
+        if len({said[i][0]["session_id"] for i in members}) >= 2:
+            b.add("claude_md", "repeated_instruction", f"instruction:{_ref(said[root][1])}",
+                  f"A similar instruction typed in {len({said[i][0]['session_id'] for i in members})} sessions (open one to read it)",
+                  [said[i][0]["run_key"] for i in members], [_ref(said[i][1]) for i in members],
+                  occurrences=len(members))
+
+
+def settings_files(repo: str | None) -> list[tuple[str, Path, str]]:
+    """(rule source, file, how to name it) for every settings file that can hold permission rules."""
+    home = Path(os.environ.get("PSL_HOME") or Path.home())
+    files = [("userSettings", home / ".claude" / "settings.json", "~/.claude/settings.json")]
+    if repo:
+        files += [("projectSettings", Path(repo) / ".claude" / "settings.json", ".claude/settings.json"),
+                  ("localSettings", Path(repo) / ".claude" / "settings.local.json", ".claude/settings.local.json")]
+    return files
+
+
+def deny_rules(repo: str | None, cache: dict) -> list[tuple[str, str, str]]:
+    """(rule source, settings file, rule) for each deny rule that applies in a repository, as the files are now."""
+    if repo not in cache:
+        found = []
+        for source, path, label in settings_files(repo):
+            try:
+                deny = (json.loads(path.read_text()).get("permissions") or {}).get("deny") or []
+            except (OSError, ValueError, AttributeError):
+                continue
+            found += [(source, label, r) for r in deny if isinstance(r, str)]
+        cache[repo] = found
+    return cache[repo]
+
+
+def _file_pattern_hits(pattern: str, files: list[str]) -> list[str]:
+    if pattern.startswith("//"):
+        pattern = pattern[1:]           # an absolute path
+    elif pattern.startswith("./"):
+        pattern = pattern[2:]           # relative to the working directory
+    elif pattern.startswith("/") and not pattern.startswith("~"):
+        pattern = pattern[1:]           # relative to the settings file's project
+    bare = "/" not in pattern.rstrip("/")
+    return [f for f in files if fnmatch.fnmatchcase(f, pattern) or fnmatch.fnmatchcase(f, f"*/{pattern}")
+            or (bare and fnmatch.fnmatchcase(os.path.basename(f), pattern))]
+
+
+def rule_hits(rule: str, e: dict, template: str) -> list[str]:
+    """What a deny rule matches in one call (files, a command, a host); empty when the rule does not cover it."""
+    m = RULE.match(rule)
+    if not m:
+        return []
+    tool, spec = m.group(1), m.group(2)
+    if tool in FILE_RULE_TOOLS:
+        if e["tool"] not in FILE_RULE_TOOLS[tool]:
+            return []
+        raw = e["arg_files"] if e["tool"] == "Bash" else e["paths"]
+        files = json.loads(raw) if raw else []
+        if spec is None:  # Read with no pattern blocks the tool itself, not a shell command
+            return [] if e["tool"] == "Bash" else (files or [e["tool"]])
+        return _file_pattern_hits(spec.strip(), files)
+    if tool == "Bash":
+        if e["tool"] != "Bash":
+            return []
+        if spec is None:
+            return [e["command_class"] or "Bash"]
+        want = spec.strip().lower()
+        prefix = want[:-2].rstrip() if want.endswith(":*") else None
+        for seg in SEGMENT.split(template):
+            seg = seg.strip()
+            if (prefix is not None and (seg == prefix or seg.startswith(prefix + " "))) \
+                    or (prefix is None and fnmatch.fnmatchcase(seg, want)):
+                return [prefix or want]
+        return []
+    if tool == "WebFetch" and e["tool"] == "WebFetch":
+        hosts = json.loads(e["hosts"]) if e["hosts"] else []
+        if spec is None:
+            return hosts or ["WebFetch"]
+        if spec.startswith("domain:"):
+            return [h for h in hosts if fnmatch.fnmatchcase(h, spec[len("domain:"):].strip())]
+        return []
+    return [e["tool"]] if spec is None and fnmatch.fnmatchcase(e["tool"] or "", tool) else []
+
+
+def guarded(rule: str) -> str:
+    """What a deny rule guards, so rules that guard one thing are one cause: Read(./.env) and Read(./.env.*) both
+    guard `.env` files; Bash(git push:*) guards `git push`."""
+    m = RULE.match(rule)
+    tool, spec = m.group(1), (m.group(2) or "").strip()
+    if tool in FILE_RULE_TOOLS and spec:
+        stem = re.split(r"[*?\[{]", spec.removeprefix("./").lstrip("/"), maxsplit=1)[0].rstrip("./")
+        return f"file:{stem or spec}"
+    return f"{tool}:{spec}"
+
+
+def blocked_repeatedly(b: Builder, runs, steps, commands: dict[int, str]) -> None:
+    """Blocked calls grouped by what the deny rule that blocked them guards; calls no rule explains, by what was
+    tried."""
+    by_rule: dict[tuple, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    rules: dict[tuple, Counter] = defaultdict(Counter)
+    hit: dict[tuple, Counter] = defaultdict(Counter)
+    via: dict[tuple, Counter] = defaultdict(Counter)
+    other: dict[tuple, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    cache: dict = {}
+    for r in runs:
+        for e in steps.get(r["run_key"], []):
+            if e["status"] != "blocked":
+                continue
+            repo = r["repo"] or "?"
+            template = commands.get(e["command_template_id"], "") if e["command_template_id"] else ""
+            for source, label, rule in deny_rules(r["repo"], cache):
+                if e["rule_source"] and source != e["rule_source"]:
+                    continue
+                hits = rule_hits(rule, e, template)
+                if hits:
+                    key = (repo, guarded(rule))
+                    by_rule[key][r["run_key"]].append(_ref(e))
+                    rules[key][(rule, label)] += 1
+                    hit[key].update(hits)
+                    via[key][f"{e['tool']} {e['command_class'] or ''}".strip()] += 1
+                    break
+            else:
+                other[(repo, e["tool"], e["command_class"] or "", e["reason"] or "a rule")][r["run_key"]].append(_ref(e))
+    for key, rs in by_rule.items():
+        n = sum(len(v) for v in rs.values())
+        if n < 2:
+            continue
+        repo, what_rule = key
+        what = ", ".join(h for h, _ in hit[key].most_common(3))
+        kind = what_rule.split(":", 1)[0]
+        calls = f"Calls that touch {what}" if kind == "file" else \
+            f"Commands that run `{what}`" if kind == "Bash" else f"Calls to {what}"
+        named = [f"`{rule}`" for (rule, _), _ in rules[key].most_common()]
+        labels = sorted({label if label.startswith("~") else f"this repository's {label}" for rule, label in rules[key]})
+        b.add("claude_md", "blocked_repeatedly", f"{repo}|rule|{what_rule}",
+              f"{calls} were blocked {n} times by the deny rule{'s' if len(named) > 1 else ''} {', '.join(named)} in "
+              f"{' and '.join(labels)} (via {', '.join(v for v, _ in via[key].most_common(4))}); a CLAUDE.md line can "
+              "tell the agent the allowed way", rs.keys(), [x for v in rs.values() for x in v],
+              repo=None if repo == "?" else repo, occurrences=n)
+    for (repo, tool, cls, reason), rs in other.items():
+        n = sum(len(v) for v in rs.values())
+        if n >= 2:
+            what = f"{tool} {cls}".strip()
+            b.add("claude_md", "blocked_repeatedly", f"{repo}|{what}|{reason}",
+                  f"The agent tried `{what}` {n} times and was blocked ({reason}); a CLAUDE.md line can tell it the allowed way",
+                  rs.keys(), [x for v in rs.values() for x in v], repo=None if repo == "?" else repo, occurrences=n)
+
+
+def you_approved(b: Builder, runs, steps) -> None:
+    seen: dict[tuple, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    for r in runs:
+        for e in steps.get(r["run_key"], []):
+            if e["kind"] == "tool_call" and str(e["decided_by"] or "").startswith("user") and e["status"] == "ok" \
+                    and e["tool"] not in ASKS_YOU:
+                seen[(e["tool"], e["command_class"] or "")][r["run_key"]].append(_ref(e))
+    for (tool, cls), rs in seen.items():
+        n = sum(len(v) for v in rs.values())
+        if n >= 2:
+            what = f"{tool} {cls}".strip()
+            b.add("permission", "you_approved", what, f"You approved `{what}` {n} times",
+                  rs.keys(), [x for v in rs.values() for x in v], occurrences=n)
+
+
+def external_host(b: Builder, runs, steps) -> None:
+    seen: dict[str, dict[str, str]] = defaultdict(dict)
+    how: dict[str, Counter] = defaultdict(Counter)
+    for r in runs:
+        for e in steps.get(r["run_key"], []):
+            for h in json.loads(e["hosts"]) if e["hosts"] else []:
+                seen[h].setdefault(r["run_key"], _ref(e))
+                how[h][e["command_class"] or e["tool"]] += 1
+    for host, rs in sorted(seen.items(), key=lambda kv: -len(kv[1]))[:MAX_PER_SIGNAL]:
+        if len(rs) >= 2:
+            via = ", ".join(c for c, _ in how[host].most_common(3))
+            b.add("mcp_server", "external_host", host,
+                  f"The agent reached {host} in {len(rs)} runs (via {via})", rs.keys(), rs.values())
+
+
+def pasted_content(b: Builder, runs, steps) -> None:
+    seen: dict[str, dict[str, str]] = defaultdict(dict)
+    for r in runs:
+        for e in steps.get(r["run_key"], []):
+            if e["kind"] == "prompt" and (e["pasted_chars"] or 0) >= PASTED_MIN_CHARS:
+                seen[r["repo"] or "?"].setdefault(r["run_key"], _ref(e))
+    for repo, rs in seen.items():
+        if len(rs) >= 2:
+            b.add("mcp_server", "pasted_content", f"pasted|{repo}",
+                  f"You pasted content ({PASTED_MIN_CHARS}+ characters) into {len(rs)} runs; if it comes from the "
+                  "same app each time, a connector could supply it", rs.keys(), rs.values(),
+                  repo=None if repo == "?" else repo)
+
+
+def same_delegation(b: Builder, runs, steps) -> None:
+    calls = [(r, e) for r in runs for e in steps.get(r["run_key"], [])
+             if e["kind"] == "tool_call" and e["tool"] in ("Agent", "Task") and e["fingerprint"]]
+    uf = UnionFind(range(len(calls)))
+    for i, j in combinations(range(len(calls)), 2):
+        if calls[i][0]["run_key"] != calls[j][0]["run_key"] \
+                and calls[i][1]["subagent_type"] == calls[j][1]["subagent_type"] \
+                and similarity(calls[i][1]["fingerprint"], calls[j][1]["fingerprint"]) >= SAME_DELEGATION:
+            uf.union(i, j)
+    groups: dict[int, list[int]] = defaultdict(list)
+    for i in range(len(calls)):
+        groups[uf.find(i)].append(i)
+    for root, members in sorted(groups.items(), key=lambda kv: -len(kv[1]))[:MAX_PER_SIGNAL]:
+        run_keys = {calls[i][0]["run_key"] for i in members}
+        if len(run_keys) >= 2:
+            kind = calls[root][1]["subagent_type"] or "a subagent"
+            b.add("subagent", "same_delegation", f"delegation:{_ref(calls[root][1])}",
+                  f"A similar task handed to {kind} in {len(run_keys)} runs (open one to read it)",
+                  [calls[i][0]["run_key"] for i in members], [_ref(calls[i][1]) for i in members])
+
+
+def help_probe(template: str) -> str | None:
+    """The program a command template asks for help, or None."""
+    for segment in SEGMENT.split(template):
+        toks = [t for t in segment.split() if not REDIRECT.match(t) and not ASSIGNMENT.fullmatch(t)]
+        while toks and toks[0] in SHELL_WORDS:
+            toks = toks[1:]
+        if not toks or toks[0] in ("cd", "export", "set", "source", "."):
+            continue
+        program, args = toks[0], toks[1:]
+        only = args[-1:] if len(args) == 1 or (len(args) == 2 and not args[0].startswith("-")) else []
+        if "--help" in args \
+                or (args and args[0] == "help" and len(args) <= 2 and program not in HELP_AS_TEXT) \
+                or (only == ["-h"] and program not in HUMAN_READABLE_H):
+            return program
+    return None
+
+
+def help_chain(b: Builder, runs, steps, commands: dict[int, str]) -> None:
+    seen: dict[str, dict[str, str]] = defaultdict(dict)
+    for r in runs:
+        chain: list[tuple[str, str]] = []  # (program, ref) of help probes in a row for one program
+        for e in steps.get(r["run_key"], []) + [None]:
+            program = help_probe(commands.get(e["command_template_id"], "")) \
+                if e and e["tool"] == "Bash" and e["command_template_id"] else None
+            if program and (not chain or chain[0][0] == program):
+                chain.append((program, _ref(e)))
+                continue
+            if len(chain) >= 2:
+                seen[chain[0][0]].setdefault(r["run_key"], chain[0][1])
+            chain = [(program, _ref(e))] if program else []
+    for program, rs in seen.items():
+        if len(rs) < 2:
+            continue
+        b.add("skill", "help_chain", f"help|{program}",
+              f"The agent probed `{program} --help` repeatedly before using it, in {len(rs)} runs",
+              rs.keys(), rs.values())
+
+
+def from_workflows(b: Builder, workflows, runs_of: dict[str, list[str]]) -> None:
+    for w in workflows:
+        rks = runs_of.get(w["workflow_key"], [])
+        if w["status"] == "Writing a skill" and w.get("route") == "struggle":
+            b.add("skill", "struggle", w["workflow_key"],
+                  f"A workflow that qualifies: {w['runs']} runs on {w['days']} days, struggle in {w['struggle_runs']}",
+                  rks, [], workflow_key=w["workflow_key"])
+        elif w["status"] == "Writing a skill" and w.get("route") == "repeated_work":
+            same_request = w["grouped_by"] in ("similar requests", "similar words")
+            no_edits = all(b.runs_by_key[k]["files_changed"] == 0 for k in rks if k in b.runs_by_key)
+            fix_type = "slash_command" if same_request and not w.get("shared_procedure") else \
+                "script" if no_edits and w.get("shared_procedure") else "skill"
+            b.add(fix_type, "repeated_work", w["workflow_key"],
+                  f"Work repeated in {w['runs']} runs on {w['days']} days without struggle"
+                  + (f"; shared procedure: {' → '.join(json.loads(w['shared_procedure']))}" if w.get("shared_procedure") else ""),
+                  rks, [], workflow_key=w["workflow_key"])
+        elif w["status"] == "Has a skill" and w["struggle_runs"] >= 2:
+            b.add("skill_edit", "skill_struggles", w["workflow_key"],
+                  f"Runs of {w['entry_skill']} struggle in {w['struggle_runs']} of {w['runs']} runs",
+                  rks, [], workflow_key=w["workflow_key"])
+
+
+def merge_shared_causes(b: Builder) -> None:
+    """A struggling workflow and a recurring error that sits in most of its struggling runs are one cause. The error's
+    row stays (a CLAUDE.md line is cheaper than a skill or a skill edit, and outlives a plugin update); the workflow
+    row folds into it and is named in `also`."""
+    for wkey, w in list(b.rows.items()):
+        if w["signal"] not in ("skill_struggles", "struggle"):
+            continue
+        struggling = {k for k in json.loads(w["run_keys"]) if b.runs_by_key[k].get("struggle")}
+        best = None
+        for ekey, e in b.rows.items():
+            if e["signal"] != "recurring_error":
+                continue
+            e_runs = set(json.loads(e["run_keys"]))
+            inside = len(e_runs & struggling)
+            if inside >= 2 and inside >= MERGE_STRUGGLE_SHARE * len(struggling) \
+                    and inside >= MERGE_ERROR_SHARE * len(e_runs) and (best is None or inside > best[1]):
+                best = (ekey, inside)
+        if not best:
+            continue
+        e = b.rows[best[0]]
+        name = w["workflow_key"][len("skill:"):] if w["workflow_key"].startswith("skill:") else "one workflow"
+        e["workflow_key"] = w["workflow_key"]
+        e["summary"] = (f"In {best[1]} of the {len(struggling)} struggling runs of {name}: "
+                        f"{e['summary'][:1].lower()}{e['summary'][1:]}")[:400]
+        e["also"] = json.dumps(json.loads(e["also"] or "[]") + [{"key": wkey, "summary": w["summary"]}])
+        del b.rows[wkey]
+
+
+def detect(runs: list[dict], steps: dict[str, list[dict]], commands: dict[int, str], errors: dict[int, str],
+           workflows: list[dict], runs_of: dict[str, list[str]]) -> list[dict]:
+    """Every opportunity code can see. `runs` exclude the investigating agent's own runs."""
+    b = Builder({r["run_key"]: r for r in runs})
+    same_commands(b, runs, steps, commands)
+    same_request(b, runs)
+    after_edit(b, runs, steps)
+    early_read(b, runs, steps)
+    recurring_error(b, runs, steps, errors)
+    repeated_instruction(b, runs, steps)
+    blocked_repeatedly(b, runs, steps, commands)
+    you_approved(b, runs, steps)
+    external_host(b, runs, steps)
+    pasted_content(b, runs, steps)
+    same_delegation(b, runs, steps)
+    help_chain(b, runs, steps, commands)
+    from_workflows(b, workflows, runs_of)
+    merge_shared_causes(b)
+    return list(b.rows.values())

@@ -1,0 +1,375 @@
+-- Transcript store, layers L0 to L3. Two SQLite files:
+--   index.sqlite     L0 source_file, L2 event, L3 turn, L4 session/task, L5 run, L6 workflow. No prompt, reply or
+--                    tool-output text.
+--   evidence.sqlite  L1 record (attached as `ev`): the only place text lives, trimmed, redacted and compressed.
+-- Every row above L1 points down by (file_key, line_no): the line of the transcript it came from.
+
+CREATE TABLE IF NOT EXISTS meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+-- L0: one row per transcript file (a session's main file, or one of its subagents' files).
+CREATE TABLE IF NOT EXISTS source_file (
+  file_key     TEXT PRIMARY KEY,   -- "<session_id>", or "<session_id>/<agent_id>" for a subagent
+  path         TEXT NOT NULL UNIQUE,
+  session_id   TEXT NOT NULL,
+  agent_id     TEXT,               -- from the file name agent-<agent_id>.jsonl; NULL for the main file
+  project_dir  TEXT NOT NULL,      -- folder name under ~/.claude/projects
+  cwd          TEXT,
+  git_branch   TEXT,
+  entrypoint   TEXT,               -- cli, claude-desktop, sdk-ts, ...
+  version      TEXT,               -- Claude Code version that wrote the first record
+  title        TEXT,               -- customTitle if set, else aiTitle
+  created      REAL,               -- file creation time; decides which copy of a shared record counts
+  bytes_read   INTEGER NOT NULL DEFAULT 0,  -- always ends at a line break
+  lines_read   INTEGER NOT NULL DEFAULT 0,
+  size         INTEGER,
+  mtime        REAL,
+  head_hash    TEXT,               -- hash of the first 4 KB, to notice a file that was rewritten
+  first_seen   TEXT NOT NULL,
+  last_read    TEXT,
+  gone_at      TEXT                -- when the original disappeared (Claude Code deletes after 30 days)
+);
+CREATE INDEX IF NOT EXISTS source_file_session ON source_file(session_id);
+
+-- L1: one row per kept transcript line (user, assistant, system and title records).
+-- An ordinary rowid table: payloads average about 1 KB, which WITHOUT ROWID stores poorly (it tripled the file).
+CREATE TABLE IF NOT EXISTS ev.record (
+  id          INTEGER PRIMARY KEY,
+  file_key    TEXT NOT NULL,
+  line_no     INTEGER NOT NULL,    -- 1-based, as `sed -n <line_no>p` counts
+  uuid        TEXT,
+  parent_uuid TEXT,
+  type        TEXT NOT NULL,
+  ts          TEXT,
+  request_id  TEXT,
+  prompt_id   TEXT,
+  raw_bytes   INTEGER NOT NULL,    -- size of the original line
+  payload     BLOB NOT NULL,       -- zlib-compressed JSON: trimmed, secrets redacted
+  UNIQUE (file_key, line_no)
+);
+CREATE INDEX IF NOT EXISTS ev.record_uuid ON record(file_key, uuid);
+CREATE INDEX IF NOT EXISTS ev.record_uuid_only ON record(uuid);
+
+-- Errors with paths, numbers, quoted text and hex ids replaced, so the same error can be counted across sessions.
+CREATE TABLE IF NOT EXISTS error_template (
+  id       INTEGER PRIMARY KEY,
+  template TEXT NOT NULL UNIQUE
+);
+
+-- Shell commands with their values replaced (URLs keep their host), so the same command can be counted.
+CREATE TABLE IF NOT EXISTS command_template (
+  id       INTEGER PRIMARY KEY,
+  template TEXT NOT NULL UNIQUE
+);
+
+-- L2: one row per prompt, reply, tool call (joined with its result), compaction, turn end or API request.
+CREATE TABLE IF NOT EXISTS event (
+  file_key          TEXT NOT NULL,
+  line_no           INTEGER NOT NULL,   -- the L1 record this event came from
+  block             INTEGER NOT NULL,   -- content block index in that record (-1 for usage)
+  session_id        TEXT NOT NULL,
+  agent_id          TEXT,
+  copied_from       TEXT,               -- set when this record is a copy (same uuid) of one in that file, as
+                                        -- in a forked or resumed session; copies are left out of L3 and up
+  turn_seq          INTEGER,            -- the L3 turn it belongs to (NULL for copies)
+  ts                TEXT,
+  kind              TEXT NOT NULL,      -- prompt | slash | own_command | interrupt | notice | reply
+                                        -- | tool_call | compaction | turn_end | usage
+  -- prompt, slash, notice
+  origin            TEXT,               -- human, task-notification, peer, scheduled, ...
+  words             INTEGER,
+  pasted_chars      INTEGER,
+  images            INTEGER,
+  via_button        INTEGER,            -- 1: you clicked a suggested reply
+  fingerprint       TEXT,               -- MinHash of the request's 3-word shingles (or, for an Agent call, of
+                                        -- what was delegated); no text
+  word_hashes       TEXT,               -- JSON: the request's meaningful words, hashed (compared by overlap)
+  -- tool_call
+  tool              TEXT,
+  tool_use_id       TEXT,
+  input_hash        TEXT,               -- hash of the full input: equal hashes = the identical call
+  input_chars       INTEGER,
+  command_class     TEXT,               -- Bash only: "git push", "pnpm test", "ls"
+  command_template_id INTEGER REFERENCES command_template(id),  -- Bash only: the command with values replaced
+  hosts             TEXT,               -- JSON list: external hosts reached (WebFetch URL, URLs in a command, gh)
+  skill             TEXT,               -- Skill tool, a SKILL.md read, or a slash command
+  subagent_type     TEXT,
+  subagent_id       TEXT,               -- links an Agent call to the file_key "<session>/<subagent_id>"
+  paths             TEXT,               -- JSON list, relative to cwd where possible
+  arg_files         TEXT,               -- Bash only, JSON list: files the command names (arguments, redirect
+                                        -- targets), relative to cwd, so a blocked command can be matched to a
+                                        -- deny rule such as Read(./.env.*)
+  status            TEXT,               -- pending | ok | error | blocked | rejected_by_you | interrupted
+  soft_error        INTEGER,            -- 1: exit code 1 and no error words in the output
+  decided_by        TEXT,               -- permissionDecision.source: config, user_temporary, ...
+  reason            TEXT,               -- why it was blocked: classifier category or rule type
+  rule_source       TEXT,               -- the settings a blocking rule came from: projectSettings, userSettings, ...
+  exit_code         INTEGER,
+  error_template_id INTEGER REFERENCES error_template(id),
+  result_line       INTEGER,            -- the L1 record holding the tool result
+  result_chars      INTEGER,
+  duration_ms       INTEGER,
+  user_modified     INTEGER,            -- 1: you changed the agent's proposed edit
+  -- reply
+  chars             INTEGER,
+  stop_reason       TEXT,
+  attribution_skill TEXT,               -- the skill that drove this step (attributionSkill)
+  -- usage: one row per API request
+  request_id        TEXT,
+  model             TEXT,
+  tokens_in         INTEGER,
+  tokens_out        INTEGER,
+  -- compaction
+  trigger           TEXT,
+  pre_tokens        INTEGER,
+  post_tokens       INTEGER,
+  extractor_version INTEGER NOT NULL,
+  PRIMARY KEY (file_key, line_no, block)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS event_tool_use ON event(file_key, tool_use_id) WHERE tool_use_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS event_request  ON event(file_key, request_id)  WHERE request_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS event_error    ON event(error_template_id)     WHERE error_template_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS event_session  ON event(session_id, kind);
+CREATE INDEX IF NOT EXISTS event_turn     ON event(file_key, turn_seq);
+
+-- L3: one row per turn: from one of your prompts (or a notice) up to the next one.
+CREATE TABLE IF NOT EXISTS turn (
+  file_key               TEXT NOT NULL,
+  seq                    INTEGER NOT NULL,  -- 1-based within the file
+  session_id             TEXT NOT NULL,
+  agent_id               TEXT,
+  opened_by              TEXT NOT NULL,     -- prompt | slash | notice | start
+  opener_line            INTEGER,           -- the opening message's L1 line (its text is there)
+  start_line             INTEGER NOT NULL,
+  end_line               INTEGER NOT NULL,
+  start_ts               TEXT,
+  end_ts                 TEXT,
+  duration_ms            INTEGER,           -- Claude Code's own turn_duration when present
+  active_s               INTEGER,           -- gaps over 5 minutes not counted
+  tool_calls             INTEGER NOT NULL,
+  errors                 INTEGER NOT NULL,  -- not counting soft errors
+  soft_errors            INTEGER NOT NULL,
+  same_call_failed_again INTEGER NOT NULL,  -- identical calls (same input_hash) that failed 2+ times
+  same_error_again       INTEGER NOT NULL,  -- error templates hit 2+ times, whatever the calls were
+  blocked                INTEGER NOT NULL,  -- by a rule, the classifier or a hook
+  rejected_by_you        INTEGER NOT NULL,
+  interrupts             INTEGER NOT NULL,
+  own_commands           INTEGER NOT NULL,  -- commands you ran yourself with !
+  replies                INTEGER NOT NULL,
+  compactions            INTEGER NOT NULL,
+  subagents              INTEGER NOT NULL,
+  files_touched          INTEGER NOT NULL,
+  skills                 TEXT,              -- JSON list, in order of first use
+  command_seq            TEXT,              -- JSON list of command classes, repeats in a row collapsed
+  tokens_in              INTEGER,
+  tokens_out             INTEGER,
+  asked_again_of         INTEGER,           -- seq of an earlier turn with a near-identical request
+  extractor_version      INTEGER NOT NULL,
+  PRIMARY KEY (file_key, seq)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS turn_session ON turn(session_id);
+
+-- ============================================================ L4 to L6
+-- Rebuilt in full from L0 to L3 after every ingest (they are global: baselines and grouping span all sessions).
+
+-- L4: one row per session (main file plus its subagents).
+CREATE TABLE IF NOT EXISTS session (
+  session_id          TEXT PRIMARY KEY,
+  file_key            TEXT NOT NULL,      -- the main transcript's L0 row
+  cwd                 TEXT,
+  repo                TEXT,               -- git root above cwd (cwd when there is none)
+  branch              TEXT,
+  task_key            TEXT,               -- repo + branch
+  entrypoint          TEXT,
+  version             TEXT,
+  title               TEXT,
+  gone                INTEGER NOT NULL,   -- 1: Claude Code deleted the original
+  start_ts            TEXT,
+  end_ts              TEXT,
+  active_s            INTEGER NOT NULL,
+  turns               INTEGER NOT NULL,
+  prompts             INTEGER NOT NULL,   -- turns you opened (prompt or slash command)
+  runs                INTEGER NOT NULL,
+  tool_calls          INTEGER NOT NULL,   -- main file only
+  errors              INTEGER NOT NULL,
+  soft_errors         INTEGER NOT NULL,
+  blocked             INTEGER NOT NULL,
+  rejected_by_you     INTEGER NOT NULL,
+  interrupts          INTEGER NOT NULL,
+  own_commands        INTEGER NOT NULL,
+  compactions         INTEGER NOT NULL,
+  tokens_in           INTEGER NOT NULL,
+  tokens_out          INTEGER NOT NULL,
+  subagent_files      INTEGER NOT NULL,
+  subagent_tool_calls INTEGER NOT NULL,
+  subagent_errors     INTEGER NOT NULL
+);
+
+-- L4: one row per repository + branch: the sessions that worked on it.
+CREATE TABLE IF NOT EXISTS task (
+  task_key  TEXT PRIMARY KEY,
+  repo      TEXT,
+  branch    TEXT,
+  sessions  INTEGER NOT NULL,
+  runs      INTEGER NOT NULL,
+  first_ts  TEXT,
+  last_ts   TEXT,
+  active_s  INTEGER NOT NULL
+);
+
+-- L5: one row per run: a request of yours and the follow-ups that continue it ("yes", a clicked suggestion).
+CREATE TABLE IF NOT EXISTS run (
+  run_key                TEXT PRIMARY KEY,  -- "<session_id>@<first turn seq>"
+  session_id             TEXT NOT NULL,
+  file_key               TEXT NOT NULL,
+  first_seq              INTEGER NOT NULL,
+  last_seq               INTEGER NOT NULL,
+  opener_line            INTEGER,           -- the request's L1 line (its text is there)
+  opened_by              TEXT NOT NULL,
+  entry_skill            TEXT,              -- the slash command the run started with
+  skills                 TEXT,              -- JSON: every skill used in the run
+  fingerprint            TEXT,              -- MinHash of the request
+  request_words          INTEGER,
+  pasted_chars           INTEGER,           -- text you pasted into the request
+  day                    TEXT NOT NULL,     -- local date of the start
+  start_ts               TEXT,
+  end_ts                 TEXT,
+  active_s               INTEGER NOT NULL,
+  turns                  INTEGER NOT NULL,
+  tool_calls             INTEGER NOT NULL,  -- including subagents
+  errors                 INTEGER NOT NULL,  -- including subagents, not counting soft errors
+  soft_errors            INTEGER NOT NULL,
+  same_error_again       INTEGER NOT NULL,
+  same_call_failed_again INTEGER NOT NULL,
+  blocked                INTEGER NOT NULL,
+  rejected_by_you        INTEGER NOT NULL,
+  interrupts             INTEGER NOT NULL,
+  own_commands           INTEGER NOT NULL,
+  asked_again            INTEGER NOT NULL,
+  subagents              INTEGER NOT NULL,
+  subagent_tool_calls    INTEGER NOT NULL,
+  repo                   TEXT,
+  area                   TEXT,              -- JSON: top-level folders touched
+  command_set            TEXT,              -- JSON: distinctive command classes (not ls, cat, grep, ...)
+  command_seq            TEXT,              -- JSON: command classes in order, main file
+  tools                  TEXT,              -- JSON: calls per tool
+  error_templates        TEXT,              -- JSON: error_template ids hit
+  struggle               INTEGER NOT NULL,  -- 1: at least one struggle reason
+  struggle_reasons       TEXT,              -- JSON list, e.g. "same error again ×2"
+  investigation          INTEGER NOT NULL,  -- 1: the investigating agent's own work; never part of a workflow
+  word_hashes            TEXT,              -- JSON: the request's meaningful words, hashed
+  error_chains           INTEGER NOT NULL,  -- times 3+ errors came in a row before anything succeeded
+  longest_error_chain    INTEGER NOT NULL,
+  steps_before_edit      INTEGER,           -- tool calls before the first edit (NULL: no edit): finding its way
+  commits_made           INTEGER NOT NULL,  -- how it ended: commits, push, pull request, files changed
+  pushed                 INTEGER NOT NULL,
+  pr_created             INTEGER NOT NULL,
+  files_changed          INTEGER NOT NULL,
+  last_check             TEXT,              -- the last test, lint, build or check command run
+  last_check_ok          INTEGER,           -- 1 passed, 0 failed, NULL none ran
+  start_commit           TEXT,              -- approximate: newest commit on the branch before the run began
+  start_commit_basis     TEXT,              -- branch | any branch
+  workflow_key           TEXT
+);
+CREATE INDEX IF NOT EXISTS run_session ON run(session_id);
+
+CREATE TABLE IF NOT EXISTS run_turn (
+  run_key  TEXT NOT NULL,
+  file_key TEXT NOT NULL,   -- the main file, or a subagent's file
+  seq      INTEGER NOT NULL,
+  PRIMARY KEY (file_key, seq)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS run_turn_run ON run_turn(run_key);
+
+-- L6: one row per workflow: runs grouped because they started with the same skill, or have near-identical
+-- requests, or run the same distinctive commands in the same repository.
+CREATE TABLE IF NOT EXISTS workflow (
+  workflow_key        TEXT PRIMARY KEY,  -- "skill:<name>" or "req:<first run>"
+  grouped_by          TEXT NOT NULL,     -- same skill | similar requests | similar words | similar commands | mixed
+  entry_skill         TEXT,
+  runs                INTEGER NOT NULL,
+  sessions            INTEGER NOT NULL,
+  days                INTEGER NOT NULL,
+  first_ts            TEXT,
+  last_ts             TEXT,
+  struggle_runs       INTEGER NOT NULL,
+  help_runs           INTEGER NOT NULL,  -- runs whose request carried pasted text
+  median_active_s     INTEGER NOT NULL,
+  median_tool_calls   REAL NOT NULL,
+  total_active_s      INTEGER NOT NULL,
+  runs_per_week       REAL NOT NULL,
+  varies              INTEGER NOT NULL,  -- 1: the requests differ between runs
+  repos               TEXT,              -- JSON
+  top_commands        TEXT,              -- JSON: distinctive command classes by number of runs
+  shared_errors       TEXT,              -- JSON: error_template ids hit in 2+ runs
+  qualifies           INTEGER NOT NULL,
+  unmet               TEXT,              -- JSON: the qualifying rules it fails
+  score               REAL NOT NULL,     -- runs per week × median active minutes × share of runs with struggle
+  status              TEXT NOT NULL,     -- Has a skill | Writing a skill | Not worth a skill | Too early to tell
+  route               TEXT,              -- how it qualifies: struggle | repeated_work | NULL
+  qualifies_repeated  INTEGER NOT NULL,  -- the repeated-work route's rules all met
+  unmet_repeated      TEXT,              -- JSON: the repeated-work rules it fails
+  shared_procedure    TEXT,              -- JSON: the 3-5 distinctive commands found in the most runs
+  procedure_share     REAL NOT NULL,     -- share of runs containing that procedure
+  median_steps_before_edit REAL,         -- the agent finding its way each run
+  median_request_words REAL NOT NULL,    -- you typing the request each run
+  savings_score       REAL NOT NULL      -- runs per week × median active minutes × share of runs that repeat
+);
+
+CREATE TABLE IF NOT EXISTS workflow_run (
+  workflow_key TEXT NOT NULL,
+  run_key      TEXT NOT NULL PRIMARY KEY,
+  linked_by    TEXT NOT NULL             -- same skill | similar request | similar commands
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS workflow_run_workflow ON workflow_run(workflow_key);
+
+-- L6: opportunities beyond skills, found by code (opportunities.py). One row per thing worth fixing, with the
+-- cheapest fix that would remove it. No transcript text: subjects are command templates, paths, hosts or
+-- error templates; refs point at the L1 records behind each one.
+CREATE TABLE IF NOT EXISTS opportunity (
+  opportunity_key TEXT PRIMARY KEY,   -- "<fix_type>:<signal>:<hash of subject>"
+  fix_type        TEXT NOT NULL,      -- script | slash_command | hook | claude_md | permission | mcp_server
+                                      -- | subagent | skill | skill_edit
+  signal          TEXT NOT NULL,      -- what code saw, e.g. same_commands, early_read, external_host
+  scope           TEXT NOT NULL,      -- workflow | repo | global (seen in more than one repository)
+  repo            TEXT,
+  workflow_key    TEXT,
+  subject         TEXT NOT NULL,      -- what it is about: commands, a file, a host, an error template
+  summary         TEXT NOT NULL,      -- one line, written by code
+  fix             TEXT NOT NULL,      -- the cheapest fix, in words
+  runs            INTEGER NOT NULL,
+  sessions        INTEGER NOT NULL,
+  days            INTEGER NOT NULL,
+  occurrences     INTEGER NOT NULL,
+  first_ts        TEXT,
+  last_ts         TEXT,
+  runs_per_week   REAL NOT NULL,
+  qualifies       INTEGER NOT NULL,
+  unmet           TEXT,               -- JSON: thresholds not met (opportunities.RULES)
+  run_keys        TEXT NOT NULL,      -- JSON
+  refs            TEXT NOT NULL,      -- JSON: up to 20 "<file_key>:<line>" refs into L1
+  status          TEXT NOT NULL,      -- Qualifies | Too early to tell
+  also            TEXT                -- JSON: rows merged into this one because they share its runs and cause,
+                                      -- [{"key", "summary"}]
+);
+CREATE INDEX IF NOT EXISTS opportunity_type ON opportunity(fix_type, qualifies);
+
+-- Not rebuilt: the commit each run most likely started from, found once with git (rollup.start_commit).
+CREATE TABLE IF NOT EXISTS git_cache (
+  key        TEXT PRIMARY KEY,   -- "<repo>|<branch>|<run start time>"
+  commit_sha TEXT,               -- NULL: no commit found (repository gone, or none before that time)
+  basis      TEXT                -- branch | any branch
+);
+
+-- Not rebuilt: what you decided about each opportunity (the plugin's apply-fix records it), so an applied or
+-- "never" fix is not suggested again and a dismissed one comes back only as a new opportunity.
+CREATE TABLE IF NOT EXISTS decision (
+  opportunity_key TEXT PRIMARY KEY,
+  decision        TEXT NOT NULL,   -- applied | dismissed | never
+  fix_type        TEXT,            -- what was applied: skill, claude_md, script, hook, ...
+  target          TEXT,            -- where: a file path, a settings file, an MCP server name
+  note            TEXT,
+  ts              TEXT NOT NULL
+);

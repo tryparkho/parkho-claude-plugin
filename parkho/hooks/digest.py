@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Parkho hook: keeps your transcript store current without making any session wait.
+
+Claude Code calls it on SessionStart and SessionEnd (hooks/hooks.json). It starts the digest (lib/ingest.py) as a
+detached background process and returns at once. The first time, when no store exists yet, it also tells you that
+the first digest has started, which is what makes the digest run right after the plugin is installed: the first
+session after installing builds the store.
+
+Standard library only. Reads the hook's JSON from stdin; prints JSON for Claude Code only on the first run.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+LIB = Path(__file__).resolve().parent.parent / "lib"
+sys.path.insert(0, str(LIB))
+
+from ingest import DEFAULT_ROOT, default_data_dir  # noqa: E402
+
+
+def log_file(data: Path) -> Path:
+    logs = Path.home() / "Library" / "Logs"
+    return (logs / "parkho-digest.log") if logs.is_dir() else (data / "digest.log")
+
+
+def main() -> None:
+    try:
+        event = json.load(sys.stdin).get("hook_event_name", "")
+    except (json.JSONDecodeError, ValueError, OSError):
+        event = ""
+    data = default_data_dir()
+    first = not (data / "index.sqlite").exists()
+    data.mkdir(parents=True, exist_ok=True)
+    with log_file(data).open("a") as log:
+        subprocess.Popen([sys.executable, str(LIB / "ingest.py"), "--quiet"], stdin=subprocess.DEVNULL,
+                         stdout=log, stderr=log, start_new_session=True, cwd=str(LIB))
+    if first and event == "SessionStart":
+        sessions = sum(1 for _ in DEFAULT_ROOT.glob("*/*.jsonl")) if DEFAULT_ROOT.is_dir() else 0
+        print(json.dumps({"systemMessage": (
+            f"Parkho is reading your {sessions} Claude Code sessions for the first time, in the background. "
+            "In a moment, run /parkho:check-opportunities to see what is worth fixing.")}))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:  # a hook must never break a session
+        print(f"parkho digest hook: {type(e).__name__}: {e}", file=sys.stderr)
+    sys.exit(0)
