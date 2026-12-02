@@ -33,8 +33,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import query  # noqa: E402
 from extract import INVESTIGATION_MARKER, redact  # noqa: E402
-from ingest import (SCHEMA_VERSION, NewerStore, StoreNeedsUpgrade, connect, default_data_dir,  # noqa: E402
-                    now)
+from ingest import (CHECKED, SCHEMA_VERSION, NewerStore, StoreNeedsUpgrade, connect,  # noqa: E402
+                    default_data_dir, now)
 from turns import parse_ts  # noqa: E402
 
 NAME = "transcript-store"
@@ -142,6 +142,15 @@ def tool_decide(args: dict) -> str:
     conn.execute("INSERT OR REPLACE INTO decision (opportunity_key, decision, fix_type, target, note, ts) VALUES (?, ?, ?, ?, ?, ?)",
                  (key, decision, args.get("fix_type") or rows[0]["fix_type"], args.get("target"), args.get("note"), now()))
     return f"recorded: {key} → {decision}" + (f" ({args.get('target')})" if args.get("target") else "")
+
+
+def tool_opportunities(args: dict) -> str:
+    text = via_query("opportunities", type=None, qualifying=False, include_decided=False)(args)
+    try:
+        (STATE["data"] / CHECKED).touch()  # the user has seen the list: the plugin's welcome line stops
+    except OSError:
+        pass
+    return text
 
 
 def tool_raw(args: dict) -> str:
@@ -460,7 +469,7 @@ TOOLS = {
                       "out unless include_decided.",
                       _schema({"type": {"type": "string"}, "qualifying": {"type": "boolean"},
                                "include_decided": {"type": "boolean"}}),
-                      via_query("opportunities", type=None, qualifying=False, include_decided=False)),
+                      tool_opportunities),
     "refresh": ("Read new lines from your Claude Code transcripts into the store. A second normally; the first time a "
                 "minute or more.", _schema(), tool_refresh),
     "decide": ("Record the user's decision about an opportunity (applied, dismissed or never), only after they said so. "

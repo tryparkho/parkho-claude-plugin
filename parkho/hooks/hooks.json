@@ -1,5 +1,5 @@
 {
-  "description": "Keeps the Parkho store current: the first session after install builds it from your history, later sessions add what is new, in the background. Until Parkho has welcomed you once, your next message or session start also shows where to begin; after that, messages cost one file check.",
+  "description": "Keeps the Parkho store current: the first session after install builds it from your history, later sessions add what is new, in the background. Until you first run /parkho:check-opportunities, each session also shows one line naming it, at its start or first message; after that, messages cost one file check.",
   "hooks": {
     "SessionStart": [
       {
@@ -21,7 +21,7 @@
           {
             "type": "command",
             "timeout": 10,
-            "command": "[ -e \"$CLAUDE_PLUGIN_DATA/store/.welcomed\" ] || python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/digest.py\""
+            "command": "[ -e \"$CLAUDE_PLUGIN_DATA/store/.checked\" ] || python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/digest.py\""
           }
         ]
       }

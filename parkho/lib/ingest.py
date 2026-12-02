@@ -39,6 +39,9 @@ SCHEMA_VERSION = 8  # 4: event.copied_from; 5: run.investigation; 6: command tem
 DERIVED_TABLES = ("event", "turn", "error_template", "command_template", "session", "task", "run", "run_turn",
                   "workflow", "workflow_run", "opportunity")
 DEFAULT_ROOT = Path(os.environ.get("PSL_ROOT") or "~/.claude/projects").expanduser()
+# Files in the data folder that the plugin's welcome reads (hooks/digest.py; hooks.json names CHECKED too):
+CHECKED = ".checked"    # the user has listed opportunities once: the welcome stops for good
+WELCOMED = ".welcomed"  # sessions already welcomed, one id per line: one welcome per session until then
 EVENT_COLUMNS = (
     "origin", "words", "pasted_chars", "images", "via_button", "fingerprint", "tool", "tool_use_id", "input_hash",
     "input_chars", "command_class", "skill", "subagent_type", "paths", "status", "attribution_skill", "chars",
