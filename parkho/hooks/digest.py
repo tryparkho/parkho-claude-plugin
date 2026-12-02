@@ -5,9 +5,11 @@ Claude Code calls it on SessionStart and SessionEnd (hooks/hooks.json). It start
 detached background process and returns at once, which is what makes the digest run right after the plugin is
 installed: the first session after installing builds the store.
 
-The first session start after installing also shows one welcome line naming /parkho:check-opportunities. It is
-shown once per install, not once per store: people usually install inside a session that has already started, and
-by their next session something (that session ending, or the command itself) has often built the store already.
+It also shows one welcome line naming /parkho:check-opportunities, once per install: at the first session start or
+the first message after installing, whichever comes first. People usually install inside a session that has already
+started, so the first message is often the first chance; and by their next session something (a session ending, or
+the command itself) has often built the store already, so the welcome is tied to a marker file, not to the store.
+hooks.json runs this script on a message only until that marker exists.
 
 Standard library only. Reads the hook's JSON from stdin; prints JSON for Claude Code only for the welcome.
 """
@@ -51,7 +53,7 @@ def main() -> None:
         subprocess.Popen([sys.executable, str(LIB / "ingest.py"), "--quiet"], stdin=subprocess.DEVNULL,
                          stdout=log, stderr=log, start_new_session=True, cwd=str(LIB))
     marker = data / WELCOMED
-    if event == "SessionStart" and not marker.exists():
+    if event in ("SessionStart", "UserPromptSubmit") and not marker.exists():
         sessions = sum(1 for _ in DEFAULT_ROOT.glob("*/*.jsonl")) if DEFAULT_ROOT.is_dir() else 0
         print(json.dumps({"systemMessage": welcome(reading, sessions)}))
         marker.touch()

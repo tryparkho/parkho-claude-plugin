@@ -1,11 +1,44 @@
 {
-  "description": "Keeps the Parkho store current: the first session after install builds it from your history, later sessions add what is new. Runs in the background; no session waits.",
+  "description": "Keeps the Parkho store current: the first session after install builds it from your history, later sessions add what is new, in the background. Until Parkho has welcomed you once, your next message or session start also shows where to begin; after that, messages cost one file check.",
   "hooks": {
     "SessionStart": [
-      { "hooks": [ { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/digest.py"], "timeout": 30 } ] }
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/digest.py"
+            ],
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "[ -e \"$CLAUDE_PLUGIN_DATA/store/.welcomed\" ] || python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/digest.py\""
+          }
+        ]
+      }
     ],
     "SessionEnd": [
-      { "hooks": [ { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/digest.py"], "timeout": 30 } ] }
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/digest.py"
+            ],
+            "timeout": 30
+          }
+        ]
+      }
     ]
   }
 }
