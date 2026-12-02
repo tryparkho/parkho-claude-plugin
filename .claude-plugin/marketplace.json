@@ -9,7 +9,7 @@
     {
       "name": "parkho",
       "source": "./parkho",
-      "description": "Finds repeated work and struggle in your Claude Code history and applies the cheapest fix."
+      "description": "Finds repeated work and struggle in your Claude Code history and applies the cheapest fix. Start with /parkho:check-opportunities."
     }
   ]
 }

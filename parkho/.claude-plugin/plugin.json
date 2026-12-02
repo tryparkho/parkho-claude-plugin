@@ -1,8 +1,8 @@
 {
   "name": "parkho",
   "displayName": "Parkho",
-  "version": "0.2.3",
-  "description": "Finds the work you repeat and where Claude struggles in your own Claude Code history, then applies the cheapest fix: a skill, a CLAUDE.md line, a script, a hook, a slash command or an MCP server. Everything stays on your computer.",
+  "version": "0.2.4",
+  "description": "Finds the work you repeat and where Claude struggles in your own Claude Code history, then applies the cheapest fix: a CLAUDE.md line, a script, a hook, a slash command, a skill or an MCP server. Start with /parkho:check-opportunities. Everything stays on your computer.",
   "author": {
     "name": "Parkho"
   },

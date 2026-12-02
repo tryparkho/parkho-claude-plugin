@@ -31,7 +31,8 @@ To update: `/plugin marketplace update parkho`, then start a new session.
 
 ## What happens after you install
 
-- The first session you start reads your whole Claude Code history into a local store, in the background (seconds for a month of history; longer for a large one). Claude Code shows one line when it starts.
+- The first session you start reads your whole Claude Code history into a local store, in the background (seconds for a month of history; longer for a large one).
+- That first new session also shows one line naming `/parkho:check-opportunities`, once per install. If you installed inside a session that was already open, it shows in your next new session.
 - After that, every session start and end reads only what is new, in the background. No session waits.
 - `check-opportunities` also reads what is new before it lists anything, so the list is always current.
 
