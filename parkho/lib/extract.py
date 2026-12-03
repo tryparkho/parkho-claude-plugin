@@ -19,11 +19,11 @@ import shlex
 from typing import Any
 
 # Bump when extract() changes what it produces; ingest then re-derives L2 and L3 from L1.
-EXTRACTOR_VERSION = 8  # 2: heredocs, shell functions; 3: investigation marker; 4: command templates, hosts;
+EXTRACTOR_VERSION = 9  # 2: heredocs, shell functions; 3: investigation marker; 4: command templates, hosts;
                        # 5: hosts only from network commands, never from heredoc text; 6: hashed request words;
                        # 7: files a shell command names, the settings a blocking rule came from, a Python
                        #    traceback's error named by its last line; 8: "rejected"/"interrupted" wording read
-                       #    only in failed results
+                       #    only in failed results; 9: pasted text that repeats the session's own output
 
 # A prompt carrying this text was written for the investigating agent (mcp_server.py), not by you doing
 # your own work; its runs are kept out of workflows so the agent's sessions never count as repeated work.
@@ -193,6 +193,86 @@ def clean_prompt(text: str) -> tuple[str, int]:
 
 def words(text: str) -> list[str]:
     return re.findall(r"[a-z0-9]+", text.lower())
+
+
+# ---------------------------------------------------------------- pasted text the session already holds
+
+QUOTE_GRAM = 5       # word 5-grams: long enough that shared ones mean copied text, not common phrasing
+QUOTE_SHARE = 0.5    # a paste whose 5-grams are mostly in the session's earlier output repeats that output
+COMMAND_OUTPUT = ("<bash-stdout>", "<bash-stderr>", "<local-command-stdout>", "<local-command-stderr>")
+
+
+def _grams(text: str) -> set[int]:
+    w = words(text)
+    return {hash(" ".join(w[i:i + QUOTE_GRAM])) for i in range(len(w) - QUOTE_GRAM + 1)}
+
+
+class SessionText:
+    """What a transcript showed you so far (the agent's replies, tool output, your own commands' output), as word
+    5-grams, so a paste that repeats it (you quoting the agent back to itself) is told apart from text you brought
+    from another app. Earlier records are loaded only when a paste needs checking."""
+
+    def __init__(self, load_earlier=None) -> None:
+        self._load = load_earlier
+        self._grams: set[int] = set()
+
+    def add(self, ev: dict) -> None:
+        role = ev.get("type")
+        for b in (ev.get("message") or {}).get("content") or []:
+            if not isinstance(b, dict):
+                continue
+            if role == "assistant" and b.get("type") == "text":
+                self._grams |= _grams(b.get("text") or "")
+            elif role == "user" and b.get("type") == "tool_result":
+                self._grams |= _grams(b.get("content") if isinstance(b.get("content"), str) else "")
+            elif role == "user" and b.get("type") == "text" and (b.get("text") or "").lstrip().startswith(COMMAND_OUTPUT):
+                self._grams |= _grams(b["text"])
+
+    def repeats(self, text: str) -> bool:
+        if self._load:
+            load, self._load = self._load, None
+            for ev in load():
+                self.add(ev)
+        g = _grams(text)
+        return bool(g) and len(g & self._grams) >= QUOTE_SHARE * len(g)
+
+
+def quoted_chars(text: str, said: SessionText | None) -> int:
+    """Characters of the pasted blocks in a message that repeat what the session already showed."""
+    if said is None:
+        return 0
+    return sum(len(m.group(1).strip()) for m in PASTED.finditer(INJECTED.sub("", text)) if said.repeats(m.group(1)))
+
+
+# ---------------------------------------------------------------- MCP servers a session had
+
+# Claude Code lists the tools a session can call in attachment lines: tool names (mcp__<server>__<tool>) when MCP
+# tools are loaded on demand, and server names for servers that give instructions.
+MCP_LISTS = frozenset({"deferred_tools_delta", "deferred_tools_record", "mcp_instructions_delta"})
+
+
+def server_name(name: str) -> str:
+    """A server's name as its tool names carry it: "claude.ai Notion" -> "claude_ai_Notion"."""
+    return re.sub(r"[^A-Za-z0-9_-]", "_", name)
+
+
+def server_of_tool(tool: str | None) -> str | None:
+    """The MCP server a tool belongs to: mcp__github__create_issue -> github."""
+    parts = (tool or "").split("__")
+    return parts[1] if len(parts) >= 3 and parts[0] == "mcp" and parts[1] else None
+
+
+def mcp_servers_listed(raw: dict) -> set[str]:
+    """MCP servers named in one transcript line that lists the session's tools (an empty set for other lines).
+    Only names: never a tool's description, arguments or settings."""
+    a = raw.get("attachment") if isinstance(raw, dict) and raw.get("type") == "attachment" else None
+    if not isinstance(a, dict) or a.get("type") not in MCP_LISTS:
+        return set()
+    names = [n for n in a.get("addedNames") or [] if isinstance(n, str)]
+    names += [e.get("name") for e in a.get("entries") or [] if isinstance(e, dict) and isinstance(e.get("name"), str)]
+    if a["type"] == "mcp_instructions_delta":
+        return {server_name(n) for n in names if n}
+    return {s for s in map(server_of_tool, names) if s}
 
 
 URL_HOST = re.compile(r"https?://([A-Za-z0-9.-]+)")
@@ -531,8 +611,9 @@ def _result_update(ev: dict, b: dict, line_no: int) -> dict:
     return upd
 
 
-def extract(ev: dict, line_no: int) -> tuple[list[dict], list[dict]]:
-    """L2 events from one L1 record, and updates for earlier tool calls whose results this record holds."""
+def extract(ev: dict, line_no: int, said: SessionText | None = None) -> tuple[list[dict], list[dict]]:
+    """L2 events from one L1 record, and updates for earlier tool calls whose results this record holds. `said` is
+    what the transcript showed before this record, to tell a paste of the session's own output from new text."""
     t = ev.get("type")
     base = {"line_no": line_no, "ts": ev.get("timestamp")}
     events: list[dict] = []
@@ -607,6 +688,7 @@ def extract(ev: dict, line_no: int) -> tuple[list[dict], list[dict]]:
             e["origin"] = "investigation"
         if cleaned or images:
             events.append({**e, "kind": "prompt", "words": len(words(cleaned)), "pasted_chars": pasted,
+                           "quoted_chars": quoted_chars(text, said) if pasted else 0,
                            "images": images, "via_button": int(ev.get("promptSource") == "suggestion_accepted"),
                            "fingerprint": fingerprint(cleaned), "word_hashes": word_hashes(cleaned)})
     return events, results

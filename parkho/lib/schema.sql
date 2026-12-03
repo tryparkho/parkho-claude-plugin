@@ -29,7 +29,9 @@ CREATE TABLE IF NOT EXISTS source_file (
   head_hash    TEXT,               -- hash of the first 4 KB, to notice a file that was rewritten
   first_seen   TEXT NOT NULL,
   last_read    TEXT,
-  gone_at      TEXT                -- when the original disappeared (Claude Code deletes after 30 days)
+  gone_at      TEXT,               -- when the original disappeared (Claude Code deletes after 30 days)
+  mcp_servers  TEXT                -- JSON list: MCP servers the file's tool lists named (mcp__<server>__ form);
+                                   -- NULL until read. Names only, never their settings
 );
 CREATE INDEX IF NOT EXISTS source_file_session ON source_file(session_id);
 
@@ -81,6 +83,8 @@ CREATE TABLE IF NOT EXISTS event (
   origin            TEXT,               -- human, task-notification, peer, scheduled, ...
   words             INTEGER,
   pasted_chars      INTEGER,
+  quoted_chars      INTEGER,            -- of pasted_chars: text that repeats what the session already showed
+                                        -- (the agent's replies, tool output), so not brought from another app
   images            INTEGER,
   via_button        INTEGER,            -- 1: you clicked a suggested reply
   fingerprint       TEXT,               -- MinHash of the request's 3-word shingles (or, for an Agent call, of
@@ -204,7 +208,8 @@ CREATE TABLE IF NOT EXISTS session (
   tokens_out          INTEGER NOT NULL,
   subagent_files      INTEGER NOT NULL,
   subagent_tool_calls INTEGER NOT NULL,
-  subagent_errors     INTEGER NOT NULL
+  subagent_errors     INTEGER NOT NULL,
+  mcp_servers         TEXT                -- JSON list: MCP servers the session could call (its tool lists, its calls)
 );
 
 -- L4: one row per repository + branch: the sessions that worked on it.
@@ -232,7 +237,7 @@ CREATE TABLE IF NOT EXISTS run (
   skills                 TEXT,              -- JSON: every skill used in the run
   fingerprint            TEXT,              -- MinHash of the request
   request_words          INTEGER,
-  pasted_chars           INTEGER,           -- text you pasted into the request
+  pasted_chars           INTEGER,           -- text you pasted into the request from outside the session
   day                    TEXT NOT NULL,     -- local date of the start
   start_ts               TEXT,
   end_ts                 TEXT,

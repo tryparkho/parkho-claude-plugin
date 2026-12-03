@@ -43,4 +43,5 @@ Scope comes from the opportunity: `repo` means one repository (write inside it),
 ## MCP server
 - Goes in: the user's Claude Code config through `claude mcp add`. Show the command and run it after **Apply**; for a server that needs a token, leave the token for the user to add.
 - Prefer an official server for the host the runs reached (the service's own, or one listed in the MCP registry).
-- Fits: Claude reached the same outside service by hand (curl, WebFetch, pasted content) again and again.
+- Fits: Claude worked around a missing connection to the same outside service again and again (curl or another HTTP client, a WebFetch that failed, text from the same app pasted in).
+- Not when `mcp_servers` lists a server or connector for that service, set up now or seen in the user's sessions: then a CLAUDE.md line telling Claude to use it is the fix. Not for a service Claude already reaches through its own signed-in command-line tool (`gh` for GitHub).

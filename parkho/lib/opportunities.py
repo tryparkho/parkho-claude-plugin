@@ -14,8 +14,12 @@ paths, error templates, fingerprints, permission decisions) and L5 runs.
 | claude_md     | repeated_instruction | a similar short instruction typed in several sessions                       |
 | claude_md     | blocked_repeatedly   | calls blocked by deny rules that guard one thing, or by the classifier      |
 | permission    | you_approved         | the same kind of call approved by you again and again                       |
-| mcp_server    | external_host        | the agent reaches the same external service in several runs                 |
-| mcp_server    | pasted_content       | you paste content into requests in several runs                             |
+| mcp_server    | external_host        | the agent works around a missing connection to one service in several runs |
+|               |                      | (curl and other HTTP clients, a WebFetch that failed), with no MCP server   |
+|               |                      | for that service connected then or now                                     |
+| claude_md     | external_host        | the same, while an MCP server for that service was connected: the agent    |
+|               |                      | went around it                                                              |
+| mcp_server    | pasted_content       | you paste text from outside the session into requests in several runs      |
 | subagent      | same_delegation      | the same task handed to the same kind of subagent in several runs           |
 | skill         | help_chain           | the agent probes the same program's --help in several sessions              |
 | skill         | struggle             | a workflow that qualifies on the struggle route                             |
@@ -28,6 +32,11 @@ values, not validated cut-offs.
 
 Rows that share one cause become one row, so each row can be read on its own without opening its runs: a recurring
 error that sits in most struggling runs of a workflow is that workflow's struggle (merge_shared_causes).
+
+An MCP server is never proposed for what the agent can already reach: a service's own signed-in command-line tool
+(gh for GitHub) or git is a connection; a WebFetch that worked read a public page, which is what WebFetch is for; and
+an MCP server or connector for the service, by its name or URL, that a session listed or called, or that the setup
+has now, already connects it. Text you paste that repeats the session's own output is the agent's, not another app's.
 """
 from __future__ import annotations
 
@@ -40,7 +49,7 @@ from collections import Counter, defaultdict
 from itertools import combinations
 from pathlib import Path
 
-from extract import SHELL_WORDS, similarity
+from extract import SHELL_WORDS, server_name, similarity
 from rollup import CHECKS, FOLLOW_UP_MAX_WORDS, GENERIC_COMMANDS, UnionFind
 from turns import parse_ts
 
@@ -447,32 +456,144 @@ def you_approved(b: Builder, runs, steps) -> None:
                   rs.keys(), [x for v in rs.values() for x in v], occurrences=n)
 
 
-def external_host(b: Builder, runs, steps) -> None:
+# ---------------------------------------------------------------- MCP servers you have
+
+CONNECTED_CLIS = frozenset({"gh", "glab", "git"})  # a service's own signed-in tool, or git: already a connection
+NOT_THE_AGENT = frozenset({"open"})                # opens the page in your browser, for you to look at
+# Words in server names that say nothing about the service: claude.ai Notion -> notion, github-mcp-server -> github
+GENERIC_SERVER_WORDS = frozenset({"mcp", "server", "servers", "remote", "official", "local", "api", "app", "the",
+                                  "claude", "ai", "plugin", "connector", "tools"})
+SECOND_LEVEL = frozenset({"co", "com", "org", "net", "gov", "ac", "edu"})  # bbc.co.uk -> bbc
+HOST_ALIASES = {"githubusercontent": "github", "githubcopilot": "github", "githubassets": "github"}
+MANAGED_MCP = (Path("/Library/Application Support/ClaudeCode/managed-mcp.json"), Path("/etc/claude-code/managed-mcp.json"))
+
+
+def service_of(host: str) -> str:
+    """The name a service goes by in its host: github for api.github.com, notion for www.notion.so."""
+    labels = [x for x in host.lower().split(".") if x]
+    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in SECOND_LEVEL:
+        labels = labels[:-1]
+    name = labels[-2] if len(labels) >= 2 else labels[0] if labels else ""
+    return HOST_ALIASES.get(name, name)
+
+
+def serves(server: str, service: str, url_host: str | None = None) -> bool:
+    """Whether an MCP server is for a service, by its name ("claude_ai_Notion" serves notion) or by its URL."""
+    names = set(re.findall(r"[a-z0-9]+", server.lower())) - GENERIC_SERVER_WORDS
+    return bool(service) and (service in names or bool(url_host) and service_of(url_host) == service)
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _servers(block, where: str, prefix: str = "") -> list[dict]:
+    """Name, scope and host of each server in an mcpServers block; never its command, arguments, env or headers."""
+    found = []
+    for name, cfg in (block or {}).items() if isinstance(block, dict) else ():
+        cfg = cfg if isinstance(cfg, dict) else {}
+        url = cfg.get("url") if isinstance(cfg.get("url"), str) else ""
+        host = re.sub(r"^[a-z]+://([^/:]+).*$", r"\1", url) if url else None
+        transport = cfg.get("type") or ("http" if url else "stdio")
+        command = Path(str(cfg.get("command"))).name if cfg.get("command") else None
+        found.append({"name": f"{prefix}{name}", "where": where, "transport": transport, "url_host": host,
+                      "command": command})
+    return found
+
+
+def mcp_setup(repo: str | None = None) -> list[dict]:
+    """The MCP servers and connectors Claude Code is set up with, as the files are now: yours, your claude.ai
+    connectors, your enabled plugins' and your organization's, plus, for a repository, its .mcp.json and the servers
+    local to it. Connectors are known only by name ("connected at least once"); servers the desktop app adds are
+    in no file, so only the transcripts show them."""
+    home = Path(os.environ.get("PSL_HOME") or Path.home())
+    cfg = _read_json(home / ".claude.json")
+    found = _servers(cfg.get("mcpServers"), "user (~/.claude.json)")
+    found += [{"name": n, "where": "claude.ai connector (connected at least once)", "transport": "http",
+               "url_host": None, "command": None}
+              for n in cfg.get("claudeAiMcpEverConnected") or [] if isinstance(n, str)]
+    for path in MANAGED_MCP:
+        found += _servers(_read_json(path).get("mcpServers"), "managed by your organization")
+    settings = [home / ".claude" / "settings.json"] + ([Path(repo) / ".claude" / "settings.json"] if repo else [])
+    enabled = {p for f in settings for p, on in (_read_json(f).get("enabledPlugins") or {}).items() if on}
+    installed = _read_json(home / ".claude" / "plugins" / "installed_plugins.json").get("plugins") or {}
+    for plugin in sorted(enabled):
+        entries = installed.get(plugin) or []
+        root = Path(entries[0].get("installPath", "")) if entries and isinstance(entries[0], dict) else None
+        if not root or not root.is_dir():
+            continue
+        manifest = _read_json(root / ".claude-plugin" / "plugin.json").get("mcpServers")
+        block = _read_json(root / manifest).get("mcpServers") if isinstance(manifest, str) else manifest
+        block = block or _read_json(root / ".mcp.json").get("mcpServers")
+        found += _servers(block, f"plugin {plugin}", prefix=f"plugin:{plugin.split('@')[0]}:")
+    if repo:
+        found += _servers(_read_json(Path(repo) / ".mcp.json").get("mcpServers"), "project (.mcp.json)")
+        for proj, pc in (cfg.get("projects") or {}).items():
+            if proj == repo or proj.startswith(repo.rstrip("/") + "/"):
+                found += _servers((pc or {}).get("mcpServers"), f"local to {proj} (~/.claude.json)")
+    return found
+
+
+def reaches_around(e: dict) -> bool:
+    """Whether a call that reached a host stands in for a connection the agent lacks: an HTTP client in the shell,
+    or a WebFetch that failed (a sign-in wall, a private page). A WebFetch that worked read a public page, which is
+    what WebFetch is for; a service's own command-line tool (gh) or git is a connection already; `open` shows you
+    the page."""
+    if e["tool"] == "WebFetch":
+        return e["status"] == "error"
+    program = (e["command_class"] or "").split(" ")[0]
+    return e["tool"] == "Bash" and program not in CONNECTED_CLIS and program not in NOT_THE_AGENT
+
+
+def external_host(b: Builder, runs, steps, servers_by_session: dict[str, set[str]]) -> None:
     seen: dict[str, dict[str, str]] = defaultdict(dict)
     how: dict[str, Counter] = defaultdict(Counter)
     for r in runs:
         for e in steps.get(r["run_key"], []):
-            for h in json.loads(e["hosts"]) if e["hosts"] else []:
+            if e["kind"] != "tool_call" or not e["hosts"] or not reaches_around(e):
+                continue
+            for h in json.loads(e["hosts"]):
                 seen[h].setdefault(r["run_key"], _ref(e))
-                how[h][e["command_class"] or e["tool"]] += 1
+                how[h]["WebFetch that failed" if e["tool"] == "WebFetch" else e["command_class"] or e["tool"]] += 1
+    setup: dict[str | None, list[dict]] = {}
     for host, rs in sorted(seen.items(), key=lambda kv: -len(kv[1]))[:MAX_PER_SIGNAL]:
-        if len(rs) >= 2:
-            via = ", ".join(c for c, _ in how[host].most_common(3))
-            b.add("mcp_server", "external_host", host,
-                  f"The agent reached {host} in {len(rs)} runs (via {via})", rs.keys(), rs.values())
+        if len(rs) < 2:
+            continue
+        service, via = service_of(host), ", ".join(c for c, _ in how[host].most_common(3))
+        had = {k: sorted(s for s in servers_by_session.get(b.runs_by_key[k]["session_id"], ()) if serves(s, service))
+               for k in rs}
+        named = sorted({s for v in had.values() for s in v})
+        if named:  # connected in those sessions, and the agent went around it
+            b.add("claude_md", "external_host", host,
+                  f"The agent reached {host} in {len(rs)} runs with {via}, though the MCP server {', '.join(named)} "
+                  f"was connected in {sum(1 for v in had.values() if v)} of them; a CLAUDE.md line can tell it to "
+                  "use that server", rs.keys(), rs.values())
+            continue
+        repos = {b.runs_by_key[k]["repo"] for k in rs}
+        for repo in repos:
+            setup.setdefault(repo, mcp_setup(repo))
+        if any(serves(server_name(s["name"]), service, s["url_host"]) for repo in repos for s in setup[repo]):
+            continue  # connected since those runs: the setup already has it
+        b.add("mcp_server", "external_host", host,
+              f"The agent reached {host} in {len(rs)} runs with {via}, and no MCP server or connector for it was "
+              "connected", rs.keys(), rs.values())
 
 
 def pasted_content(b: Builder, runs, steps) -> None:
     seen: dict[str, dict[str, str]] = defaultdict(dict)
     for r in runs:
         for e in steps.get(r["run_key"], []):
-            if e["kind"] == "prompt" and (e["pasted_chars"] or 0) >= PASTED_MIN_CHARS:
+            if e["kind"] == "prompt" and (e["pasted_chars"] or 0) - (e["quoted_chars"] or 0) >= PASTED_MIN_CHARS:
                 seen[r["repo"] or "?"].setdefault(r["run_key"], _ref(e))
     for repo, rs in seen.items():
         if len(rs) >= 2:
             b.add("mcp_server", "pasted_content", f"pasted|{repo}",
-                  f"You pasted content ({PASTED_MIN_CHARS}+ characters) into {len(rs)} runs; if it comes from the "
-                  "same app each time, a connector could supply it", rs.keys(), rs.values(),
+                  f"You pasted text from outside the session ({PASTED_MIN_CHARS}+ characters) into {len(rs)} runs; "
+                  "if it comes from the same app each time, a connector could supply it", rs.keys(), rs.values(),
                   repo=None if repo == "?" else repo)
 
 
@@ -586,8 +707,10 @@ def merge_shared_causes(b: Builder) -> None:
 
 
 def detect(runs: list[dict], steps: dict[str, list[dict]], commands: dict[int, str], errors: dict[int, str],
-           workflows: list[dict], runs_of: dict[str, list[str]]) -> list[dict]:
-    """Every opportunity code can see. `runs` exclude the investigating agent's own runs."""
+           workflows: list[dict], runs_of: dict[str, list[str]],
+           servers_by_session: dict[str, set[str]] | None = None) -> list[dict]:
+    """Every opportunity code can see. `runs` exclude the investigating agent's own runs; `servers_by_session` holds
+    the MCP servers each session could call."""
     b = Builder({r["run_key"]: r for r in runs})
     same_commands(b, runs, steps, commands)
     same_request(b, runs)
@@ -597,7 +720,7 @@ def detect(runs: list[dict], steps: dict[str, list[dict]], commands: dict[int, s
     repeated_instruction(b, runs, steps)
     blocked_repeatedly(b, runs, steps, commands)
     you_approved(b, runs, steps)
-    external_host(b, runs, steps)
+    external_host(b, runs, steps, servers_by_session or {})
     pasted_content(b, runs, steps)
     same_delegation(b, runs, steps)
     help_chain(b, runs, steps, commands)

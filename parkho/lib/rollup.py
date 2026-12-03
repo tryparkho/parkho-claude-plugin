@@ -22,7 +22,7 @@ from datetime import datetime
 from itertools import combinations
 from pathlib import Path
 
-from extract import similarity, word_overlap
+from extract import server_of_tool, similarity, word_overlap
 from turns import parse_ts
 
 # L5: what starts a run
@@ -221,7 +221,8 @@ def build_run(session_id: str, main: list[dict], subs: list[dict], openers: dict
         "skills": json.dumps(skills) if skills else None,
         "fingerprint": opener.get("fingerprint"), "word_hashes": opener.get("word_hashes"),
         "request_words": opener.get("words"),
-        "pasted_chars": opener.get("pasted_chars") or 0,
+        # pasted from outside the session: quoting the agent's own replies back to it is not outside help
+        "pasted_chars": max(0, (opener.get("pasted_chars") or 0) - (opener.get("quoted_chars") or 0)),
         "day": local_day(first["start_ts"]),
         "start_ts": min((t["start_ts"] for t in main if t["start_ts"]), default=None),
         "end_ts": max((t["end_ts"] for t in main if t["end_ts"]), default=None),
@@ -448,7 +449,8 @@ def rebuild(conn) -> dict:
     for t in conn.execute("SELECT * FROM turn ORDER BY file_key, seq"):
         turns_by_file[t["file_key"]].append(dict(t))
     openers = {(e["file_key"], e["line_no"]): dict(e) for e in conn.execute(
-        "SELECT file_key, line_no, kind, origin, words, via_button, fingerprint, word_hashes, pasted_chars, skill FROM event "
+        "SELECT file_key, line_no, kind, origin, words, via_button, fingerprint, word_hashes, pasted_chars, quoted_chars, "
+        "skill FROM event "
         "WHERE kind IN ('prompt', 'slash', 'notice') AND block = 0 AND copied_from IS NULL")}
     errors_by_turn: dict[tuple, list[dict]] = defaultdict(list)
     for e in conn.execute("SELECT file_key, turn_seq, soft_error, error_template_id, input_hash FROM event "
@@ -473,6 +475,16 @@ def rebuild(conn) -> dict:
                           "ORDER BY ts, file_key, line_no, block"):
         steps_by_turn[(e["file_key"], e["turn_seq"])].append(dict(e))
     commands = dict(conn.execute("SELECT id, template FROM command_template").fetchall())
+
+    # MCP servers each session could call: those its tool lists named, and those it called
+    servers_by_session: dict[str, set[str]] = defaultdict(set)
+    for f in files.values():
+        servers_by_session[f["session_id"]] |= set(json.loads(f["mcp_servers"] or "[]"))
+    for e in conn.execute("SELECT DISTINCT session_id, tool FROM event WHERE kind = 'tool_call' "
+                          "AND substr(tool, 1, 5) = 'mcp__' AND copied_from IS NULL"):
+        server = server_of_tool(e["tool"])
+        if server:
+            servers_by_session[e["session_id"]].add(server)
 
     roots: dict = {}
     runs: list[dict] = []
@@ -544,7 +556,7 @@ def rebuild(conn) -> dict:
         if r["workflow_key"]:
             runs_of[r["workflow_key"]].append(r["run_key"])
     found = opportunities.detect([r for r in runs if not r["investigation"]], steps, commands, error_texts,
-                                 workflows, runs_of)
+                                 workflows, runs_of, servers_by_session)
     for o in found:
         _insert(conn, "opportunity", o)
 
@@ -574,6 +586,7 @@ def rebuild(conn) -> dict:
             "subagent_files": sum(1 for sf in files.values() if sf["session_id"] == f["session_id"] and sf["agent_id"]),
             "subagent_tool_calls": sum(t["tool_calls"] for t in subs),
             "subagent_errors": sum(t["errors"] for t in subs),
+            "mcp_servers": json.dumps(sorted(servers_by_session.get(f["session_id"], ()))),
         }
         _insert(conn, "session", s)
         t = tasks.setdefault(task_key, {"task_key": task_key, "repo": repo, "branch": f["git_branch"], "sessions": 0,

@@ -422,23 +422,40 @@ def listed(kind: str) -> str:
 
 
 def tool_mcp_servers(args: dict) -> str:
-    def describe(name: str, cfg: dict, scope: str) -> str:
-        if cfg.get("url"):
-            host = re.sub(r"^https?://([^/]+).*$", r"\1", str(cfg["url"]))
-            how = f"{cfg.get('type', 'http')} {host}"
-        else:
-            how = f"stdio {Path(str(cfg.get('command', '?'))).name}"
-        return f"{name} · {scope} · {how}"  # never args or env: they can hold tokens
+    from extract import server_name, server_of_tool
+    from opportunities import mcp_setup
 
-    lines = []
     cfg = read_json(home() / ".claude.json")
-    lines += [describe(n, c or {}, "user") for n, c in (cfg.get("mcpServers") or {}).items()]
-    for proj, pc in (cfg.get("projects") or {}).items():
-        lines += [describe(n, c or {}, f"local to {proj}") for n, c in ((pc or {}).get("mcpServers") or {}).items()]
-    for repo in known_repos():
-        lines += [describe(n, c or {}, f"project {repo.name} (.mcp.json)")
-                  for n, c in (read_json(repo / ".mcp.json").get("mcpServers") or {}).items() if (repo / ".mcp.json").is_file()]
-    return "\n".join(lines) or "no MCP servers configured in Claude Code"
+    repos = [None] + [str(r) for r in known_repos()]
+    repos += [p for p, pc in (cfg.get("projects") or {}).items() if (pc or {}).get("mcpServers") and p not in repos]
+    lines, listed = [], set()
+    for repo in repos:
+        for s in mcp_setup(repo):
+            if (s["name"], s["where"]) in listed:
+                continue
+            listed.add((s["name"], s["where"]))
+            how = f"{s['transport']} {s['url_host']}" if s["url_host"] else \
+                f"{s['transport']} {s['command']}" if s["command"] else s["transport"]
+            lines.append(f"{s['name']} · {s['where']} · {how}")  # never args, env or headers: they can hold tokens
+    out = ["Set up now:"] + (lines or ["(none in Claude Code's files)"])
+
+    sessions: dict[str, list[str]] = {}
+    for r in store().execute("SELECT mcp_servers, start_ts FROM session WHERE mcp_servers IS NOT NULL"):
+        for name in json.loads(r[0]):
+            sessions.setdefault(name, []).append((r[1] or "")[:10])
+    calls: dict[str, int] = {}
+    for tool, n in store().execute("SELECT tool, COUNT(*) FROM event WHERE kind = 'tool_call' "
+                                   "AND substr(tool, 1, 5) = 'mcp__' AND copied_from IS NULL GROUP BY tool"):
+        server = server_of_tool(tool)
+        if server:
+            calls[server] = calls.get(server, 0) + n
+    set_up = {server_name(s.split(" · ")[0]) for s in lines}
+    seen = [f"{name} · {len(days)} sessions, last {max(days) or '?'} · {calls.get(name, 0)} calls"
+            + ("" if name in set_up else " · not in the files above (a connector, or added by the app)")
+            for name, days in sorted(sessions.items(), key=lambda kv: (-len(kv[1]), kv[0]))]
+    out += ["", "Seen in your sessions (Claude Code's tool lists and calls, as mcp__<server>__ names):"]
+    out += seen or ["(none recorded)"]
+    return "\n".join(out)
 
 
 def tool_memory(args: dict) -> str:
@@ -519,7 +536,9 @@ TOOLS = {
     "skill": ("One skill's full SKILL.md and its other files.", _schema({"name": {"type": "string"}}, ["name"]), tool_skill),
     "commands": ("Your custom slash commands.", _schema(), lambda a: listed("commands")),
     "agents": ("Your custom subagents.", _schema(), lambda a: listed("agents")),
-    "mcp_servers": ("MCP servers configured in Claude Code: name, scope, transport (no args or env).", _schema(), tool_mcp_servers),
+    "mcp_servers": ("MCP servers and connectors you have: those in Claude Code's files now (yours, plugins', "
+                    "claude.ai connectors, projects') and those your sessions could call. Names, scope, transport and "
+                    "host only (never args, env or headers).", _schema(), tool_mcp_servers),
     "memory": ("Claude's auto-memory for a project (repository path or name); without project, which projects have memory.",
                _schema({"project": {"type": "string"}}), tool_memory),
 }

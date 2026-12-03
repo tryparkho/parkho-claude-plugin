@@ -27,15 +27,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import rollup  # noqa: E402
-from extract import EXTRACTOR_VERSION, extract, to_evidence  # noqa: E402
+from extract import EXTRACTOR_VERSION, SessionText, extract, mcp_servers_listed, to_evidence  # noqa: E402
 from turns import build_turns, parse_ts  # noqa: E402
 
 SCHEMA = (Path(__file__).resolve().parent / "schema.sql").read_text()
 # Bump when the event, turn or error_template tables change. Those tables are then dropped and re-derived
 # from L1; source_file (L0) and record (L1) are never dropped.
-SCHEMA_VERSION = 8  # 4: event.copied_from; 5: run.investigation; 6: command templates, hosts, opportunity;
+SCHEMA_VERSION = 9  # 4: event.copied_from; 5: run.investigation; 6: command templates, hosts, opportunity;
                     # 7: word hashes, error chains, run endings and starting commit, repeated-work route
-                    # 8: event.arg_files and rule_source, opportunity.also
+                    # 8: event.arg_files and rule_source, opportunity.also; 9: event.quoted_chars,
+                    # session.mcp_servers
 DERIVED_TABLES = ("event", "turn", "error_template", "command_template", "session", "task", "run", "run_turn",
                   "workflow", "workflow_run", "opportunity")
 DEFAULT_ROOT = Path(os.environ.get("PSL_ROOT") or "~/.claude/projects").expanduser()
@@ -46,7 +47,7 @@ EVENT_COLUMNS = (
     "origin", "words", "pasted_chars", "images", "via_button", "fingerprint", "tool", "tool_use_id", "input_hash",
     "input_chars", "command_class", "skill", "subagent_type", "paths", "status", "attribution_skill", "chars",
     "stop_reason", "request_id", "model", "tokens_in", "tokens_out", "trigger", "pre_tokens", "post_tokens",
-    "duration_ms", "hosts", "word_hashes", "arg_files",
+    "duration_ms", "hosts", "word_hashes", "arg_files", "quoted_chars",
 )
 
 
@@ -111,9 +112,14 @@ def _tables_match(conn: sqlite3.Connection) -> bool:
                for t, cols in _expected_columns().items())
 
 
+L0_COLUMNS = (("created", "REAL"), ("mcp_servers", "TEXT"))
+
+
 def _add_l0_columns(conn: sqlite3.Connection) -> None:
-    if "created" not in {r[1] for r in conn.execute("PRAGMA main.table_info(source_file)")}:
-        conn.execute("ALTER TABLE source_file ADD COLUMN created REAL")  # L0 is never dropped, so add the column
+    have = {r[1] for r in conn.execute("PRAGMA main.table_info(source_file)")}
+    for name, kind in L0_COLUMNS:
+        if name not in have:
+            conn.execute(f"ALTER TABLE source_file ADD COLUMN {name} {kind}")  # L0 is never dropped: add the column
 
 
 def connect(data_dir: Path, upgrade: bool = True) -> sqlite3.Connection:
@@ -267,23 +273,47 @@ def rebuild_turns(conn: sqlite3.Connection, file_key: str, session_id: str, agen
 # ---------------------------------------------------------------- one file
 
 
+def mcp_servers_in(path: Path, upto: int) -> set[str]:
+    """MCP servers named in the tool lists of a file's first `upto` bytes (for files read before L0 kept them)."""
+    found: set[str] = set()
+    with path.open("rb") as fh:
+        for line in fh.read(upto).split(b"\n"):
+            if b'"attachment"' in line and (b"deferred_tools" in line or b"mcp_instructions" in line):
+                try:
+                    found |= mcp_servers_listed(json.loads(line))
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    continue
+    return found
+
+
 def ingest_file(conn, path: Path, file_key: str, session_id: str, agent_id: str | None, project_dir: str) -> dict:
     st = path.stat()
     row = conn.execute("SELECT * FROM source_file WHERE file_key = ?", (file_key,)).fetchone()
     offset, lines_read = (row["bytes_read"], row["lines_read"]) if row else (0, 0)
     conn.execute("BEGIN")
     try:
+        servers = set(json.loads(row["mcp_servers"])) if row and row["mcp_servers"] is not None else None
         if row is None:
             conn.execute(
                 "INSERT INTO source_file (file_key, path, session_id, agent_id, project_dir, first_seen, created) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)", (file_key, str(path), session_id, agent_id, project_dir, now(), birthtime(st)))
         elif st.st_size < offset or (offset and row["head_hash"] != head_hash(path, offset)):
             forget_file(conn, file_key)  # rewritten, not appended to: read it again from the start
-            offset, lines_read = 0, 0
+            offset, lines_read, servers = 0, 0, set()
         elif st.st_size == offset:
-            conn.execute("UPDATE source_file SET gone_at = NULL WHERE file_key = ?", (file_key,))
+            backfilled = servers is None  # read before L0 kept MCP servers: look once at what was read
+            if backfilled:
+                servers = mcp_servers_in(path, offset)
+            conn.execute("UPDATE source_file SET gone_at = NULL, mcp_servers = ? WHERE file_key = ?",
+                         (json.dumps(sorted(servers)), file_key))
             conn.execute("COMMIT")
-            return {"lines": 0, "records": 0, "events": 0, "changed": False}
+            return {"lines": 0, "records": 0, "events": 0, "changed": backfilled}
+        if servers is None:
+            servers = mcp_servers_in(path, offset) if offset else set()
+        # Text the file showed before this read, loaded only if a new message pastes something
+        said = SessionText((lambda: [json.loads(zlib.decompress(r[0])) for r in conn.execute(
+            "SELECT payload FROM ev.record WHERE file_key = ? AND line_no <= ? ORDER BY line_no",
+            (file_key, lines_read)).fetchall()]) if lines_read else None)
 
         with path.open("rb") as fh:
             fh.seek(offset)
@@ -298,6 +328,7 @@ def ingest_file(conn, path: Path, file_key: str, session_id: str, agent_id: str 
                 raw = json.loads(line)
             except (json.JSONDecodeError, UnicodeDecodeError):
                 continue
+            servers |= mcp_servers_listed(raw)
             ev = to_evidence(raw)
             if ev is None:
                 continue
@@ -320,14 +351,15 @@ def ingest_file(conn, path: Path, file_key: str, session_id: str, agent_id: str 
                  zlib.compress(json.dumps(ev, ensure_ascii=False).encode(), 6)))
             records += 1
             if not duplicate:
-                events += apply_events(conn, file_key, session_id, agent_id, *extract(ev, line_no))
+                events += apply_events(conn, file_key, session_id, agent_id, *extract(ev, line_no, said))
+            said.add(ev)
         sets = "".join(f", {k} = COALESCE({k}, ?)" for k in info)
         conn.execute(
             f"UPDATE source_file SET bytes_read = ?, lines_read = ?, size = ?, mtime = ?, head_hash = ?, "
-            f"last_read = ?, gone_at = NULL, title = COALESCE(?, title){sets} WHERE file_key = ?",
+            f"last_read = ?, gone_at = NULL, title = COALESCE(?, title), mcp_servers = ?{sets} WHERE file_key = ?",
             (offset + len(complete), lines_read + complete.count(b"\n"), st.st_size, st.st_mtime,
              head_hash(path, offset + len(complete)), now(),
-             custom_title or ai_title, *info.values(), file_key))
+             custom_title or ai_title, json.dumps(sorted(servers)), *info.values(), file_key))
         rebuild_turns(conn, file_key, session_id, agent_id)
         conn.execute("COMMIT")
     except BaseException:
@@ -397,14 +429,17 @@ def rederive(conn: sqlite3.Connection, in_transaction: bool = False) -> dict:
         events = 0
         for f in files:
             seen: set[str] = set()
+            said = SessionText()
             for r in conn.execute("SELECT line_no, uuid, payload FROM ev.record WHERE file_key = ? ORDER BY line_no",
                                   (f["file_key"],)).fetchall():
+                ev = json.loads(zlib.decompress(r["payload"]))
                 if r["uuid"]:
                     if r["uuid"] in seen:
                         continue
                     seen.add(r["uuid"])
-                ev = json.loads(zlib.decompress(r["payload"]))
-                events += apply_events(conn, f["file_key"], f["session_id"], f["agent_id"], *extract(ev, r["line_no"]))
+                events += apply_events(conn, f["file_key"], f["session_id"], f["agent_id"],
+                                       *extract(ev, r["line_no"], said))
+                said.add(ev)
             rebuild_turns(conn, f["file_key"], f["session_id"], f["agent_id"])
         mark_copies(conn)
         rollup.rebuild(conn)
