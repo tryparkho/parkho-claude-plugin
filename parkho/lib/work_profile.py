@@ -274,11 +274,14 @@ def installed_now(repos: list[str], seen_skills: set[str], seen_agents: set[str]
     paths = [Path(r) for r in repos if Path(r).is_dir()]
     items: list[dict] = []
 
-    def add(name, kind, source, scope=None, path=None, version=None, sha=None, enabled=True, listing=0):
+    def add(name, kind, source, scope=None, path=None, version=None, sha=None, enabled=True, listing=0,
+            installed_at=None):
         items.append({"name": str(name), "kind": kind, "source": source, "scope": scope,
                       "path": str(path) if path else None, "version": version, "sha": sha, "enabled": int(enabled),
-                      "listing_chars": listing})
+                      "listing_chars": listing, "installed_at": installed_at})
 
+    plugins = claude_setup.installed_plugins()
+    installed_at = {p["name"]: p.get("installed_at") for p in plugins}  # a plugin's skills date from the plugin
     overrides = claude_setup.skill_overrides(paths)
     for source, f in claude_setup.skill_files(paths):
         meta = claude_setup.frontmatter(f)
@@ -287,11 +290,14 @@ def installed_now(repos: list[str], seen_skills: set[str], seen_agents: set[str]
         how = overrides.get(name) or overrides.get(normalise_skill(name) or "")
         listed = 0 if off or how in ("off", "user-invocable-only") or meta.get("disable-model-invocation") == "true" \
             else len(name) if how == "name-only" else len(name) + len(meta.get("description", ""))
-        add(name, "skill", source.removesuffix(" (not enabled)"), path=f.parent, enabled=not off, listing=listed)
+        source = source.removesuffix(" (not enabled)")
+        plugin = source.removeprefix("plugin ").removesuffix(" (synced)") if source.startswith("plugin ") else None
+        add(name, "skill", source, path=f.parent, enabled=not off, listing=listed,
+            installed_at=installed_at.get(plugin) if plugin else None)
     enabled = claude_setup.enabled_plugins(paths)
-    for p in claude_setup.installed_plugins():
+    for p in plugins:
         add(p["name"], "plugin", p["source"], p["scope"], p["path"], p["version"], p["sha"],
-            enabled=p["source"] == "synced plugin" or p["name"] in enabled)
+            enabled=p["source"] == "synced plugin" or p["name"] in enabled, installed_at=p.get("installed_at"))
     for kind in ("agents", "commands"):
         for source, f in claude_setup.markdown_items(kind, paths):
             add(f.stem, kind[:-1], source, path=f)
@@ -310,20 +316,31 @@ def installed_now(repos: list[str], seen_skills: set[str], seen_agents: set[str]
     return items
 
 
+FIRST_LOOK = "setup_first_look"  # meta key: when Parkho first recorded your setup
+
+
 def installed_snapshot(conn, items: list[dict], ts: str) -> list[dict]:
     """Records what is installed now in `installed` and returns the items that were there before and are gone now.
-    Nothing is marked gone when Claude Code's folder cannot be read (a moved home folder is not a removal)."""
+    Nothing is marked gone when Claude Code's folder cannot be read (a moved home folder is not a removal).
+
+    first_seen is when you got an item, as far as Parkho can tell: Claude Code's install date for a plugin and its
+    skills; otherwise "" (there all along) for what Parkho finds on its first look, and the time it first saw it for
+    anything after. Runs before first_seen are not counted as missing the item."""
+    first_look = conn.execute("SELECT 1 FROM meta WHERE key = ?", (FIRST_LOOK,)).fetchone() is None
     seen = set()
     for i in items:
         seen.add((i["kind"], i["name"], i["source"]))
+        since = i.get("installed_at") or ("" if first_look else ts)
         conn.execute(
             "INSERT INTO installed (name, kind, source, scope, path, version, sha, enabled, listing_chars, first_seen, "
             "last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (kind, name, source) DO UPDATE SET "
             "scope = excluded.scope, path = excluded.path, version = excluded.version, sha = excluded.sha, "
             "enabled = excluded.enabled, listing_chars = excluded.listing_chars, last_seen = excluded.last_seen, "
-            "removed_at = NULL",
+            "removed_at = NULL" + (", first_seen = excluded.first_seen" if first_look else ""),
             (i["name"], i["kind"], i["source"], i["scope"], i["path"], i["version"], i["sha"], i["enabled"],
-             i.get("listing_chars") or 0, ts, ts))
+             i.get("listing_chars") or 0, since, ts))
+    if first_look:
+        conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (FIRST_LOOK, ts))
     if not (claude_setup.home() / ".claude").is_dir():
         return []
     gone = [dict(r) for r in conn.execute("SELECT * FROM installed WHERE removed_at IS NULL")

@@ -18,7 +18,7 @@ import re
 import statistics
 import subprocess
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from itertools import combinations
 from pathlib import Path
 
@@ -567,7 +567,7 @@ def rebuild(conn) -> dict:
         _insert(conn, "profile", row)
     seen_skills = {v for sig in signals.values() for v in sig["skill"]}
     seen_agents = {str(e["subagent_type"]).lower() for es in steps.values() for e in es if e["subagent_type"]}
-    stamp = datetime.now().astimezone().isoformat(timespec="seconds")
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")  # UTC, like run times: compared with them
     work_profile.installed_snapshot(conn, work_profile.installed_now(repos, seen_skills, seen_agents), stamp)
     installed = [dict(r) for r in conn.execute("SELECT * FROM installed")]
 

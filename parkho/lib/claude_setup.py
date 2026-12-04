@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 SKIP_DIRS = {"node_modules", ".git", "worktrees", "dist", "target", ".venv", "venv", "__pycache__", "build"}
@@ -25,6 +26,16 @@ def read_json(path: Path, errors: bool = False) -> dict:
     except (OSError, ValueError) as e:
         return {"_error": f"{type(e).__name__}: {e}"} if errors else {}
     return data if isinstance(data, dict) else {}
+
+
+def utc(value) -> str | None:
+    """An ISO time from Claude Code's files ("2026-11-18T03:15:45.470Z") as UTC to the second, the form the store
+    compares with run times; None when it is missing or not a time."""
+    try:
+        t = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
 def walk_files(root: Path, filename: str, depth: int = 4):
@@ -87,8 +98,10 @@ def installed_plugins() -> list[dict]:
     found = []
     for name, entries in (read_json(base / "installed_plugins.json").get("plugins") or {}).items():
         e = entries[-1] if isinstance(entries, list) and entries and isinstance(entries[-1], dict) else {}
+        dates = [utc(x.get("installedAt")) for x in entries if isinstance(x, dict)] if isinstance(entries, list) else []
         found.append({"name": name, "source": "plugin", "scope": e.get("scope") or "user",
-                      "path": e.get("installPath"), "version": e.get("version"), "sha": e.get("gitCommitSha")})
+                      "path": e.get("installPath"), "version": e.get("version"), "sha": e.get("gitCommitSha"),
+                      "installed_at": min(filter(None, dates), default=None)})
     for manifest in sorted((base / "synced").glob("*/manifest.json")):
         for p in read_json(manifest).get("plugins") or []:
             if isinstance(p, dict) and p.get("name"):

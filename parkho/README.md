@@ -27,7 +27,7 @@ To update: `/plugin marketplace update parkho`, then start a new session.
 | Command | What it does |
 |---|---|
 | `/parkho:check-opportunities` | Reads what is new in your history, then lists what is worth fixing, numbered, each with how often it happened and its cheapest fix, as code found them. Changes no file. Whether your setup already covers one, or conflicts with it, `apply-fix` checks for the one you pick. |
-| `/parkho:apply-fix <number>` | Drafts the fix for one opportunity from your own past sessions, shows it with the exact change, and applies it only after you choose **Apply**. **Dismiss** hides it for now; **Never** stops it for good. For a public skill it can first test it on one of your past requests (see below). |
+| `/parkho:apply-fix <number>` | Drafts the fix for one opportunity from your own past sessions, shows it with the exact change, and applies it only after you choose **Apply**. **Dismiss** hides it for now; **Never** stops it for good. For a text-only public skill it can first test it on one of your past requests (see below). |
 | `/parkho:settings` | Shows and changes Parkho's two settings: internet access for the catalog download (off until you turn it on) and the weekly limit on test sessions (unset until you choose one). |
 
 ## Public skills
