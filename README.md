@@ -9,6 +9,6 @@ A Claude Code plugin that reads your own Claude Code history, finds the work you
 
 Start a new session, then run `/parkho:check-opportunities`. Pick one and run `/parkho:apply-fix <number>`. `/parkho:settings` turns on the daily catalog download and sets how many test sessions a week Parkho may run.
 
-Details, data locations and requirements: [parkho/README.md](parkho/README.md).
+Details, data locations and requirements: [parkho/README.md](parkho/README.md). To get new versions, see [Updating](parkho/README.md#updating): Claude Code does not update this plugin on its own until you turn auto-update on.
 
 MIT licence.
