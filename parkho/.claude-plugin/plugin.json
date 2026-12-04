@@ -1,8 +1,8 @@
 {
   "name": "parkho",
   "displayName": "Parkho",
-  "version": "0.2.7",
-  "description": "Finds the work you repeat and where Claude struggles in your own Claude Code history, then applies the cheapest fix: a CLAUDE.md line, a script, a hook, a slash command, a skill or an MCP server. Start with /parkho:check-opportunities. Everything stays on your computer.",
+  "version": "0.3.0",
+  "description": "Finds the work you repeat and where Claude struggles in your own Claude Code history, then applies the cheapest fix: a CLAUDE.md line, a script, a hook, a slash command, a skill, an MCP server, or a reviewed public skill. Start with /parkho:check-opportunities. Parkho never sends your data.",
   "author": {
     "name": "Parkho"
   },
@@ -14,9 +14,12 @@
     "claude-md",
     "automation",
     "transcripts",
-    "productivity"
+    "productivity",
+    "public-skills"
   ],
   "network": {
-    "hosts": []
+    "hosts": [
+      "raw.githubusercontent.com"
+    ]
   }
 }

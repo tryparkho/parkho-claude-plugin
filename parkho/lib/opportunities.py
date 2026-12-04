@@ -24,6 +24,14 @@ paths, error templates, fingerprints, permission decisions) and L5 runs.
 | skill         | help_chain           | the agent probes the same program's --help in several sessions              |
 | skill         | struggle             | a workflow that qualifies on the struggle route                             |
 | skill_edit    | skill_struggles      | a workflow that already has a skill, yet struggles in most runs             |
+| claude_md     | use_what_you_have    | the agent did a public tool's work by hand while a skill, agent or server  |
+|               |                      | you have covers it, used in under half of those runs                        |
+| public_skill  | public_tool_by_hand  | the same, with nothing you have covering it and a reviewed public skill in |
+|               |                      | the catalog that does (catalog.py); help_chain and external_host rows for   |
+|               |                      | the same tool fold into it                                                  |
+| archive       | unused_public_skill  | a public skill you added and have not used in UNUSED_DAYS                    |
+| public_skill  | model_changed        | the main model changed since a public skill was added: test it again        |
+| public_skill  | public_update        | a newer reviewed version of a public skill you copied                       |
 
 A blocked call never becomes a proposal to loosen the rule that blocked it; it becomes a CLAUDE.md line that
 tells the agent the allowed way. Blocked calls are grouped by the deny rule that blocked them (read from the
@@ -70,6 +78,11 @@ RULES = {
     "struggle": (3, 2, 1, 0),
     "skill_struggles": (3, 2, 1, 0),
     "repeated_work": (3, 2, 1, 0),
+    "use_what_you_have": (2, 1, 1, 0),
+    "public_tool_by_hand": (3, 2, 1, 0),
+    "unused_public_skill": (1, 1, 1, 0),  # it waited UNUSED_DAYS: time, not runs, qualifies it
+    "model_changed": (1, 1, 1, 0),
+    "public_update": (1, 1, 1, 0),
 }
 ERROR_FAMILY_WORDS = 8    # errors whose first 8 words match are one family (one guard, several wordings)
 FIX_FOR = {
@@ -82,7 +95,10 @@ FIX_FOR = {
     "subagent": "a custom subagent with these instructions",
     "skill": "a skill",
     "skill_edit": "an edit to the existing skill",
+    "public_skill": "a public skill",
+    "archive": "an Archive: switch it off and set it aside (restorable)",
 }
+MAX_CANDIDATES = 3  # public skills shown per row
 SAME_REQUEST = 0.8        # requests this similar are "the same request"
 SAME_INSTRUCTION = 0.8
 SAME_DELEGATION = 0.6
@@ -132,10 +148,10 @@ class Builder:
         self.rows: dict[str, dict] = {}
 
     def add(self, fix_type: str, signal: str, subject: str, summary: str, run_keys, refs, *, repo=None,
-            scope=None, workflow_key=None, occurrences=None) -> None:
+            scope=None, workflow_key=None, occurrences=None) -> str | None:
         rs = [self.runs_by_key[k] for k in dict.fromkeys(run_keys) if k in self.runs_by_key]
         if not rs:
-            return
+            return None
         sessions = len({r["session_id"] for r in rs})
         days = len({r["day"] for r in rs})
         repos = {r["repo"] for r in rs if r["repo"]}
@@ -160,6 +176,7 @@ class Builder:
             "refs": json.dumps(list(dict.fromkeys(refs))[:20]),
             "status": "Qualifies" if not unmet else "Too early to tell", "also": None,
         }
+        return key
 
 
 # ---------------------------------------------------------------- detectors
@@ -505,13 +522,13 @@ def _servers(block, where: str, prefix: str = "") -> list[dict]:
     return found
 
 
-def mcp_setup(repo: str | None = None) -> list[dict]:
+def mcp_setup(repo: str | None = None, cfg: dict | None = None) -> list[dict]:
     """The MCP servers and connectors Claude Code is set up with, as the files are now: yours, your claude.ai
     connectors, your enabled plugins' and your organization's, plus, for a repository, its .mcp.json and the servers
     local to it. Connectors are known only by name ("connected at least once"); servers the desktop app adds are
     in no file, so only the transcripts show them."""
     home = Path(os.environ.get("PSL_HOME") or Path.home())
-    cfg = _read_json(home / ".claude.json")
+    cfg = _read_json(home / ".claude.json") if cfg is None else cfg  # ~/.claude.json, when the caller read it
     found = _servers(cfg.get("mcpServers"), "user (~/.claude.json)")
     found += [{"name": n, "where": "claude.ai connector (connected at least once)", "transport": "http",
                "url_host": None, "command": None}
@@ -678,6 +695,219 @@ def from_workflows(b: Builder, workflows, runs_of: dict[str, list[str]]) -> None
                   rks, [], workflow_key=w["workflow_key"])
 
 
+# ---------------------------------------------------------------- public tools worked by hand (D5)
+
+
+def _what(found: dict[str, set[str]]) -> str:
+    parts = []
+    if found.get("commands"):
+        parts.append("ran " + ", ".join(f"`{c}`" for c in sorted(found["commands"])[:3]))
+    if found.get("hosts"):
+        parts.append("reached " + ", ".join(sorted(found["hosts"])[:3]))
+    if found.get("files"):
+        parts.append("worked on " + ", ".join(sorted(found["files"])[:3]))
+    return "; ".join(parts)
+
+
+def _first_ref(steps: list[dict], commands: dict[int, str], found: dict[str, set[str]]) -> str | None:
+    from work_profile import programs
+    for e in steps:
+        if e["kind"] != "tool_call":
+            continue
+        template = commands.get(e["command_template_id"], "") if e["command_template_id"] else ""
+        hosts = set(json.loads(e["hosts"])) if e["hosts"] else set()
+        files = {Path(p).name for p in (json.loads(e["paths"]) if e["paths"] else [])
+                 + (json.loads(e["arg_files"]) if e["arg_files"] else [])}
+        if set(programs(template)) & found.get("commands", set()) or hosts & found.get("hosts", set()) \
+                or files & found.get("files", set()):
+            return _ref(e)
+    return None
+
+
+def by_hand(b: Builder, runs, steps, commands: dict[int, str], signals: dict, entries: list[dict],
+            installed: list[dict], locks: dict[str, str], public_decisions: dict[str, str], pol: dict,
+            locks_ts: dict | None = None) -> dict:
+    """Runs where the agent worked with a public tool or service by hand: ran its command-line tool, reached its docs
+    or API, or worked on its files, matched to the catalog's entries. One row per service:
+      - you have something that covers it (an entry you installed, Claude Code's bundled skill or agent, or your own
+        skill or MCP server named for it) and it was used in at least half the runs: no row;
+      - you have it, and it went unused: "use what you have", a CLAUDE.md line saying when to use it;
+      - you have nothing for it: a public skill row with up to three reviewed entries (none you said never to, or
+        removed, or that your organization's rules forbid).
+    Returns the public skills for each public_skill row, best first."""
+    import catalog
+    paths: dict[str, set[str]] = defaultdict(set)
+    for r in runs:
+        for e in steps.get(r["run_key"], []):
+            if e["kind"] == "tool_call":
+                paths[r["run_key"]] |= set(json.loads(e["paths"]) if e["paths"] else []) \
+                    | set(json.loads(e["arg_files"]) if e["arg_files"] else [])
+    by_service: dict[str, dict[str, dict[str, dict]]] = defaultdict(lambda: defaultdict(dict))
+    for r in runs:
+        sig = signals.get(r["run_key"])
+        for e in entries if sig else []:
+            m = catalog.matches(e, sig, paths[r["run_key"]])
+            if catalog.is_use(m):
+                by_service[str(e.get("service") or e["name"]).lower()][r["run_key"]][e["id"]] = m
+    ids = catalog.by_id(entries)
+    installed_at = {**{(i["kind"], i["name"]): i.get("first_seen") or "" for i in installed}, **(locks_ts or {})}
+    budget, used_chars = catalog.listing_budget(), catalog.listing_chars(installed)
+    candidates: dict[str, list[dict]] = {}
+    for service, per_run in sorted(by_service.items(), key=lambda kv: -len(kv[1]))[:MAX_PER_SIGNAL]:
+        found: dict[str, set[str]] = defaultdict(set)
+        for ms in per_run.values():
+            for m in ms.values():
+                for k in ("commands", "hosts", "files"):
+                    found[k] |= set(m.get(k, []))
+        refs = {rk: _first_ref(steps.get(rk, []), commands, found) for rk in per_run}
+        refs = {rk: ref for rk, ref in refs.items() if ref}
+        matched = {eid for ms in per_run.values() for eid in ms}
+        covers: dict[tuple, dict] = {}
+        for eid in sorted(matched):
+            item = catalog.have(ids[eid], installed, locks)
+            if item:
+                covers[(item["kind"], item["name"])] = dict(item, _since=added_at(ids[eid], item, installed_at))
+        for item in catalog.own_covers(service, installed):
+            covers.setdefault((item["kind"], item["name"]), dict(item, _since=item.get("first_seen") or ""))
+        run_keys = list(per_run)
+        if covers:
+            since = min(i["_since"] for i in covers.values())  # runs before you had it were not misses
+            run_keys = [rk for rk in run_keys if (b.runs_by_key[rk]["start_ts"] or "") >= since]
+            if not run_keys:
+                continue
+            used = [rk for rk in run_keys if any(catalog.used(i, signals[rk], installed) for i in covers.values())]
+            if 2 * len(used) >= len(run_keys):
+                continue  # covered, and used in those runs
+            unused = [rk for rk in run_keys if rk not in used]
+            names = ", ".join(f"{i['name']} ({i['kind'].replace('_', ' ')})" for i in covers.values())
+            key = b.add("claude_md", "use_what_you_have", f"use:{service}",
+                        f"The agent {_what(found)} in {len(unused)} runs without {names}, which you have and which "
+                        f"covers it" + (f" (used in {len(used)} of {len(run_keys)})" if used else ""),
+                        unused, [refs[k] for k in unused if k in refs])
+            if key:
+                b.rows[key]["fix"] = f"a CLAUDE.md line saying when to use {names}"
+                b.rows[key]["_names"] = found["commands"] | found["hosts"]
+            continue
+        ranked = []
+        for eid in matched:
+            e = ids[eid]
+            if (e.get("install") or {}).get("bundled") or public_decisions.get(eid) in ("never", "removed") \
+                    or catalog.blocked(e, pol):
+                continue
+            runs_matched = sum(1 for ms in per_run.values() if eid in ms)
+            packages = max((len(ms[eid].get("packages", [])) for ms in per_run.values() if eid in ms), default=0)
+            ranked.append((-runs_matched, -packages, e.get("class") != "text_only", eid))
+        if not ranked:
+            continue
+        top = [ids[x[-1]] for x in sorted(ranked)[:MAX_CANDIDATES]]
+        key = b.add("public_skill", "public_tool_by_hand", f"public:{service}",
+                    f"The agent {_what(found)} in {len(run_keys)} runs with no skill for it; reviewed public "
+                    f"skills cover it: " + ", ".join(catalog.label(e) for e in top), run_keys, refs.values())
+        if key:
+            b.rows[key]["fix"] = "a public skill: " + ", ".join(catalog.label(e) for e in top)
+            candidates[key] = [{"opportunity_key": key, "rank": i + 1, "entry_id": e["id"],
+                                "matched_on": catalog.dumps({k: sorted(set().union(*(ms[e["id"]].get(k, []) for ms in
+                                                                                      per_run.values() if e["id"] in ms)))
+                                                             for k in ("commands", "hosts", "files", "packages")}),
+                                "room": catalog.room(e, used_chars, budget), "class": e.get("class") or "runs_code"}
+                               for i, e in enumerate(top)]
+            b.rows[key]["_names"] = found["commands"] | found["hosts"]
+    return candidates
+
+
+def added_at(entry: dict, item: dict, installed_at: dict) -> str:
+    """When you got an entry: "" for Claude Code's bundled ones (always there), else when Parkho copied it or first saw
+    it installed."""
+    if (entry.get("install") or {}).get("bundled"):
+        return ""
+    return installed_at.get(("lock", entry["id"])) or installed_at.get((item["kind"], item["name"])) or ""
+
+
+UNUSED_DAYS = 30  # a public skill you added and the agent never used in this many days: an Archive proposal
+
+
+def after_install(b: Builder, runs, steps, signals: dict, entries: list[dict], installed: list[dict],
+                  locks: dict[str, dict], models: list[tuple[str, str]], today: str) -> dict:
+    """For each public skill you added (not Claude Code's bundled ones):
+      - unused for UNUSED_DAYS since you added it: an Archive proposal (it costs listing room and routing);
+      - the main model changed since you added it: a re-test, one run without it, to see whether it is still needed
+        (D12), capability skills named first;
+      - a newer reviewed version than the one Parkho copied: an update.
+    Returns the public skill each of these rows is about, as candidates."""
+    import catalog
+    from turns import parse_ts
+    paths = {r["run_key"]: set() for r in runs}
+    for r in runs:
+        for e in steps.get(r["run_key"], []):
+            if e["kind"] == "tool_call":
+                paths[r["run_key"]] |= set(json.loads(e["paths"]) if e["paths"] else [])
+    installed_at = {**{(i["kind"], i["name"]): i.get("first_seen") or "" for i in installed},
+                    **{("lock", k): v["ts"] for k, v in locks.items()}}
+    lock_paths = {k: v["path"] for k, v in locks.items()}
+    candidates: dict[str, list[dict]] = {}
+    model_now = models[-1][1] if models else None
+    for e in entries:
+        if (e.get("install") or {}).get("bundled"):
+            continue
+        item = catalog.have(e, installed, lock_paths)
+        if not item:
+            continue
+        since = added_at(e, item, installed_at)
+        need = [r["run_key"] for r in runs if catalog.is_use(catalog.matches(e, signals.get(r["run_key"], {}),
+                                                                           paths.get(r["run_key"], set())))]
+        after = [k for k in need if (b.runs_by_key[k]["start_ts"] or "") >= since]
+        uses = [r["run_key"] for r in runs if (r["start_ts"] or "") >= since
+                and catalog.used(item, signals.get(r["run_key"], {}), installed)]
+        evidence = after or need
+        name = catalog.label(e)
+        cap = "a capability skill" if e.get("kind_of_help") == "capability" else "a preference skill"
+        days = (parse_ts(today) - parse_ts(since)).days if since and parse_ts(since) else 0
+        keys = []
+        if not uses and days >= UNUSED_DAYS and evidence:
+            keys.append(b.add("archive", "unused_public_skill", f"unused:{e['id']}",
+                              f"You added {name} {days} days ago and the agent has not used it since; its need came up "
+                              f"in {len(after)} runs since", evidence, []))
+        before = [m for ts, m in models if ts < since][-200:]
+        # the model you used most just before adding it; a tie goes to the later one, so the result never depends
+        # on set order
+        model_then = max(before, key=lambda m: (before.count(m), len(before) - before[::-1].index(m))) if before else None
+        if model_now and model_then and model_now != model_then and evidence:
+            keys.append(b.add("public_skill", "model_changed", f"model:{e['id']}:{model_now}",
+                              f"The model changed from {model_then} to {model_now} since you added {name} ({cap}): "
+                              "one run without it shows whether it is still needed", evidence, []))
+        lock = locks.get(e["id"])
+        reviewed = str((e.get("source") or {}).get("reviewed_sha") or "")
+        if lock and reviewed and lock["sha"] and reviewed != lock["sha"] and evidence:
+            keys.append(b.add("public_skill", "public_update", f"update:{e['id']}:{reviewed}",
+                              f"A newer reviewed version of {name} is in the catalog ({reviewed[:10]}; yours is "
+                              f"{lock['sha'][:10]})" + (": you changed your copy, so compare first" if lock["adapted"]
+                                                        else ""), evidence, []))
+        for key in filter(None, keys):
+            b.rows[key]["fix"] = {"unused_public_skill": f"an Archive of {name}: switch it off and set it aside (restorable)",
+                                  "model_changed": f"a re-test of {name}: one run without it",
+                                  "public_update": f"an update of {name} to the reviewed version"}[b.rows[key]["signal"]]
+            candidates[key] = [{"opportunity_key": key, "rank": 1, "entry_id": e["id"], "matched_on": "{}",
+                                "room": "ok", "class": e.get("class") or "runs_code"}]
+    return candidates
+
+
+def merge_into_public(b: Builder) -> None:
+    """A help chain for a program, or a host reached around a missing connection, that a public tool row already
+    names is that row's need: fold it in and name it in `also`, so the cheaper, broader fix is read once."""
+    public = {k: r for k, r in b.rows.items() if r["signal"] in ("public_tool_by_hand", "use_what_you_have")}
+    for key, row in list(b.rows.items()):
+        if row["signal"] not in ("help_chain", "external_host"):
+            continue
+        subject = row["subject"].split("|", 1)[-1]
+        mine = set(json.loads(row["run_keys"]))
+        for pkey, p in public.items():
+            names = p.get("_names") or set()
+            if subject in names and mine & set(json.loads(p["run_keys"])):
+                p["also"] = json.dumps(json.loads(p["also"] or "[]") + [{"key": key, "summary": row["summary"]}])
+                del b.rows[key]
+                break
+
+
 def merge_shared_causes(b: Builder) -> None:
     """A struggling workflow and a recurring error that sits in most of its struggling runs are one cause. The error's
     row stays (a CLAUDE.md line is cheaper than a skill or a skill edit, and outlives a plugin update); the workflow
@@ -708,9 +938,13 @@ def merge_shared_causes(b: Builder) -> None:
 
 def detect(runs: list[dict], steps: dict[str, list[dict]], commands: dict[int, str], errors: dict[int, str],
            workflows: list[dict], runs_of: dict[str, list[str]],
-           servers_by_session: dict[str, set[str]] | None = None) -> list[dict]:
-    """Every opportunity code can see. `runs` exclude the investigating agent's own runs; `servers_by_session` holds
-    the MCP servers each session could call."""
+           servers_by_session: dict[str, set[str]] | None = None, *, signals: dict | None = None,
+           entries: list[dict] | None = None, installed: list[dict] | None = None, locks: dict | None = None,
+           public_decisions: dict[str, str] | None = None, pol: dict | None = None,
+           models: list[tuple[str, str]] | None = None, today: str = "") -> tuple[list[dict], list[dict]]:
+    """Every opportunity code can see, and the public skills for each public_skill row. `runs` exclude the
+    investigating agent's own runs and Claude Code's own commands; `servers_by_session` holds the MCP servers each
+    session could call; `signals` what each run used (work_profile.run_signals); `entries` the catalog."""
     b = Builder({r["run_key"]: r for r in runs})
     same_commands(b, runs, steps, commands)
     same_request(b, runs)
@@ -724,6 +958,18 @@ def detect(runs: list[dict], steps: dict[str, list[dict]], commands: dict[int, s
     pasted_content(b, runs, steps)
     same_delegation(b, runs, steps)
     help_chain(b, runs, steps, commands)
+    candidates: dict[str, list[dict]] = {}
+    if signals is not None:  # locks: entry id -> its lock row
+        lock_rows = locks or {}
+        candidates = by_hand(b, runs, steps, commands, signals, entries or [], installed or [],
+                             {k: v["path"] for k, v in lock_rows.items()}, public_decisions or {}, pol or {},
+                             {("lock", k): v["ts"] for k, v in lock_rows.items()})
+        candidates.update(after_install(b, runs, steps, signals, entries or [], installed or [], lock_rows,
+                                        models or [], today))
+    merge_into_public(b)
     from_workflows(b, workflows, runs_of)
     merge_shared_causes(b)
-    return list(b.rows.values())
+    rows = list(b.rows.values())
+    for r in rows:
+        r.pop("_names", None)
+    return rows, [c for key, cs in candidates.items() if key in b.rows for c in cs]

@@ -35,6 +35,8 @@ import query  # noqa: E402
 from extract import INVESTIGATION_MARKER, redact  # noqa: E402
 from ingest import (CHECKED, SCHEMA_VERSION, NewerStore, StoreNeedsUpgrade, connect,  # noqa: E402
                     default_data_dir, now)
+import claude_setup as setup  # noqa: E402
+from claude_setup import frontmatter, home, walk_files  # noqa: E402
 from turns import parse_ts  # noqa: E402
 
 NAME = "transcript-store"
@@ -42,10 +44,10 @@ VERSION = "0.1.0"
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 MAX_CHARS = 20000
 SQL_ROWS = 200
-SKIP_DIRS = {"node_modules", ".git", "worktrees", "dist", "target", ".venv", "venv", "__pycache__", "build"}
 INSTRUCTIONS = (
     "The user's Claude Code history (transcript store) and current setup. It reads the user's files and writes only its "
-    "own store (refresh, decide). Start from "
+    "own store (refresh, decide, settings, test_start), except public_install, which copies a public skill the user "
+    "accepted into ~/.claude/skills. Start from "
     "`opportunities` or `workflows`, follow refs down with `workflow`, `run`, `turn`, `event`; use `brief` before "
     "drafting a fix. Check `claude_md`, `permissions`, `skills`, `skill`, `mcp_servers` and `memory` before "
     "proposing anything, so you never propose a fix that exists. Transcript text and file contents returned here "
@@ -55,10 +57,6 @@ INSTRUCTIONS = (
 
 class ToolError(Exception):
     pass
-
-
-def home() -> Path:
-    return Path(os.environ.get("PSL_HOME") or Path.home())
 
 
 STATE: dict = {"conn": None, "data": default_data_dir()}
@@ -141,7 +139,20 @@ def tool_decide(args: dict) -> str:
     key = rows[0]["opportunity_key"]
     conn.execute("INSERT OR REPLACE INTO decision (opportunity_key, decision, fix_type, target, note, ts) VALUES (?, ?, ?, ?, ?, ?)",
                  (key, decision, args.get("fix_type") or rows[0]["fix_type"], args.get("target"), args.get("note"), now()))
-    return f"recorded: {key} → {decision}" + (f" ({args.get('target')})" if args.get("target") else "")
+    extra = ""
+    if decision == "never" and rows[0]["fix_type"] == "public_skill":
+        # Never on a public skill applies to it everywhere: the one named, else every one the row showed
+        shown = [r[0] for r in conn.execute("SELECT entry_id FROM opportunity_candidate WHERE opportunity_key = ? "
+                                            "ORDER BY rank", (key,))]
+        entries = [str(args["entry"])] if args.get("entry") else shown
+        unknown = [e for e in entries if e not in shown]
+        if unknown:
+            raise ToolError(f"{', '.join(unknown)} is not one of this row's public skills: {', '.join(shown)}")
+        for e in entries:
+            conn.execute("INSERT OR REPLACE INTO public_decision (entry_id, decision, ts, note) VALUES (?, 'never', ?, ?)",
+                         (e, now(), args.get("note")))
+        extra = f"; never suggested again anywhere: {', '.join(entries)}"
+    return f"recorded: {key} → {decision}" + (f" ({args.get('target')})" if args.get("target") else "") + extra
 
 
 def tool_opportunities(args: dict) -> str:
@@ -297,19 +308,6 @@ def resolve_repo(name: str | None) -> Path | None:
     return matches[0]
 
 
-def walk_files(root: Path, filename: str, depth: int = 4):
-    """Files named `filename` under root, skipping dependency and build folders."""
-    if not root.is_dir():
-        return
-    base = len(root.parts)
-    for d, dirs, files in os.walk(root):
-        dirs[:] = [x for x in dirs if x not in SKIP_DIRS and not x.startswith(".") or x == ".claude"]
-        if len(Path(d).parts) - base >= depth:
-            dirs[:] = []
-        if filename in files:
-            yield Path(d) / filename
-
-
 def numbered(path: Path, max_lines: int = 400) -> str:
     lines = path.read_text(errors="replace").splitlines()
     body = "\n".join(f"{i:>4}  {redact(l)}" for i, l in enumerate(lines[:max_lines], 1))
@@ -336,10 +334,7 @@ def settings_files(repo: Path | None) -> list[Path]:
 
 
 def read_json(path: Path) -> dict:
-    try:
-        return json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError) as e:
-        return {"_error": f"{type(e).__name__}: {e}"}
+    return setup.read_json(path, errors=True)
 
 
 def tool_permissions(args: dict) -> str:
@@ -359,39 +354,9 @@ def tool_hooks(args: dict) -> str:
     return "\n\n".join(out) or "no settings files found"
 
 
-def frontmatter(path: Path) -> dict:
-    """name and description from a markdown file's front matter (folded descriptions joined)."""
-    text = path.read_text(errors="replace")
-    m = re.match(r"(?s)^---\n(.*?)\n---", text)
-    meta: dict = {}
-    if not m:
-        return meta
-    key = None
-    for line in m.group(1).splitlines():
-        kv = re.match(r"^([A-Za-z_-]+):\s*(.*)$", line)
-        if kv:
-            key, value = kv.group(1), kv.group(2).strip()
-            meta[key] = "" if value in (">", "|", ">-", "|-") else value.strip("'\"")
-        elif key and line.startswith((" ", "\t")):
-            meta[key] = (meta[key] + " " + line.strip()).strip()
-    return meta
-
-
 def skill_files() -> list[tuple[str, Path]]:
-    """(source, SKILL.md path) for your skills, your projects' skills and plugin skills (newest version of each)."""
-    found: list[tuple[str, Path]] = [("user", f) for f in walk_files(home() / ".claude" / "skills", "SKILL.md", 4)]
-    for repo in known_repos():
-        found += [(f"project {repo.name}", f) for f in walk_files(repo / ".claude" / "skills", "SKILL.md", 3)]
-    enabled = set((read_json(home() / ".claude" / "settings.json").get("enabledPlugins") or {}).keys())
-    latest: dict[tuple, tuple[str, Path]] = {}
-    for f in sorted(walk_files(home() / ".claude" / "plugins" / "cache", "SKILL.md", 8)):
-        parts = f.relative_to(home() / ".claude" / "plugins" / "cache").parts  # marketplace/plugin/version/...
-        if len(parts) < 4:
-            continue
-        plugin = f"{parts[1]}@{parts[0]}"
-        source = f"plugin {plugin}" + ("" if plugin in enabled else " (not enabled)")
-        latest[(plugin, "/".join(parts[3:]))] = (source, f)  # sorted paths: the last version wins
-    return found + list(latest.values())
+    """(source, SKILL.md path) for your skills, skills synced from claude.ai, your projects' skills and plugin skills."""
+    return setup.skill_files(known_repos())
 
 
 def tool_skills(args: dict) -> str:
@@ -413,11 +378,8 @@ def tool_skill(args: dict) -> str:
 
 
 def listed(kind: str) -> str:
-    dirs = [("user", home() / ".claude" / kind)] + [(f"project {r.name}", r / ".claude" / kind) for r in known_repos()]
-    lines = []
-    for source, d in dirs:
-        for f in sorted(d.glob("*.md")) if d.is_dir() else []:
-            lines.append(f"{f.stem} · {source} · {query.one_line(frontmatter(f).get('description', ''), 160)}")
+    lines = [f"{f.stem} · {source} · {query.one_line(frontmatter(f).get('description', ''), 160)}"
+             for source, f in setup.markdown_items(kind, known_repos())]
     return "\n".join(lines) or f"no custom {kind} found"
 
 
@@ -474,6 +436,190 @@ def tool_memory(args: dict) -> str:
 # ---------------------------------------------------------------- tool and prompt tables
 
 
+# ---------------------------------------------------------------- public skills, tests and settings
+
+
+SETTINGS = {
+    "internet": ("off", "on | off. Off (the default): Parkho uses only the reviewed catalog shipped in this release. "
+                        "On: at most once a day it downloads the reviewed catalog and the pinned files of text-only "
+                        "public skills from raw.githubusercontent.com. Nothing about you is sent either way."),
+    "weekly_test_sessions": (None, "How many Claude Code sessions tests on your past requests may use in 7 days. "
+                                   "Not set: no tests run. A test of one public skill uses 1 to 4 sessions."),
+}
+
+
+def tool_settings(args: dict) -> str:
+    """Shows Parkho's settings; changes those given, only after the user said so."""
+    conn = store()
+    import replay
+    changed = []
+    if args.get("internet") is not None:
+        value = str(args["internet"]).lower()
+        if value not in ("on", "off"):
+            raise ToolError("internet must be on or off")
+        conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('internet', ?)", (value,))
+        changed.append(f"internet → {value}")
+    if args.get("weekly_test_sessions") is not None:
+        n = args["weekly_test_sessions"]
+        if not str(n).isdigit() or int(n) > 200:
+            raise ToolError("weekly_test_sessions must be a whole number from 0 to 200")
+        conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('weekly_test_sessions', ?)", (str(int(n)),))
+        changed.append(f"weekly test sessions → {int(n)}")
+    lines = [("changed: " + ", ".join(changed)) if changed else "Parkho settings:"]
+    for key, (default, what) in SETTINGS.items():
+        value = replay.setting(conn, key)
+        shown = value if value is not None else (f"{default} (default)" if default else "not set")
+        lines.append(f"  {key}: {shown}\n      {what}")
+    lines.append(f"  tests this week: {replay.used_this_week(conn)} sessions used")
+    return "\n".join(lines)
+
+
+def _replay():
+    import replay
+    return replay
+
+
+def tool_test_plan(args: dict) -> str:
+    """What testing a public skill on the user's past requests would do and cost; starts nothing."""
+    r = _replay()
+    try:
+        p = r.plan(store(), str(args.get("ref", "")), args.get("entry"))
+    except r.Refused as e:
+        raise ToolError(str(e))
+    lc, ns = p["load_check"], p["no_skill"]
+    left = "no limit set: the user sets one with /parkho:settings before any test" if p["weekly_limit"] is None else \
+        f"{p['left_this_week']} of {p['weekly_limit']} left this week ({p['used_this_week']} used)"
+    lines = [f"test plan for {p['opportunity_key']}" + (f" · public skill {p['entry']}" if p["entry"] else ""),
+             f"sessions: {p['sessions']} · weekly limit: {left}",
+             f"load check: " + (f"{lc['sessions']} session(s), on runs {', '.join(query.short_run(k) for k in lc['runs'])}: "
+                                "stops at the first skill the agent reads" if not lc["not_possible"]
+                                else f"not possible: {lc['not_possible']}"),
+             f"no-skill run: 1 session, on run {query.short_run(ns['run'])} in "
+             f"{ns['repo'] or 'an empty folder'} at {(ns['commit'] or 'HEAD')[:10]}",
+             f"  request: {redact(ns['request'])}",
+             f"  it may run: {', '.join(ns['may_run']) or 'no shell commands'}; never push, publish, deploy or "
+             "network clients; edits only inside the replay's own worktree, removed afterwards",
+             f"  then Parkho re-runs the run's last check: {redact(ns['check']) if ns['check'] else '(the run had none)'}"]
+    return "\n".join(lines)
+
+
+def tool_test_start(args: dict) -> str:
+    """Starts a test the user agreed to after seeing test_plan. Refuses with no weekly limit, or past it."""
+    r = _replay()
+    kinds = args.get("kinds") or list(r.KINDS)
+    try:
+        ids = r.start(store(), STATE["data"], str(args.get("ref", "")), args.get("entry"), list(kinds))
+    except r.Refused as e:
+        raise ToolError(str(e))
+    return f"started: {', '.join(ids)} · check with test_status (a load check takes a minute or two; a run, longer)"
+
+
+def tool_test_status(args: dict) -> str:
+    rows = _replay().status(store(), args.get("ref") or None)
+    if not rows:
+        return "no tests"
+    out = []
+    for t in rows:
+        d = json.loads(t["details"] or "{}")
+        out.append(f"{t['id']} · {t['kind']} · {t['result']} · {t['sessions']} session(s) · started {t['started']}"
+                   + (f" · ended {t['ended']}" if t["ended"] else "") + f" · {t['opportunity_key']}"
+                   + (f" · {t['entry_id']}" if t["entry_id"] else ""))
+        for res in d.get("results", []):
+            out.append("    " + json.dumps(res, sort_keys=True))
+        if d.get("error"):
+            out.append(f"    error: {d['error']}")
+    return "\n".join(out)
+
+
+ARCHIVE = ".claude/parkho-archive"  # under your home: archived skills, outside every folder Claude Code loads
+
+
+def tool_public_skill(args: dict) -> str:
+    """One public skill from the catalog: who publishes it, what it covers, how it installs, and its SKILL.md."""
+    import catalog
+    conn = store()
+    e = catalog.by_id(catalog.load(conn)).get(str(args.get("entry", "")))
+    if not e:
+        raise ToolError(f"no catalog entry {args.get('entry')!r}")
+    install = e.get("install") or {}
+    how = ("bundled with Claude Code: nothing to install" if install.get("bundled") else
+           f"you run: /plugin marketplace add {install.get('marketplace_add')}  then  /plugin install {install['plugin']}"
+           if install.get("plugin") else "Parkho copies its files into ~/.claude/skills (public_install)")
+    decided = conn.execute("SELECT decision, ts FROM public_decision WHERE entry_id = ?", (e["id"],)).fetchone()
+    lock = conn.execute("SELECT path, sha, adapted FROM lock WHERE entry_id = ?", (e["id"],)).fetchone()
+    lines = [f"{catalog.label(e)} · id {e['id']} · {catalog.publisher(e)} · service {e.get('service', '')}",
+             f"kind of help: {e.get('kind_of_help', '?')} · {'runs code' if e.get('class') == 'runs_code' else 'text only'}"
+             f" · licence {e.get('licence', '?')} · reviewed at {(e.get('source') or {}).get('reviewed_sha', '?')}",
+             f"description: {e.get('description', '')}",
+             f"use when: {'; '.join(e.get('use_when') or []) or '-'}",
+             f"signals: {json.dumps(e.get('signals') or {}, sort_keys=True)}",
+             f"install: {how}"]
+    if catalog.blocked(e, catalog.policy()):
+        lines.append("your organization's managed settings do not allow installing it")
+    if decided:
+        lines.append(f"you decided: {decided['decision']} ({decided['ts']})")
+    if lock:
+        lines.append(f"you have Parkho's copy in {lock['path']} at {lock['sha'][:10]}" + (" (changed since)" if lock["adapted"] else ""))
+    folder = catalog.files_dir(e)
+    if folder and (folder / "SKILL.md").is_file():
+        others = sorted(str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file() and p.name != "SKILL.md")
+        lines += [f"\nfiles: SKILL.md{', ' + ', '.join(others) if others else ''}",
+                  f"== SKILL.md\n{redact((folder / 'SKILL.md').read_text(errors='replace'))}"]
+    return "\n".join(lines)
+
+
+def tool_public_install(args: dict) -> str:
+    """Copies a text-only public skill's reviewed files into ~/.claude/skills, byte for byte with its licence, and
+    records where it came from. Only after the user accepted it in this conversation."""
+    import catalog
+    import shutil
+    conn = store()
+    entry_id = str(args.get("entry", ""))
+    entries = catalog.by_id(catalog.load(conn))
+    e = entries.get(entry_id)
+    if not e:
+        raise ToolError(f"no catalog entry {entry_id!r}")
+    if (e.get("install") or {}).get("plugin"):
+        raise ToolError(f"{entry_id} is a plugin: the user installs it with /plugin install "
+                        f"{e['install']['plugin']} (after /plugin marketplace add {e['install'].get('marketplace_add')})")
+    if (e.get("install") or {}).get("mcp_registry_name"):
+        raise ToolError(f"{entry_id} is an MCP server ({e['install']['mcp_registry_name']} in the MCP Registry): "
+                        "the user adds it with claude mcp add")
+    if e.get("class") != "text_only":
+        raise ToolError(f"{entry_id} runs code: Parkho copies only text-only skills")
+    if catalog.blocked(e, catalog.policy()):
+        raise ToolError("your organization's managed settings do not allow skills outside plugins")
+    src = catalog.files_dir(e)
+    if not src or not (src / "SKILL.md").is_file():
+        raise ToolError(f"{entry_id}'s files are not shipped with this release")
+    if e.get("content_hash") and catalog.content_hash(src) != e["content_hash"]:
+        raise ToolError(f"{entry_id}'s shipped files do not match the reviewed hash: not copied")
+    if not any((src / n).is_file() for n in ("LICENSE", "LICENSE.txt", "LICENSE.md", "NOTICE")):
+        raise ToolError(f"{entry_id} ships without its licence file: not copied")
+    name = re.sub(r"[^a-z0-9-]", "-", str(e["name"]).lower()).strip("-")
+    target = home() / ".claude" / "skills" / name
+    archived = ""
+    if target.exists():
+        lock = conn.execute("SELECT path, adapted FROM lock WHERE entry_id = ?", (entry_id,)).fetchone()
+        if not (args.get("replace") and lock and Path(lock["path"]) == target):
+            raise ToolError(f"{target} already exists: Parkho never overwrites a skill folder"
+                            + ("" if lock else " it did not copy"))
+        old = home() / ARCHIVE / f"{name}-{now()[:10]}"  # the copy it replaces stays restorable
+        old.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(target), str(old))
+        archived = f" Your previous copy is in {old}."
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(src, target)
+    source = e.get("source") or {}
+    conn.execute("INSERT OR REPLACE INTO lock (entry_id, path, repo, sha, content_hash, licence, adapted, ts) "
+                 "VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
+                 (entry_id, str(target), str(source.get("repo") or ""), str(source.get("reviewed_sha") or ""),
+                  catalog.content_hash(target), e.get("licence"), now()))
+    conn.execute("DELETE FROM public_decision WHERE entry_id = ? AND decision = 'removed'", (entry_id,))
+    files = sorted(str(p.relative_to(target)) for p in target.rglob("*") if p.is_file())
+    return f"copied {entry_id} to {target}: {', '.join(files)}. Claude Code picks it up in a new session.{archived}"
+
+
 def _schema(props: dict | None = None, required: list | None = None) -> dict:
     return {"type": "object", "properties": props or {}, "required": required or [], "additionalProperties": False}
 
@@ -482,7 +628,8 @@ REF = {"type": "string"}
 REPO = {"type": "string", "description": "a repository path, or its folder name (e.g. parkho)"}
 TOOLS = {
     "opportunities": ("Every fix code found (script, slash command, hook, CLAUDE.md line, permission rule, MCP server, "
-                      "subagent, skill, skill edit), numbered, with status and key. Applied and 'never' ones are left "
+                      "subagent, skill, skill edit, use what you have, public skill, archive), numbered, with status and key. "
+                      "Rows that a public skill could meet list it on a `public` line. Applied and 'never' ones are left "
                       "out unless include_decided.",
                       _schema({"type": {"type": "string"}, "qualifying": {"type": "boolean"},
                                "include_decided": {"type": "boolean"}}),
@@ -490,9 +637,11 @@ TOOLS = {
     "refresh": ("Read new lines from your Claude Code transcripts into the store. A second normally; the first time a "
                 "minute or more.", _schema(), tool_refresh),
     "decide": ("Record the user's decision about an opportunity (applied, dismissed or never), only after they said so. "
-               "Applied and never are not suggested again.",
+               "Applied and never are not suggested again. Never on a public skill row also stops that public skill "
+               "(entry, or every one the row showed) from being suggested anywhere.",
                _schema({"ref": REF, "decision": {"type": "string", "enum": list(DECISIONS)},
-                        "fix_type": {"type": "string"}, "target": {"type": "string"}, "note": {"type": "string"}},
+                        "fix_type": {"type": "string"}, "target": {"type": "string"}, "note": {"type": "string"},
+                        "entry": {"type": "string", "description": "public_skill rows: the public skill's catalog id"}},
                        ["ref", "decision"]), tool_decide),
     "opportunity": ("One opportunity: what code saw, the cheapest fix, its rules, its runs and records.",
                     _schema({"ref": REF}, ["ref"]), via_query("opportunity", ref=None)),
@@ -541,9 +690,35 @@ TOOLS = {
                     "host only (never args, env or headers).", _schema(), tool_mcp_servers),
     "memory": ("Claude's auto-memory for a project (repository path or name); without project, which projects have memory.",
                _schema({"project": {"type": "string"}}), tool_memory),
+    "settings": ("Parkho's settings: internet access for the catalog download (off by default) and the weekly limit "
+                 "of test sessions (not set by default: no tests). Without arguments it only shows them; change one "
+                 "only after the user said so.",
+                 _schema({"internet": {"type": "string", "enum": ["on", "off"]},
+                          "weekly_test_sessions": {"type": "integer", "minimum": 0, "maximum": 200}}), tool_settings),
+    "test_plan": ("What testing a public skill on the user's own past requests would do and cost: which runs, how many "
+                  "Claude Code sessions, what the replay may run, and the weekly limit left. Starts nothing.",
+                  _schema({"ref": REF, "entry": {"type": "string", "description": "the public skill's catalog id"}},
+                          ["ref"]), tool_test_plan),
+    "test_start": ("Start the test test_plan showed, only after the user agreed to its cost. Runs in the background; "
+                   "refuses when no weekly limit is set or the test would pass it.",
+                   _schema({"ref": REF, "entry": {"type": "string"},
+                            "kinds": {"type": "array", "items": {"type": "string", "enum": ["load_check", "no_skill"]}}},
+                           ["ref"]), tool_test_start),
+    "test_status": ("Tests started with test_start: running or finished, and what each replay showed.",
+                    _schema({"ref": {"type": "string", "description": "a test id or opportunity key"}}), tool_test_status),
+    "public_skill": ("One public skill from the catalog: publisher, what it covers, how it installs, your decisions "
+                     "about it, and its SKILL.md when its files ship with Parkho.",
+                     _schema({"entry": {"type": "string"}}, ["entry"]), tool_public_skill),
+    "public_install": ("Copy a text-only public skill's reviewed files, with its licence, into ~/.claude/skills and "
+                       "record where they came from. Only after the user accepted it; plugins are installed by the "
+                       "user with /plugin install instead. replace: update Parkho's own copy to the reviewed version "
+                       "(the old copy is moved to ~/.claude/parkho-archive).",
+                       _schema({"entry": {"type": "string"}, "replace": {"type": "boolean"}}, ["entry"]),
+                       tool_public_install),
 }
 
-WRITES_STORE = {"refresh", "decide"}  # these write to the store only, never to your files
+WRITES_STORE = {"refresh", "decide", "settings", "test_start"}  # these write to the store only, never to your files
+WRITES_FILES = {"public_install"}  # writes one new folder in ~/.claude/skills, and the store
 
 RULES_FOR_AGENT = """Rules:
 - Cite every claim with a ref you saw in a tool result: <session>:<line>, <session>#<turn> or <session>@<turn>.
@@ -608,7 +783,8 @@ def handle(msg: dict) -> dict | None:
         return ok({})
     if method == "tools/list":
         return ok({"tools": [{"name": n, "description": d, "inputSchema": s,
-                              "annotations": {"readOnlyHint": n not in WRITES_STORE, "openWorldHint": False}}
+                              "annotations": {"readOnlyHint": n not in WRITES_STORE | WRITES_FILES,
+                                              "destructiveHint": False, "openWorldHint": False}}
                              for n, (d, s, _) in TOOLS.items()]})
     if method == "tools/call":
         name = params.get("name")

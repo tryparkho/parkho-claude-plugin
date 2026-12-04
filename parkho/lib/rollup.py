@@ -22,6 +22,7 @@ from datetime import datetime
 from itertools import combinations
 from pathlib import Path
 
+import work_profile
 from extract import server_of_tool, similarity, word_overlap
 from turns import parse_ts
 
@@ -202,7 +203,7 @@ def build_run(session_id: str, main: list[dict], subs: list[dict], openers: dict
     skills: list[str] = []
     for t in every:
         for s in json.loads(t["skills"]) if t["skills"] else []:
-            if s not in skills:
+            if s not in skills and not work_profile.is_builtin(s):  # /plugin, /model: Claude Code's own commands
                 skills.append(s)
     seq: list[str] = []
     for t in main:
@@ -217,7 +218,8 @@ def build_run(session_id: str, main: list[dict], subs: list[dict], openers: dict
         "run_key": f"{session_id}@{first['seq']}", "session_id": session_id, "file_key": first["file_key"],
         "first_seq": first["seq"], "last_seq": main[-1]["seq"], "opener_line": first["opener_line"],
         "opened_by": first["opened_by"],
-        "entry_skill": opener.get("skill") if first["opened_by"] == "slash" else None,
+        "entry_skill": opener.get("skill") if first["opened_by"] == "slash" and not work_profile.is_builtin(
+            opener.get("skill")) else None,
         "skills": json.dumps(skills) if skills else None,
         "fingerprint": opener.get("fingerprint"), "word_hashes": opener.get("word_hashes"),
         "request_words": opener.get("words"),
@@ -293,6 +295,11 @@ class UnionFind:
             self.parent[max(ra, rb)] = min(ra, rb)
 
 
+def builtin_run(r: dict) -> bool:
+    """A run opened by one of Claude Code's own commands (/plugin, /model): settings, not work for the agent."""
+    return r["opened_by"] == "slash" and not r["entry_skill"]
+
+
 def link_runs(runs: list[dict]) -> tuple[list[list[dict]], dict[str, str]]:
     """Groups runs: the same starting skill; otherwise near-identical requests, or the same distinctive commands
     in the same repository. Returns the groups of 2+ runs and how each run was linked."""
@@ -300,8 +307,8 @@ def link_runs(runs: list[dict]) -> tuple[list[list[dict]], dict[str, str]]:
     how: dict[str, str] = {}
     rest = []
     for r in runs:
-        if r["investigation"]:
-            continue  # the agent's own investigations are never your repeated work
+        if r["investigation"] or builtin_run(r):
+            continue  # the agent's own investigations, and Claude Code's own commands, are never your repeated work
         if r["entry_skill"]:
             groups[f"skill:{r['entry_skill']}"].append(r)
             how[r["run_key"]] = "same skill"
@@ -442,7 +449,8 @@ def _insert(conn, table: str, row: dict) -> None:
 
 def rebuild(conn) -> dict:
     """Rebuilds L4 to L6 from the stored L0 to L3. Call inside a transaction."""
-    for table in ("opportunity", "workflow_run", "workflow", "run_turn", "run", "task", "session"):
+    for table in ("opportunity_candidate", "opportunity", "profile", "manifest_dep", "workflow_run", "workflow",
+                  "run_turn", "run", "task", "session"):
         conn.execute(f"DELETE FROM {table}")
     files = {r["file_key"]: dict(r) for r in conn.execute("SELECT * FROM source_file")}
     turns_by_file: dict[str, list[dict]] = defaultdict(list)
@@ -548,6 +556,40 @@ def rebuild(conn) -> dict:
         _insert(conn, "run", r)
     conn.executemany("INSERT INTO run_turn (run_key, file_key, seq) VALUES (?, ?, ?)", run_turns)
 
+    # L5 what your work is about, and what your setup has now (work_profile.py), over the runs that are your own work
+    own = [r for r in runs if not r["investigation"] and not builtin_run(r)]
+    repos = work_profile.repos_of(own)
+    deps = {repo: work_profile.manifest_deps(repo) for repo in repos}
+    conn.executemany("INSERT INTO manifest_dep (repo, ecosystem, package) VALUES (?, ?, ?)",
+                     [(repo, eco, pkg) for repo, pairs in deps.items() for eco, pkg in sorted(pairs)])
+    signals = work_profile.run_signals(own, steps, commands, deps)
+    for row in work_profile.profile_rows(own, signals):
+        _insert(conn, "profile", row)
+    seen_skills = {v for sig in signals.values() for v in sig["skill"]}
+    seen_agents = {str(e["subagent_type"]).lower() for es in steps.values() for e in es if e["subagent_type"]}
+    stamp = datetime.now().astimezone().isoformat(timespec="seconds")
+    work_profile.installed_snapshot(conn, work_profile.installed_now(repos, seen_skills, seen_agents), stamp)
+    installed = [dict(r) for r in conn.execute("SELECT * FROM installed")]
+
+    # The catalog of public skills, what you said about them, and what you removed (catalog.py)
+    import catalog
+    entries = catalog.load(conn)
+    locks = {r["entry_id"]: dict(r) for r in conn.execute("SELECT * FROM lock")}
+    lock_paths = {k: v["path"] for k, v in locks.items()}
+    for k, v in locks.items():  # a copy you changed (an adapted one, or your own edits) is no longer the reviewed one
+        if not v["adapted"] and Path(v["path"]).is_dir() and catalog.content_hash(Path(v["path"])) != v["content_hash"]:
+            conn.execute("UPDATE lock SET adapted = 1 WHERE entry_id = ?", (k,))
+            v["adapted"] = 1
+    gone = [dict(i, removed_at=None, enabled=1) for i in installed if i["removed_at"]]
+    for e in entries:  # a public skill you had and took out is not suggested again (D11)
+        if (e.get("install") or {}).get("bundled") or catalog.have(e, installed, lock_paths):
+            continue
+        item = catalog.have(e, gone, {}) or ({"name": e["name"]} if e["id"] in locks else None)
+        if item:
+            conn.execute("INSERT OR IGNORE INTO public_decision (entry_id, decision, ts, note) VALUES (?, 'removed', ?, ?)",
+                         (e["id"], stamp, f"{item['name']} was removed"))
+    public_decisions = dict(conn.execute("SELECT entry_id, decision FROM public_decision").fetchall())
+
     # L6 opportunities beyond skills (opportunities.py), over the runs that are your own work
     import opportunities  # imported here: it reuses this module's thresholds and helpers
     error_texts = dict(conn.execute("SELECT id, template FROM error_template").fetchall())
@@ -555,10 +597,17 @@ def rebuild(conn) -> dict:
     for r in runs:
         if r["workflow_key"]:
             runs_of[r["workflow_key"]].append(r["run_key"])
-    found = opportunities.detect([r for r in runs if not r["investigation"]], steps, commands, error_texts,
-                                 workflows, runs_of, servers_by_session)
+    models = [(r[0], r[1]) for r in conn.execute(  # the main session's model over time, for D12's re-test
+        "SELECT ts, model FROM event WHERE kind = 'usage' AND agent_id IS NULL AND model IS NOT NULL "
+        "AND model NOT LIKE '<%' AND copied_from IS NULL ORDER BY ts")]
+    found, candidates = opportunities.detect(own, steps, commands, error_texts, workflows, runs_of, servers_by_session,
+                                             signals=signals, entries=entries, installed=installed, locks=locks,
+                                             public_decisions=public_decisions, pol=catalog.policy(), models=models,
+                                             today=stamp)
     for o in found:
         _insert(conn, "opportunity", o)
+    for c in candidates:
+        _insert(conn, "opportunity_candidate", c)
 
     # L4: sessions and tasks
     runs_per_session = Counter(r["session_id"] for r in runs)

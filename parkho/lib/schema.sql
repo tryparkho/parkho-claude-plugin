@@ -336,7 +336,7 @@ CREATE INDEX IF NOT EXISTS workflow_run_workflow ON workflow_run(workflow_key);
 CREATE TABLE IF NOT EXISTS opportunity (
   opportunity_key TEXT PRIMARY KEY,   -- "<fix_type>:<signal>:<hash of subject>"
   fix_type        TEXT NOT NULL,      -- script | slash_command | hook | claude_md | permission | mcp_server
-                                      -- | subagent | skill | skill_edit
+                                      -- | subagent | skill | skill_edit | public_skill | archive
   signal          TEXT NOT NULL,      -- what code saw, e.g. same_commands, early_read, external_host
   scope           TEXT NOT NULL,      -- workflow | repo | global (seen in more than one repository)
   repo            TEXT,
@@ -361,6 +361,41 @@ CREATE TABLE IF NOT EXISTS opportunity (
 );
 CREATE INDEX IF NOT EXISTS opportunity_type ON opportunity(fix_type, qualifies);
 
+-- L6: public skills that could meet a public_skill opportunity, best first, at most 3 per row (catalog.py).
+CREATE TABLE IF NOT EXISTS opportunity_candidate (
+  opportunity_key TEXT NOT NULL,
+  rank            INTEGER NOT NULL,   -- 1 is the best fit
+  entry_id        TEXT NOT NULL,      -- the catalog entry
+  matched_on      TEXT NOT NULL,      -- JSON: the signals that matched, e.g. {"commands": ["stripe"]}
+  room            TEXT NOT NULL,      -- ok | tight: whether your skill listing has room for its description
+  class           TEXT NOT NULL,      -- text_only | runs_code
+  PRIMARY KEY (opportunity_key, rank)
+) WITHOUT ROWID;
+
+-- L5: what your work is about, counted from your runs (profile.py). It only filters suggestions; a need starts them.
+CREATE TABLE IF NOT EXISTS profile (
+  kind          TEXT NOT NULL,     -- language | program | package | host | mcp_server | skill | agent | help
+  value         TEXT NOT NULL,     -- e.g. swift, terraform, stripe (an npm package), api.stripe.com
+  runs          INTEGER NOT NULL,
+  sessions      INTEGER NOT NULL,
+  repos         INTEGER NOT NULL,
+  days          INTEGER NOT NULL,
+  main_runs     INTEGER NOT NULL,  -- runs where it was seen in your own session, not only in a subagent
+  struggle_runs INTEGER NOT NULL,
+  first_ts      TEXT,
+  last_ts       TEXT,
+  PRIMARY KEY (kind, value)
+) WITHOUT ROWID;
+
+-- L5: package names from the manifests of repositories in your history (package.json, Cargo.toml, go.mod,
+-- pyproject.toml, Package.swift). Names only: no versions, scripts or other file content.
+CREATE TABLE IF NOT EXISTS manifest_dep (
+  repo      TEXT NOT NULL,
+  ecosystem TEXT NOT NULL,   -- npm | cargo | pypi | go | swift
+  package   TEXT NOT NULL,
+  PRIMARY KEY (repo, ecosystem, package)
+) WITHOUT ROWID;
+
 -- Not rebuilt: the commit each run most likely started from, found once with git (rollup.start_commit).
 CREATE TABLE IF NOT EXISTS git_cache (
   key        TEXT PRIMARY KEY,   -- "<repo>|<branch>|<run start time>"
@@ -377,4 +412,62 @@ CREATE TABLE IF NOT EXISTS decision (
   target          TEXT,            -- where: a file path, a settings file, an MCP server name
   note            TEXT,
   ts              TEXT NOT NULL
+);
+
+-- Not rebuilt: what your Claude Code setup has, seen at each rollup (profile.installed_snapshot), so a skill you
+-- removed is noticed and not suggested again.
+CREATE TABLE IF NOT EXISTS installed (
+  name       TEXT NOT NULL,    -- a skill's name, "plugin@marketplace", or an MCP server's name
+  kind       TEXT NOT NULL,    -- skill | plugin | mcp_server | agent | command
+  source     TEXT NOT NULL,    -- user | project <repo> | plugin <name> | synced from claude.ai | bundled | ...
+  scope      TEXT,
+  path       TEXT,
+  version    TEXT,
+  sha        TEXT,
+  enabled    INTEGER NOT NULL DEFAULT 1,  -- 0: installed but switched off (a plugin, or a plugin's skill)
+  listing_chars INTEGER NOT NULL DEFAULT 0,  -- a skill's share of your skill listing: its name and description,
+                                             -- or less when skillOverrides or disable-model-invocation trim it
+  first_seen TEXT NOT NULL,
+  last_seen  TEXT NOT NULL,
+  removed_at TEXT,             -- gone at a later look; cleared if it comes back
+  PRIMARY KEY (kind, name, source)
+);
+
+-- Not rebuilt: your decisions about a public skill itself, which apply to every row (apply-fix records them).
+CREATE TABLE IF NOT EXISTS public_decision (
+  entry_id TEXT PRIMARY KEY,   -- the catalog entry
+  decision TEXT NOT NULL,      -- never | removed (you added it, then took it out)
+  ts       TEXT NOT NULL,
+  note     TEXT
+);
+
+-- Not rebuilt: public skill files Parkho copied into your skills folder, and where they came from.
+CREATE TABLE IF NOT EXISTS lock (
+  entry_id     TEXT PRIMARY KEY,
+  path         TEXT NOT NULL,    -- the folder the copy lives in
+  repo         TEXT NOT NULL,    -- the repository it was published in
+  sha          TEXT NOT NULL,    -- the reviewed commit the copy came from
+  content_hash TEXT NOT NULL,    -- sha256 over the copied files, as copied
+  licence      TEXT,
+  adapted      INTEGER NOT NULL DEFAULT 0,  -- 1: you accepted an adapted copy, so it differs from the reviewed one
+  ts           TEXT NOT NULL
+);
+
+-- Not rebuilt: tests run on your past requests (replay.py). The weekly limit counts their sessions.
+CREATE TABLE IF NOT EXISTS test_run (
+  id              TEXT PRIMARY KEY,
+  opportunity_key TEXT,
+  entry_id        TEXT,
+  kind            TEXT NOT NULL,     -- load_check | no_skill | paired
+  started         TEXT NOT NULL,
+  ended           TEXT,
+  sessions        INTEGER NOT NULL,  -- Claude Code sessions it started
+  result          TEXT NOT NULL,     -- running | passed | failed | error
+  details         TEXT               -- JSON: per run, what was checked and what happened
+);
+
+-- Not rebuilt: your Parkho settings (/parkho:settings).
+CREATE TABLE IF NOT EXISTS setting (
+  key   TEXT PRIMARY KEY,   -- internet (on | off) | weekly_test_sessions (a number)
+  value TEXT
 );

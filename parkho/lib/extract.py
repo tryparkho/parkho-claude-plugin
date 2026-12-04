@@ -17,13 +17,15 @@ import os
 import re
 import shlex
 from typing import Any
+from urllib.parse import urlsplit
 
 # Bump when extract() changes what it produces; ingest then re-derives L2 and L3 from L1.
-EXTRACTOR_VERSION = 9  # 2: heredocs, shell functions; 3: investigation marker; 4: command templates, hosts;
-                       # 5: hosts only from network commands, never from heredoc text; 6: hashed request words;
-                       # 7: files a shell command names, the settings a blocking rule came from, a Python
-                       #    traceback's error named by its last line; 8: "rejected"/"interrupted" wording read
-                       #    only in failed results; 9: pasted text that repeats the session's own output
+EXTRACTOR_VERSION = 10  # 2: heredocs, shell functions; 3: investigation marker; 4: command templates, hosts;
+                        # 5: hosts only from network commands, never from heredoc text; 6: hashed request words;
+                        # 7: files a shell command names, the settings a blocking rule came from, a Python
+                        #    traceback's error named by its last line; 8: "rejected"/"interrupted" wording read
+                        #    only in failed results; 9: pasted text that repeats the session's own output;
+                        # 10: a WebFetch of an article (blog, news, press, customer stories) reaches no host
 
 # A prompt carrying this text was written for the investigating agent (mcp_server.py), not by you doing
 # your own work; its runs are kept out of workflows so the agent's sessions never count as repeated work.
@@ -277,6 +279,11 @@ def mcp_servers_listed(raw: dict) -> set[str]:
 
 URL_HOST = re.compile(r"https?://([A-Za-z0-9.-]+)")
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0"}
+# An article about a company (its blog, news, press or customer stories) is reading, not work with its service, so
+# a WebFetch of one reaches no host. Its docs, API reference and every other page still count.
+ARTICLE_HOST = re.compile(r"(?:blog|blogs|news|newsroom|press)\.", re.I)
+ARTICLE_PATH = re.compile(r"/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:blog|blogs|news|newsroom|press|stories|customers|"
+                          r"case-studies)(?:/|$)", re.I)
 # Programs that reach the network; a URL elsewhere in a command (echo, a heredoc) is text, not a visit.
 NETWORK_PROGRAMS = {"curl", "wget", "http", "https", "xh", "httpie", "aria2c", "gh", "git", "open"}
 
@@ -301,6 +308,10 @@ def hosts_of(name: str, inp: dict) -> list[str]:
     text = inp.get("url") if name == "WebFetch" else inp.get("command") if name == "Bash" else None
     if not isinstance(text, str):
         return []
+    if name == "WebFetch":
+        url = urlsplit(text.strip())
+        if ARTICLE_HOST.match(url.hostname or "") or ARTICLE_PATH.match(url.path or ""):
+            return []
     if name == "Bash":
         text = HEREDOC.sub("", text)
         if command_class(text).split(" ")[0] not in NETWORK_PROGRAMS:

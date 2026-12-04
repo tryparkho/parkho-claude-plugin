@@ -17,6 +17,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -26,6 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import claude_setup  # noqa: E402
 import rollup  # noqa: E402
 from extract import EXTRACTOR_VERSION, SessionText, extract, mcp_servers_listed, to_evidence  # noqa: E402
 from turns import build_turns, parse_ts  # noqa: E402
@@ -33,12 +35,15 @@ from turns import build_turns, parse_ts  # noqa: E402
 SCHEMA = (Path(__file__).resolve().parent / "schema.sql").read_text()
 # Bump when the event, turn or error_template tables change. Those tables are then dropped and re-derived
 # from L1; source_file (L0) and record (L1) are never dropped.
-SCHEMA_VERSION = 9  # 4: event.copied_from; 5: run.investigation; 6: command templates, hosts, opportunity;
-                    # 7: word hashes, error chains, run endings and starting commit, repeated-work route
-                    # 8: event.arg_files and rule_source, opportunity.also; 9: event.quoted_chars,
-                    # session.mcp_servers
+SCHEMA_VERSION = 10  # 4: event.copied_from; 5: run.investigation; 6: command templates, hosts, opportunity;
+                     # 7: word hashes, error chains, run endings and starting commit, repeated-work route
+                     # 8: event.arg_files and rule_source, opportunity.also; 9: event.quoted_chars,
+                     # session.mcp_servers; 10: public skills (profile, manifest_dep, opportunity_candidate, and the
+                     # kept tables installed, public_decision, lock, test_run, setting)
 DERIVED_TABLES = ("event", "turn", "error_template", "command_template", "session", "task", "run", "run_turn",
-                  "workflow", "workflow_run", "opportunity")
+                  "workflow", "workflow_run", "opportunity", "opportunity_candidate", "profile", "manifest_dep")
+# The code that builds L4 to L6: a change to any of it rebuilds them on the next run (rollup_code).
+ROLLUP_MODULES = ("rollup.py", "opportunities.py", "work_profile.py", "catalog.py", "claude_setup.py")
 DEFAULT_ROOT = Path(os.environ.get("PSL_ROOT") or "~/.claude/projects").expanduser()
 # Files in the data folder that the plugin's welcome reads (hooks/digest.py; hooks.json names CHECKED too):
 CHECKED = ".checked"    # the user has listed opportunities once: the welcome stops for good
@@ -112,14 +117,22 @@ def _tables_match(conn: sqlite3.Connection) -> bool:
                for t, cols in _expected_columns().items())
 
 
-L0_COLUMNS = (("created", "REAL"), ("mcp_servers", "TEXT"))
+# Tables never dropped: L0, and what you decided or set. A column this code adds to one is added in place.
+KEPT_TABLES = ("source_file", "decision", "git_cache", "installed", "public_decision", "lock", "test_run", "setting")
 
 
-def _add_l0_columns(conn: sqlite3.Connection) -> None:
-    have = {r[1] for r in conn.execute("PRAGMA main.table_info(source_file)")}
-    for name, kind in L0_COLUMNS:
-        if name not in have:
-            conn.execute(f"ALTER TABLE source_file ADD COLUMN {name} {kind}")  # L0 is never dropped: add the column
+def _add_kept_columns(conn: sqlite3.Connection) -> None:
+    mem = sqlite3.connect(":memory:")
+    mem.execute("ATTACH DATABASE ':memory:' AS ev")
+    mem.executescript(SCHEMA)
+    for table in KEPT_TABLES:
+        have = {r[1] for r in conn.execute(f"PRAGMA main.table_info({table})")}
+        for _, name, kind, notnull, default, _ in mem.execute(f"PRAGMA main.table_info({table})"):
+            if have and name not in have:  # NOT NULL needs a default to be added; without one it is added nullable
+                extra = f" NOT NULL DEFAULT {default}" if notnull and default is not None else \
+                    f" DEFAULT {default}" if default is not None else ""
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}{extra}")
+    mem.close()
 
 
 def connect(data_dir: Path, upgrade: bool = True) -> sqlite3.Connection:
@@ -139,7 +152,7 @@ def connect(data_dir: Path, upgrade: bool = True) -> sqlite3.Connection:
         raise NewerStore(f"{STALE_CODE} (store schema {stored}, this code {SCHEMA_VERSION})")
     if stored is None or (stored == SCHEMA_VERSION and _tables_match(conn)):
         conn.executescript(SCHEMA)  # a new store: create it; a current one: nothing to do
-        _add_l0_columns(conn)
+        _add_kept_columns(conn)
         conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
         return conn
     if not upgrade:
@@ -151,7 +164,7 @@ def connect(data_dir: Path, upgrade: bool = True) -> sqlite3.Connection:
             conn.execute(f"DROP TABLE IF EXISTS {table}")
         for statement in _statements(SCHEMA):
             conn.execute(statement)
-        _add_l0_columns(conn)
+        _add_kept_columns(conn)
         rederive(conn, in_transaction=True)
         conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
         conn.execute("COMMIT")
@@ -165,9 +178,15 @@ def connect(data_dir: Path, upgrade: bool = True) -> sqlite3.Connection:
 # ---------------------------------------------------------------- L0: finding files
 
 
-def discover(root: Path):
-    """(path, file_key, session_id, agent_id, project_dir) for every main and subagent transcript."""
-    for proj in sorted(p for p in root.iterdir() if p.is_dir()):
+def project_dir_name(folder: Path) -> str:
+    """The folder name Claude Code keeps a working directory's transcripts in: every other character becomes -."""
+    return re.sub(r"[^A-Za-z0-9]", "-", str(folder))
+
+
+def discover(root: Path, skip: tuple[str, ...] = ()):
+    """(path, file_key, session_id, agent_id, project_dir) for every main and subagent transcript, except those in
+    project folders whose names start with one of `skip` (Parkho's own replays)."""
+    for proj in sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith(skip or ("\0",))):
         for f in sorted(proj.glob("*.jsonl")):
             yield f, f.stem, f.stem, None, proj.name
         for f in sorted(proj.glob("*/subagents/*.jsonl")):
@@ -456,10 +475,18 @@ def rederive(conn: sqlite3.Connection, in_transaction: bool = False) -> dict:
 # ---------------------------------------------------------------- whole run
 
 
-def rollup_code() -> str:
-    """A hash of the code that builds L4 to L6, so a change to its rules rebuilds them on the next run."""
+def rollup_code(conn=None) -> str:
+    """A hash of the code that builds L4 to L6 and of your setup's files, so a change to its rules, a skill or plugin
+    you installed or removed, or a newer catalog rebuilds them on the next run, even when no transcript changed."""
     here = Path(__file__).resolve().parent
-    return hashlib.sha1(b"".join((here / f).read_bytes() for f in ("rollup.py", "opportunities.py"))).hexdigest()[:16]
+    h = hashlib.sha1()
+    for f in ROLLUP_MODULES:
+        if (here / f).exists():
+            h.update((here / f).read_bytes())
+    import catalog
+    h.update(claude_setup.fingerprint(catalog.paths()).encode())
+    h.update(str(catalog.internet_on(conn)).encode())  # internet on uses a downloaded catalog: another list
+    return h.hexdigest()[:16]
 
 
 def run(root: Path, data_dir: Path, quiet: bool = False) -> dict:
@@ -476,7 +503,9 @@ def run(root: Path, data_dir: Path, quiet: bool = False) -> dict:
 
     totals = {"files": 0, "changed": 0, "lines": 0, "records": 0, "events": 0, "gone": 0}
     seen = set()
-    for path, file_key, session_id, agent_id, project_dir in discover(root):
+    replays = data_dir / "replays"  # replay.py's worktrees: never your runs
+    skip = tuple({project_dir_name(replays), project_dir_name(replays.resolve())})
+    for path, file_key, session_id, agent_id, project_dir in discover(root, skip):
         seen.add(file_key)
         r = ingest_file(conn, path, file_key, session_id, agent_id, project_dir)
         totals["files"] += 1
@@ -489,7 +518,7 @@ def run(root: Path, data_dir: Path, quiet: bool = False) -> dict:
             conn.execute("UPDATE source_file SET gone_at = ? WHERE file_key = ?", (now(), row["file_key"]))
             totals["gone"] += 1
     stored_code = conn.execute("SELECT value FROM meta WHERE key = 'rollup_code'").fetchone()
-    if not totals["changed"] and not totals["gone"] and stored_code and stored_code[0] == rollup_code():
+    if not totals["changed"] and not totals["gone"] and stored_code and stored_code[0] == rollup_code(conn):
         totals["rolled_up"] = False  # nothing new: L4 to L6 are already current
         conn.close()
         return totals
@@ -497,7 +526,7 @@ def run(root: Path, data_dir: Path, quiet: bool = False) -> dict:
     try:
         totals["copies_changed"] = mark_copies(conn)
         totals.update(rollup.rebuild(conn))  # L4 to L6, in full: cheap, and keeps global facts consistent
-        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('rollup_code', ?)", (rollup_code(),))
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('rollup_code', ?)", (rollup_code(conn),))
         conn.execute("COMMIT")
     except BaseException:
         conn.execute("ROLLBACK")
@@ -507,6 +536,20 @@ def run(root: Path, data_dir: Path, quiet: bool = False) -> dict:
         conn.execute(f"PRAGMA {db}.wal_checkpoint(TRUNCATE)")
     conn.close()
     return totals
+
+
+def update_catalog(data_dir: Path) -> None:
+    """The opt-in catalog download (catalog_update.py): only with internet access on, at most once a day."""
+    import catalog_update
+    conn = connect(data_dir)
+    try:
+        said = catalog_update.update(conn)
+        if said.startswith("downloaded"):
+            print(f"{datetime.now().astimezone():%Y-%m-%d %H:%M} {said}")
+    except Exception as e:  # a failed download keeps the catalog you have; the digest itself already finished
+        print(f"{datetime.now().astimezone():%Y-%m-%d %H:%M} catalog update failed: {type(e).__name__}: {e}")
+    finally:
+        conn.close()
 
 
 def main() -> None:
@@ -533,6 +576,7 @@ def main() -> None:
             print(f"{datetime.now().astimezone():%Y-%m-%d %H:%M} files changed {t['changed']} · new lines "
                   f"{t['lines']:,} · runs {t['runs']} · opportunities {t['opportunities']} ({t['qualifying']} qualify) "
                   f"· {time.monotonic() - started:.1f}s")
+        update_catalog(a.data)
         return
     if a.rederive:
         conn = connect(a.data)

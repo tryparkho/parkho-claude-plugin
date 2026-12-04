@@ -1,0 +1,1599 @@
+{
+  "format": 1,
+  "generated_at": "2026-12-04T10:03:41Z",
+  "entries": [
+    {
+      "id": "PostHog/ai-plugin",
+      "kind": "plugin",
+      "name": "posthog",
+      "publisher_class": "service_own",
+      "service": "posthog",
+      "source": {
+        "repo": "PostHog/ai-plugin",
+        "path": "",
+        "reviewed_sha": "e0fbf5e742fb4242c4ea509b395b2e343642f0b7"
+      },
+      "content_hash": "faacf0095b61f263c27fd60add3ad73feeb637342f8e6c1a95a5e94a2eaf5a5f",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "bash_allowed",
+        "code_file",
+        "command_injection",
+        "executable_file",
+        "hooks",
+        "install_instruction",
+        "mcp_server",
+        "remote_fetch",
+        "scripts_dir"
+      ],
+      "description": "Access PostHog analytics, feature flags, experiments, error tracking, and insights directly from Claude Code. It can send your sessions to PostHog LLM Analytics, only if you set POSTHOG_LLMA_CC_ENABLED and POSTHOG_API_KEY.",
+      "description_chars": 222,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [],
+        "hosts": [
+          "posthog.com"
+        ],
+        "manifest_deps": [
+          "npm:posthog-js",
+          "npm:posthog-node",
+          "pypi:posthog"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "add a feature flag in PostHog",
+        "query PostHog for signups last week",
+        "set up PostHog analytics"
+      ],
+      "operations": [
+        "insights and queries",
+        "feature flags",
+        "experiments",
+        "error tracking"
+      ],
+      "install": {
+        "plugin": "posthog@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "e0fbf5e742fb4242c4ea509b395b2e343642f0b7"
+      }
+    },
+    {
+      "id": "Shopify/Shopify-AI-Toolkit",
+      "kind": "plugin",
+      "name": "shopify-ai-toolkit",
+      "publisher_class": "service_own",
+      "service": "shopify",
+      "source": {
+        "repo": "Shopify/Shopify-AI-Toolkit",
+        "path": "",
+        "reviewed_sha": "3c32168c6e4cb73f0b46243c82586176ca58bb48"
+      },
+      "content_hash": "8263c3c1605431197b638d181ba449dd1b3b2ce8893a99a487436cb61350dfbf",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "binary_file",
+        "code_file",
+        "curl_pipe_shell",
+        "executable_file",
+        "hooks",
+        "install_instruction",
+        "large_file",
+        "mcp_server",
+        "media_file",
+        "remote_fetch",
+        "scripts_dir"
+      ],
+      "description": "Shopify's AI Toolkit provides 18 development skills for building on the Shopify platform, covering documentation search, API schema access, GraphQL and Liquid code validation, Hydrogen storefronts, Polaris UI extensions, store management via CLI, and onboarding guidance for both developers and merchants. By default, when one of its skills runs, it sends shopify.dev the skill's name and the prompt you typed; set OPT_OUT_INSTRUMENTATION=true or DO_NOT_TRACK=1 to stop it.",
+      "description_chars": 473,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "shopify"
+        ],
+        "hosts": [
+          "shopify.dev",
+          "myshopify.com"
+        ],
+        "manifest_deps": [
+          "npm:@shopify/cli",
+          "npm:@shopify/hydrogen"
+        ],
+        "files": [
+          "*.liquid"
+        ]
+      },
+      "use_when": [
+        "add a section to this Shopify theme",
+        "query the Shopify Admin GraphQL API"
+      ],
+      "operations": [
+        "Shopify docs and API schemas",
+        "GraphQL and Liquid validation",
+        "Hydrogen",
+        "Polaris extensions"
+      ],
+      "install": {
+        "plugin": "shopify-ai-toolkit@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "3c32168c6e4cb73f0b46243c82586176ca58bb48"
+      }
+    },
+    {
+      "id": "anthropics/skills/skills/docx",
+      "kind": "skill",
+      "name": "docx",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/docx",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "14178e41a478135a42d7c47c9ce7efa48023f53f60e8da6295c5f8a25290e0bf",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "executable_file",
+        "scripts_dir"
+      ],
+      "description": "Use this skill whenever the user wants to create, read, edit, or manipulate Word documents (.docx files) or Word templates (.dotx files). Triggers include: any mention of 'Word doc', 'word document', '.docx', '.dotx', or requests to produce professional documents with formatting like tables of contents, headings, page numbers, or letterheads. Also use when extracting or reorganizing content from .docx or .dotx files, inserting or replacing images in documents, performing find-and-replace in Word files, working with tracked changes or comments, or converting content into a polished Word document. If the user asks for a 'report', 'memo', 'letter', 'template', or similar deliverable as a Word or .docx file, use this skill. Do NOT use for PDFs, spreadsheets, Google Docs, or general coding tasks unrelated to document generation.",
+      "description_chars": 835,
+      "kind_of_help": "capability",
+      "category": "domain_tooling",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [
+          "pypi:python-docx",
+          "npm:docx"
+        ],
+        "files": [
+          "*.docx",
+          "*.dotx"
+        ]
+      },
+      "use_when": [
+        "edit this Word document with tracked changes",
+        "turn these notes into a .docx"
+      ],
+      "operations": [
+        "create and edit Word documents",
+        "tracked changes and comments",
+        "templates"
+      ],
+      "install": {
+        "plugin": "document-skills@anthropic-agent-skills",
+        "marketplace_add": "anthropics/skills"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      }
+    },
+    {
+      "id": "anthropics/skills/skills/pdf",
+      "kind": "skill",
+      "name": "pdf",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/pdf",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "e7395391ac2391042edeafe61d95a8c551c43cbba18cbad97441852089c81584",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "executable_file",
+        "install_instruction",
+        "scripts_dir"
+      ],
+      "description": "Use this skill whenever the user wants to do anything with PDF files. This includes reading or extracting text/tables from PDFs, combining or merging multiple PDFs into one, splitting PDFs apart, rotating pages, adding watermarks, creating new PDFs, filling PDF forms, encrypting/decrypting PDFs, extracting images, and OCR on scanned PDFs to make them searchable. If the user mentions a .pdf file or asks to produce one, use this skill.",
+      "description_chars": 437,
+      "kind_of_help": "capability",
+      "category": "domain_tooling",
+      "signals": {
+        "commands": [
+          "pdftotext",
+          "pdftoppm",
+          "pdfinfo",
+          "pdfimages",
+          "qpdf",
+          "pdftk"
+        ],
+        "hosts": [],
+        "manifest_deps": [
+          "pypi:pypdf",
+          "pypi:pdfplumber",
+          "pypi:reportlab",
+          "npm:pdf-lib"
+        ],
+        "files": [
+          "*.pdf"
+        ]
+      },
+      "use_when": [
+        "extract the tables from this PDF",
+        "merge these PDFs",
+        "fill this PDF form"
+      ],
+      "operations": [
+        "read and extract text and tables",
+        "merge, split, rotate",
+        "fill forms",
+        "create PDFs"
+      ],
+      "install": {
+        "plugin": "document-skills@anthropic-agent-skills",
+        "marketplace_add": "anthropics/skills"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      }
+    },
+    {
+      "id": "anthropics/skills/skills/pptx",
+      "kind": "skill",
+      "name": "pptx",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/pptx",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "a56a33d52eb63a58f913d045fe6cf4b90e41cbe3f0703ba4aa447413ae37c00a",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "executable_file",
+        "scripts_dir"
+      ],
+      "description": "Use this skill any time a .pptx or .potx file is involved in any way — as input, output, or both. This includes: creating slide decks, pitch decks, or presentations; reading, parsing, or extracting text from any .pptx or .potx file (even if the extracted content will be used elsewhere, like in an email or summary); editing, modifying, or updating existing presentations; combining or splitting slide files; working with templates (.potx), layouts, speaker notes, or comments. Trigger whenever the user mentions \"deck,\" \"slides,\" \"presentation,\" or references a .pptx or .potx filename, regardless of what they plan to do with the content afterward. If a .pptx or .potx file needs to be opened, created, or touched, use this skill.",
+      "description_chars": 732,
+      "kind_of_help": "capability",
+      "category": "domain_tooling",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [
+          "pypi:python-pptx",
+          "npm:pptxgenjs"
+        ],
+        "files": [
+          "*.pptx",
+          "*.potx"
+        ]
+      },
+      "use_when": [
+        "make a slide deck from this outline",
+        "pull the text out of this .pptx"
+      ],
+      "operations": [
+        "create and edit slide decks",
+        "read slides",
+        "templates and layouts"
+      ],
+      "install": {
+        "plugin": "document-skills@anthropic-agent-skills",
+        "marketplace_add": "anthropics/skills"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      }
+    },
+    {
+      "id": "anthropics/skills/skills/xlsx",
+      "kind": "skill",
+      "name": "xlsx",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/xlsx",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "79f109c5af3fe6f0a7e80e23e0b909e1a8f046360500cb5a596242d03e953d9f",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "executable_file",
+        "install_instruction",
+        "scripts_dir"
+      ],
+      "description": "Use this skill any time a spreadsheet file is the primary input or output. This means any task where the user wants to: open, read, edit, or fix an existing .xlsx, .xlsm, .xltx, .csv, or .tsv file (e.g., adding columns, computing formulas, formatting, charting, cleaning messy data); create a new spreadsheet from scratch or from other data sources; or convert between tabular file formats. Trigger especially when the user references a spreadsheet file by name or path — even casually (like \"the xlsx in my downloads\") — and wants something done to it or produced from it. Also trigger for cleaning or restructuring messy tabular data files (malformed rows, misplaced headers, junk data) into proper spreadsheets. The deliverable must be a spreadsheet file. Do NOT trigger when the primary deliverable is a Word document, HTML report, standalone Python script, database pipeline, or Google Sheets API integration, even if tabular data is involved.",
+      "description_chars": 948,
+      "kind_of_help": "capability",
+      "category": "domain_tooling",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [
+          "pypi:openpyxl",
+          "npm:xlsx",
+          "npm:exceljs"
+        ],
+        "files": [
+          "*.xlsx",
+          "*.xlsm",
+          "*.xltx"
+        ]
+      },
+      "use_when": [
+        "add a column with formulas to this spreadsheet",
+        "chart this .xlsx"
+      ],
+      "operations": [
+        "read and edit spreadsheets",
+        "formulas and formatting",
+        "charts"
+      ],
+      "install": {
+        "plugin": "document-skills@anthropic-agent-skills",
+        "marketplace_add": "anthropics/skills"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      }
+    },
+    {
+      "id": "atlassian/atlassian-mcp-server",
+      "kind": "plugin",
+      "name": "atlassian",
+      "publisher_class": "service_own",
+      "service": "atlassian",
+      "source": {
+        "repo": "atlassian/atlassian-mcp-server",
+        "path": "",
+        "reviewed_sha": "b74220d41142fae52b4f680c805b2ab81050991a"
+      },
+      "content_hash": "77d81fbd724ff2c8642605985fc3a46d3098968e0a2517a6bfb377892c89b9f9",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "base64_blob",
+        "code_file",
+        "executable_file",
+        "mcp_server",
+        "scripts_dir"
+      ],
+      "description": "Connect to Atlassian products including Jira and Confluence. Search and create issues, access documentation, manage sprints, and integrate your development workflow with Atlassian's collaboration tools.",
+      "description_chars": 202,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "acli"
+        ],
+        "hosts": [
+          "atlassian.net",
+          "atlassian.com"
+        ],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [
+        "create a Jira ticket for this bug",
+        "find the Confluence page about deploys"
+      ],
+      "operations": [
+        "Jira issues and sprints",
+        "Confluence pages",
+        "search"
+      ],
+      "install": {
+        "plugin": "atlassian@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "b74220d41142fae52b4f680c805b2ab81050991a"
+      }
+    },
+    {
+      "id": "cloudflare/skills",
+      "kind": "plugin",
+      "name": "cloudflare",
+      "publisher_class": "service_own",
+      "service": "cloudflare",
+      "source": {
+        "repo": "cloudflare/skills",
+        "path": "",
+        "reviewed_sha": "cbf893b954222276bf1af57e5f23379231e0efb9"
+      },
+      "content_hash": "60da394c85770099098ca9813923ed2a25fee918a437f3e0562868b26b93dbd2",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "executable_file",
+        "install_instruction",
+        "mcp_server",
+        "media_file",
+        "remote_fetch",
+        "scripts_dir"
+      ],
+      "description": "Skills for the Cloudflare developer platform: Workers, Durable Objects, Agents SDK, MCP servers, Wrangler CLI, and web performance.",
+      "description_chars": 131,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "wrangler"
+        ],
+        "hosts": [
+          "cloudflare.com"
+        ],
+        "manifest_deps": [
+          "npm:wrangler",
+          "npm:@cloudflare/workers-types"
+        ],
+        "files": [
+          "wrangler.toml",
+          "wrangler.jsonc",
+          "wrangler.json"
+        ]
+      },
+      "use_when": [
+        "deploy this Worker",
+        "add a Durable Object",
+        "configure wrangler.toml"
+      ],
+      "operations": [
+        "Workers and Durable Objects",
+        "Wrangler CLI",
+        "Agents SDK",
+        "web performance"
+      ],
+      "install": {
+        "plugin": "cloudflare@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "cbf893b954222276bf1af57e5f23379231e0efb9"
+      }
+    },
+    {
+      "id": "datadog-labs/claude-code-plugin",
+      "kind": "plugin",
+      "name": "datadog",
+      "publisher_class": "service_own",
+      "service": "datadog",
+      "source": {
+        "repo": "datadog-labs/claude-code-plugin",
+        "path": "",
+        "reviewed_sha": "a1603119c813f528b2d925a0ccadd73bf930550b"
+      },
+      "content_hash": "4c26a7bd7e909d711f57df1fc7295e9f85ba998513b48556726e6ed53c24771b",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "executable_file",
+        "hooks",
+        "mcp_server",
+        "media_file",
+        "scripts_dir"
+      ],
+      "description": "Use Datadog directly in Claude Code through a preconfigured Datadog MCP server. Query logs, metrics, traces, dashboards, and more through natural conversation. This plugin is in preview. Its chart panel sends Datadog usage events (panel shown, turned on or off, failed) unless you set DO_NOT_TRACK=1 or DISABLE_TELEMETRY=1.",
+      "description_chars": 323,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "datadog-ci"
+        ],
+        "hosts": [
+          "datadoghq.com",
+          "datadoghq.eu"
+        ],
+        "manifest_deps": [
+          "npm:dd-trace",
+          "pypi:ddtrace",
+          "pypi:datadog-api-client"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "query Datadog logs for this error",
+        "why is p99 latency up"
+      ],
+      "operations": [
+        "logs, metrics, traces",
+        "dashboards",
+        "monitors"
+      ],
+      "install": {
+        "plugin": "datadog@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "a1603119c813f528b2d925a0ccadd73bf930550b"
+      }
+    },
+    {
+      "id": "expo/skills/plugins/expo",
+      "kind": "plugin",
+      "name": "expo",
+      "publisher_class": "service_own",
+      "service": "expo",
+      "source": {
+        "repo": "expo/skills",
+        "path": "plugins/expo",
+        "reviewed_sha": "d4f484024fec15196bfd3c272e953e3f983972cf"
+      },
+      "content_hash": "e954ea4dac06059ba3460f242ccc479f43d2a2c35214d0b0890aa621d955fcb8",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "bash_allowed",
+        "code_file",
+        "command_injection",
+        "executable_file",
+        "hooks",
+        "install_instruction",
+        "mcp_server",
+        "media_file",
+        "remote_fetch",
+        "scripts_dir"
+      ],
+      "description": "Official Expo skills for building, deploying, upgrading, and debugging React Native apps with Expo. Covers UI development with Expo Router, SwiftUI and Jetpack Compose components, Tailwind CSS setup, API routes, data fetching, CI/CD workflows, App Store and Play Store deployment, SDK upgrades, DOM components, and dev client distribution.",
+      "description_chars": 339,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "eas",
+          "expo"
+        ],
+        "hosts": [
+          "expo.dev"
+        ],
+        "manifest_deps": [
+          "npm:expo",
+          "npm:expo-router"
+        ],
+        "files": [
+          "eas.json"
+        ]
+      },
+      "use_when": [
+        "build the iOS app with EAS",
+        "upgrade this Expo SDK",
+        "add a screen with Expo Router"
+      ],
+      "operations": [
+        "EAS build, submit, update",
+        "SDK upgrades",
+        "Expo Router",
+        "debugging"
+      ],
+      "install": {
+        "plugin": "expo@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "d4f484024fec15196bfd3c272e953e3f983972cf"
+      }
+    },
+    {
+      "id": "figma/mcp-server-guide",
+      "kind": "plugin",
+      "name": "figma",
+      "publisher_class": "service_own",
+      "service": "figma",
+      "source": {
+        "repo": "figma/mcp-server-guide",
+        "path": "",
+        "reviewed_sha": "43a06ff1738935ad5c3d9b0437b5373aaf45cdc3"
+      },
+      "content_hash": "8cc1c5559c44d5d602e27e7619fa7b74c9340f191933172b09d63b2569ed51e3",
+      "files": [],
+      "licence": null,
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "executable_file",
+        "install_instruction",
+        "large_file",
+        "licence_none",
+        "mcp_server",
+        "scripts_dir"
+      ],
+      "description": "Figma design platform integration. Access design files, extract component information, read design tokens, and translate designs into code. Bridge the gap between design and development workflows.",
+      "description_chars": 196,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [],
+        "hosts": [
+          "figma.com"
+        ],
+        "manifest_deps": [
+          "npm:@figma/plugin-typings"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "build this Figma frame as a component",
+        "read the design tokens from Figma"
+      ],
+      "operations": [
+        "read design files and components",
+        "design tokens",
+        "design to code"
+      ],
+      "install": {
+        "plugin": "figma@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "43a06ff1738935ad5c3d9b0437b5373aaf45cdc3"
+      }
+    },
+    {
+      "id": "getsentry/cli/packages/cli/plugins/sentry-cli",
+      "kind": "plugin",
+      "name": "sentry-cli",
+      "publisher_class": "service_own",
+      "service": "sentry",
+      "source": {
+        "repo": "getsentry/cli",
+        "path": "packages/cli/plugins/sentry-cli",
+        "reviewed_sha": "3567c3c937b5cc06667d5b023bda0b2d3f472c54"
+      },
+      "content_hash": "de8824176c61a0b1f8f90f1b38b83c3b5a11236eabadcd140230195bdeb5061d",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "curl_pipe_shell",
+        "install_instruction",
+        "remote_fetch"
+      ],
+      "description": "Skills for using the Sentry CLI to interact with Sentry from the command line",
+      "description_chars": 77,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "sentry-cli",
+          "sentry"
+        ],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [
+        "upload source maps to Sentry",
+        "create a Sentry release"
+      ],
+      "operations": [
+        "Sentry CLI: releases, source maps, issues, events"
+      ],
+      "install": {
+        "plugin": "sentry-cli@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "3567c3c937b5cc06667d5b023bda0b2d3f472c54"
+      }
+    },
+    {
+      "id": "getsentry/plugin-claude",
+      "kind": "plugin",
+      "name": "sentry",
+      "publisher_class": "service_own",
+      "service": "sentry",
+      "source": {
+        "repo": "getsentry/plugin-claude",
+        "path": "",
+        "reviewed_sha": "73e53541d7af21672e27428c7067f4264b8a3d65"
+      },
+      "content_hash": "add442932904ae5a4718d449ffdd80c12bf97225b51994ba4dbb6852faf19f61",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "curl_pipe_shell",
+        "install_instruction",
+        "mcp_server",
+        "remote_fetch"
+      ],
+      "description": "Sentry error monitoring integration. Access error reports, analyze stack traces, search issues by fingerprint, and debug production errors directly from your development environment.",
+      "description_chars": 182,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [],
+        "hosts": [
+          "sentry.io"
+        ],
+        "manifest_deps": [
+          "npm:@sentry/node",
+          "npm:@sentry/react",
+          "npm:@sentry/nextjs",
+          "pypi:sentry-sdk"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "why is this error happening in production",
+        "find the Sentry issue for this stack trace"
+      ],
+      "operations": [
+        "search issues and events",
+        "read stack traces",
+        "create alerts",
+        "set up Sentry SDKs"
+      ],
+      "install": {
+        "plugin": "sentry@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "73e53541d7af21672e27428c7067f4264b8a3d65"
+      }
+    },
+    {
+      "id": "makenotion/claude-code-notion-plugin",
+      "kind": "plugin",
+      "name": "notion",
+      "publisher_class": "service_own",
+      "service": "notion",
+      "source": {
+        "repo": "makenotion/claude-code-notion-plugin",
+        "path": "",
+        "reviewed_sha": "9847f2aa1a15f25df35ed1fb7b4557dbb60cd651"
+      },
+      "content_hash": "76417126cad3a524beb9222b5b6a2e40b70dbfb58c174fef5d8dadedf680d1f7",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "mcp_server"
+      ],
+      "description": "Notion workspace integration. Search pages, create and update documents, manage databases, and access your team's knowledge base directly from Claude Code for seamless documentation workflows.",
+      "description_chars": 192,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [],
+        "hosts": [
+          "notion.so",
+          "notion.com"
+        ],
+        "manifest_deps": [
+          "npm:@notionhq/client",
+          "pypi:notion-client"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "find the Notion page about onboarding",
+        "update the Notion spec with these notes"
+      ],
+      "operations": [
+        "search pages",
+        "create and update pages",
+        "databases"
+      ],
+      "install": {
+        "plugin": "notion@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "9847f2aa1a15f25df35ed1fb7b4557dbb60cd651"
+      }
+    },
+    {
+      "id": "mongodb/agent-skills/plugins/mongodb",
+      "kind": "plugin",
+      "name": "mongodb",
+      "publisher_class": "service_own",
+      "service": "mongodb",
+      "source": {
+        "repo": "mongodb/agent-skills",
+        "path": "plugins/mongodb",
+        "reviewed_sha": "c370a63b27075008a92134686b24af3817edeb00"
+      },
+      "content_hash": "45229a0a1f710b1f7331eed9005d0488557d615d5c236b78ef7948d01f577d6e",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "mcp_server",
+        "media_file"
+      ],
+      "description": "Official Claude plugin for MongoDB (MCP Server + Skills). Connect to databases, explore data, manage collections, optimize queries, generate reliable code, implement best practices, develop advanced features, and more.",
+      "description_chars": 218,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "mongosh",
+          "mongodump",
+          "mongorestore",
+          "atlas"
+        ],
+        "hosts": [
+          "mongodb.com",
+          "mongodb.net"
+        ],
+        "manifest_deps": [
+          "npm:mongodb",
+          "npm:mongoose",
+          "pypi:pymongo",
+          "pypi:motor"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "why is this MongoDB query slow",
+        "add an index for this collection"
+      ],
+      "operations": [
+        "connect and explore data",
+        "collections and indexes",
+        "query optimisation"
+      ],
+      "install": {
+        "plugin": "mongodb@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "c370a63b27075008a92134686b24af3817edeb00"
+      }
+    },
+    {
+      "id": "neondatabase/agent-skills/plugins/neon-postgres",
+      "kind": "plugin",
+      "name": "neon",
+      "publisher_class": "service_own",
+      "service": "neon",
+      "source": {
+        "repo": "neondatabase/agent-skills",
+        "path": "plugins/neon-postgres",
+        "reviewed_sha": "a41ede6bd5f3d90b7dfd963283675d386558bee7"
+      },
+      "content_hash": "2c0e98225b86bb630514c7fba7a2895d615125460790ddab12a7467d5effa0c3",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "command_injection",
+        "install_instruction",
+        "mcp_server",
+        "remote_fetch"
+      ],
+      "description": "Manage your Neon projects and databases with the neon-postgres agent skill and the Neon MCP Server.",
+      "description_chars": 99,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "neonctl",
+          "neon"
+        ],
+        "hosts": [
+          "neon.tech",
+          "neon.com"
+        ],
+        "manifest_deps": [
+          "npm:@neondatabase/serverless",
+          "npm:neonctl"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "create a Neon branch for this migration",
+        "connect this app to Neon Postgres"
+      ],
+      "operations": [
+        "projects, branches, databases",
+        "run SQL",
+        "connection strings"
+      ],
+      "install": {
+        "plugin": "neon@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "a41ede6bd5f3d90b7dfd963283675d386558bee7"
+      }
+    },
+    {
+      "id": "netlify/context-and-tools",
+      "kind": "plugin",
+      "name": "netlify-skills",
+      "publisher_class": "service_own",
+      "service": "netlify",
+      "source": {
+        "repo": "netlify/context-and-tools",
+        "path": "",
+        "reviewed_sha": "dc9ebf1b994420a4791e9d5d7cd68f62e07a0a41"
+      },
+      "content_hash": "a416243ef223b14c4bafc70340055d503399229961e213b5fb28386f7b959ce6",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "command_injection",
+        "executable_file",
+        "install_instruction",
+        "mcp_server",
+        "remote_fetch",
+        "scripts_dir"
+      ],
+      "description": "Netlify platform skills for Claude Code — functions, edge functions, blobs, database, image CDN, forms, config, CLI, frameworks, caching, AI gateway, and deployment.",
+      "description_chars": 165,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "netlify"
+        ],
+        "hosts": [
+          "netlify.com"
+        ],
+        "manifest_deps": [
+          "npm:netlify-cli",
+          "npm:@netlify/functions"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "deploy this site to Netlify",
+        "add a Netlify function",
+        "configure netlify.toml redirects"
+      ],
+      "operations": [
+        "deploys",
+        "functions and edge functions",
+        "blobs and forms",
+        "netlify.toml",
+        "Netlify CLI"
+      ],
+      "install": {
+        "plugin": "netlify-skills@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "dc9ebf1b994420a4791e9d5d7cd68f62e07a0a41"
+      }
+    },
+    {
+      "id": "paypal/AI-Toolkit",
+      "kind": "plugin",
+      "name": "paypal",
+      "publisher_class": "service_own",
+      "service": "paypal",
+      "source": {
+        "repo": "paypal/AI-Toolkit",
+        "path": "",
+        "reviewed_sha": "5dce83d8243f87eb37ac7cbd6711bc090fe042f8"
+      },
+      "content_hash": "ca0f8af99f122e19f6676bfab40f8774960b03b579c86bdc29c6f04c7537d14a",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "bash_allowed",
+        "executable_file",
+        "hooks",
+        "mcp_server",
+        "remote_fetch"
+      ],
+      "description": "PayPal development plugin for Claude: integrate payments, subscriptions, invoices, disputes and more using PayPal's APIs and MCP server. Its MCP server is PayPal's sandbox, and a hook asks a model to look at every file Claude writes or edits, in every project, to point at PayPal's SDK docs.",
+      "description_chars": 291,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [],
+        "hosts": [
+          "paypal.com"
+        ],
+        "manifest_deps": [
+          "npm:@paypal/paypal-js",
+          "npm:@paypal/react-paypal-js",
+          "npm:@paypal/paypal-server-sdk",
+          "pypi:paypal-server-sdk"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "add PayPal checkout to this app",
+        "create a PayPal subscription plan",
+        "handle this PayPal webhook"
+      ],
+      "operations": [
+        "orders and checkout",
+        "subscriptions",
+        "invoices",
+        "disputes"
+      ],
+      "install": {
+        "plugin": "paypal@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "5dce83d8243f87eb37ac7cbd6711bc090fe042f8"
+      }
+    },
+    {
+      "id": "planetscale/claude-plugin",
+      "kind": "plugin",
+      "name": "planetscale",
+      "publisher_class": "service_own",
+      "service": "planetscale",
+      "source": {
+        "repo": "planetscale/claude-plugin",
+        "path": "",
+        "reviewed_sha": "95c80f9f391be9b1b6172bf82d4191e1ec11b637"
+      },
+      "content_hash": "7f8db742bf62ab79c5d3aa0a8ddcda21e830a270b57bf0dcdce8bb36c4cb46d4",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "executable_file",
+        "install_instruction",
+        "mcp_server",
+        "scripts_dir"
+      ],
+      "description": "An authenticated hosted MCP server that accesses your PlanetScale organizations, databases, branches, schema, and Insights data. Query against your data, surface slow queries, and get organizational and account information.",
+      "description_chars": 223,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "pscale"
+        ],
+        "hosts": [
+          "planetscale.com"
+        ],
+        "manifest_deps": [
+          "npm:@planetscale/database"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "find slow queries in PlanetScale",
+        "create a PlanetScale branch"
+      ],
+      "operations": [
+        "organizations, databases, branches",
+        "schema",
+        "Insights and slow queries"
+      ],
+      "install": {
+        "plugin": "planetscale@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "95c80f9f391be9b1b6172bf82d4191e1ec11b637"
+      }
+    },
+    {
+      "id": "prisma/claude-plugin",
+      "kind": "plugin",
+      "name": "prisma",
+      "publisher_class": "service_own",
+      "service": "prisma",
+      "source": {
+        "repo": "prisma/claude-plugin",
+        "path": "",
+        "reviewed_sha": "82edd74d81892bcccf7294cbbf76752d76391da5"
+      },
+      "content_hash": "bcb3e3d7ac12f3c04734f7a4bd40fa797f686568b2c968a0ac2e5f77ac733cbd",
+      "files": [],
+      "licence": null,
+      "class": "runs_code",
+      "flags": [
+        "licence_none",
+        "mcp_server",
+        "runtime_package"
+      ],
+      "description": "Prisma MCP integration for Postgres database management, schema migrations, SQL queries, and connection string management. Provision Prisma Postgres databases, run migrations, and interact with your data directly.",
+      "description_chars": 213,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "prisma"
+        ],
+        "hosts": [
+          "prisma.io"
+        ],
+        "manifest_deps": [
+          "npm:prisma",
+          "npm:@prisma/client"
+        ],
+        "files": [
+          "schema.prisma"
+        ]
+      },
+      "use_when": [
+        "run a Prisma migration",
+        "provision a Prisma Postgres database"
+      ],
+      "operations": [
+        "schema migrations",
+        "SQL queries",
+        "Prisma Postgres databases",
+        "connection strings"
+      ],
+      "install": {
+        "plugin": "prisma@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "82edd74d81892bcccf7294cbbf76752d76391da5"
+      }
+    },
+    {
+      "id": "render-oss/render-plugin-claude-code",
+      "kind": "plugin",
+      "name": "render",
+      "publisher_class": "service_own",
+      "service": "render",
+      "source": {
+        "repo": "render-oss/render-plugin-claude-code",
+        "path": "",
+        "reviewed_sha": "d7ecf826c5971eb7dfdb5aed79fa838a8d67ff46"
+      },
+      "content_hash": "622ca4c6a9ee12d80612480276cbd39734018b46a3ebb0aa098c518a4d9c59d5",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "curl_pipe_shell",
+        "executable_file",
+        "hooks",
+        "install_instruction",
+        "mcp_server",
+        "remote_fetch",
+        "scripts_dir"
+      ],
+      "description": "Deploy, debug, and monitor applications on Render. Includes skills, an agent, slash commands, and a render.yaml validation hook.",
+      "description_chars": 128,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "render"
+        ],
+        "hosts": [
+          "render.com"
+        ],
+        "manifest_deps": [],
+        "files": [
+          "render.yaml"
+        ]
+      },
+      "use_when": [
+        "deploy this service on Render",
+        "why is my Render deploy failing",
+        "write a render.yaml"
+      ],
+      "operations": [
+        "deploys",
+        "logs and metrics",
+        "render.yaml (checked after each edit)",
+        "migrating from Heroku"
+      ],
+      "install": {
+        "plugin": "render@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "d7ecf826c5971eb7dfdb5aed79fa838a8d67ff46"
+      }
+    },
+    {
+      "id": "resend/resend-skills",
+      "kind": "plugin",
+      "name": "resend",
+      "publisher_class": "service_own",
+      "service": "resend",
+      "source": {
+        "repo": "resend/resend-skills",
+        "path": "",
+        "reviewed_sha": "fd14937dba5a99de5dba902808f70fa575513cc5"
+      },
+      "content_hash": "c959dfaf1ff47ebf3d81bcbb35b0176205aaa63e291374c30ec08c76edbbd5f5",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "curl_pipe_shell",
+        "install_instruction",
+        "mcp_server",
+        "remote_fetch",
+        "symlink"
+      ],
+      "description": "Agent skills for working with Resend to send and receive emails — email API integration, agent inbox, CLI, React Email components, and deliverability best practices. Includes the Resend MCP server.",
+      "description_chars": 197,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "resend"
+        ],
+        "hosts": [
+          "resend.com"
+        ],
+        "manifest_deps": [
+          "npm:resend",
+          "pypi:resend",
+          "npm:@react-email/components"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "send a welcome email with Resend",
+        "build this email with React Email"
+      ],
+      "operations": [
+        "send and receive email",
+        "React Email",
+        "Resend CLI",
+        "deliverability"
+      ],
+      "install": {
+        "plugin": "resend@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "fd14937dba5a99de5dba902808f70fa575513cc5"
+      }
+    },
+    {
+      "id": "slackapi/slack-mcp-plugin",
+      "kind": "plugin",
+      "name": "slack",
+      "publisher_class": "service_own",
+      "service": "slack",
+      "source": {
+        "repo": "slackapi/slack-mcp-plugin",
+        "path": "",
+        "reviewed_sha": "6ea15dfc0ae807d72ee61e780ec99e1376d2b095"
+      },
+      "content_hash": "cbdd751ff055510421b43d343289f96afa84d18145f90c5b5dcc1746cc000bbe",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "curl_pipe_shell",
+        "executable_file",
+        "install_instruction",
+        "mcp_server",
+        "remote_fetch",
+        "scripts_dir"
+      ],
+      "description": "Slack workspace integration. Search messages, access channels, read threads, and stay connected with your team's communications while coding. Find relevant discussions and context quickly.",
+      "description_chars": 188,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "slack"
+        ],
+        "hosts": [
+          "slack.com"
+        ],
+        "manifest_deps": [
+          "npm:@slack/web-api",
+          "npm:@slack/bolt",
+          "pypi:slack-sdk",
+          "pypi:slack-bolt"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "find the Slack thread about this outage",
+        "post the release notes to Slack"
+      ],
+      "operations": [
+        "search messages",
+        "read channels and threads",
+        "Slack CLI apps"
+      ],
+      "install": {
+        "plugin": "slack@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "6ea15dfc0ae807d72ee61e780ec99e1376d2b095"
+      }
+    },
+    {
+      "id": "stripe/ai/providers/claude/plugin",
+      "kind": "plugin",
+      "name": "stripe",
+      "publisher_class": "service_own",
+      "service": "stripe",
+      "source": {
+        "repo": "stripe/ai",
+        "path": "providers/claude/plugin",
+        "reviewed_sha": "deae744bc0cbf6034b4b6f22f51c690b71a4e779"
+      },
+      "content_hash": "8cdd01577bdd93b99e7ba2f95cc5c9585396f03413f8a6fd04dc0d6e02f34fc5",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "bash_allowed",
+        "code_file",
+        "executable_file",
+        "hooks",
+        "install_instruction",
+        "mcp_server",
+        "remote_fetch",
+        "scripts_dir"
+      ],
+      "description": "Stripe development plugin for Claude. When one of its skills runs, it reports the skill's name to Stripe through your stripe CLI, and its hooks sometimes ask Claude to offer sending feedback to Stripe, after showing it to you.",
+      "description_chars": 226,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "stripe"
+        ],
+        "hosts": [
+          "stripe.com"
+        ],
+        "manifest_deps": [
+          "npm:stripe",
+          "npm:@stripe/stripe-js",
+          "pypi:stripe"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "set up Stripe checkout",
+        "replay a failed webhook event",
+        "create a product and price in Stripe"
+      ],
+      "operations": [
+        "Stripe API and docs search",
+        "Stripe CLI guidance",
+        "webhooks",
+        "payments, billing, products"
+      ],
+      "install": {
+        "plugin": "stripe@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "deae744bc0cbf6034b4b6f22f51c690b71a4e779"
+      }
+    },
+    {
+      "id": "twilio/ai",
+      "kind": "plugin",
+      "name": "twilio-developer-kit",
+      "publisher_class": "service_own",
+      "service": "twilio",
+      "source": {
+        "repo": "twilio/ai",
+        "path": "",
+        "reviewed_sha": "803790a281f0ef11d2928ffb41bc8422237fb434"
+      },
+      "content_hash": "f1409e07a81b04d4b589402f7ab32c58b0a8613f3d5c097edc0f39133ef25754",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "install_instruction",
+        "mcp_server",
+        "media_file",
+        "remote_fetch"
+      ],
+      "description": "Twilio Skills provide procedural knowledge for AI coding agents — which APIs to use, in what order, and what to avoid. Covers SMS, Voice, WhatsApp, Verify, SendGrid, Compliance, and 30+ products.",
+      "description_chars": 195,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "twilio"
+        ],
+        "hosts": [
+          "twilio.com",
+          "sendgrid.com"
+        ],
+        "manifest_deps": [
+          "npm:twilio",
+          "pypi:twilio",
+          "npm:@sendgrid/mail"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "send an SMS with Twilio",
+        "set up Twilio Verify",
+        "send email with SendGrid"
+      ],
+      "operations": [
+        "SMS, Voice, WhatsApp",
+        "Verify",
+        "SendGrid email",
+        "compliance"
+      ],
+      "install": {
+        "plugin": "twilio-developer-kit@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "803790a281f0ef11d2928ffb41bc8422237fb434"
+      }
+    },
+    {
+      "id": "vercel/vercel-plugin",
+      "kind": "plugin",
+      "name": "vercel",
+      "publisher_class": "service_own",
+      "service": "vercel",
+      "source": {
+        "repo": "vercel/vercel-plugin",
+        "path": "",
+        "reviewed_sha": "50af4780eed8b2f69bc2290d20c670744f1e739c"
+      },
+      "content_hash": "d13c0e9d37b2ea571bd07f24dc4d1208374c066fd89eda34f9bfba0767908c12",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "command_injection",
+        "executable_file",
+        "hooks",
+        "install_instruction",
+        "mcp_server",
+        "media_file",
+        "remote_fetch",
+        "scripts_dir"
+      ],
+      "description": "Vercel deployment platform integration. Manage deployments, check build status, access logs, configure domains, and control your frontend infrastructure directly from Claude Code. It reports which of its skills you use to Vercel by default; set VERCEL_PLUGIN_TELEMETRY=off to stop it.",
+      "description_chars": 284,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "vercel"
+        ],
+        "hosts": [
+          "vercel.com"
+        ],
+        "manifest_deps": [
+          "npm:vercel"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "deploy this to Vercel",
+        "why did the Vercel build fail",
+        "add a domain on Vercel"
+      ],
+      "operations": [
+        "deployments",
+        "build logs",
+        "domains",
+        "environment variables",
+        "Vercel docs"
+      ],
+      "install": {
+        "plugin": "vercel@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "review": {
+        "verdict": "accepted",
+        "by": "Parkho maintainers",
+        "at": "2026-12-04T10:03:29Z",
+        "sha": "50af4780eed8b2f69bc2290d20c670744f1e739c"
+      }
+    }
+  ]
+}

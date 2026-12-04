@@ -1,6 +1,6 @@
 ---
 name: check-opportunities
-description: Check the user's Claude Code history for opportunities, work they repeat and places Claude struggles, each with its cheapest fix (skill, CLAUDE.md line, script, hook, slash command, permission rule, MCP server, subagent). Use when the user asks what to automate, what keeps going wrong, or how to improve their Claude Code setup.
+description: Check the user's Claude Code history for opportunities, work they repeat and places Claude struggles, each with its cheapest fix (skill, CLAUDE.md line, script, hook, slash command, permission rule, MCP server, subagent, a reviewed public skill, or using what they already have). Use when the user asks what to automate, what keeps going wrong, or how to improve their Claude Code setup.
 allowed-tools: mcp__plugin_parkho_transcript-store
 ---
 
@@ -17,7 +17,7 @@ If a tool returns an error, stop: show the error in one line, and what it says t
 ## Steps
 
 1. **Refresh.** Call `refresh`. The first time it reads the whole history and can take a few minutes; say so once, then wait for it. Done when it returns.
-2. **List.** Call `opportunities` with no filters. Each row names its `repo`: the repository the fix belongs to, `global` when it goes in the user's own `~/.claude` because it was seen in several repositories, or `-` when its runs were in none. Rows that qualify come first, and each one carries three more lines: `saw` (what code saw, in full), `fix` (the cheapest fix and where it goes) and, when present, `also` (rows merged into it because they share its runs and cause). Keep each row's `#` exactly as printed: `/parkho:apply-fix <#>` resolves numbers from this same listing. Done when you hold every qualifying row.
+2. **List.** Call `opportunities` with no filters. Each row names its `repo`: the repository the fix belongs to, `global` when it goes in the user's own `~/.claude` because it was seen in several repositories, or `-` when its runs were in none. Rows that qualify come first, and each one carries more lines: `saw` (what code saw, in full), `fix` (the cheapest fix and where it goes), when present `also` (rows merged into it because they share its runs and cause), and for a public skill row, `public` (each reviewed public skill that covers it, best first). Keep each row's `#` exactly as printed: `/parkho:apply-fix <#>` resolves numbers from this same listing. Done when you hold every qualifying row.
 3. **Show the list** as a table, one row per qualifying row, in listed order:
 
    | # | What keeps happening | Repo | How often | Cheapest fix |
@@ -29,7 +29,7 @@ If a tool returns an error, stop: show the error in one line, and what it says t
    - **What keeps happening**: from `saw`, said in the user's terms (their request, the error, the step they do by hand). When a row has `also`, end with what that row adds, in a few words.
    - **Repo**: the row's `repo`. For `global`, write Global and, in brackets, the repositories `fix` names after "seen in". For `-`, write "no repo".
    - **How often**: runs, sessions, days and times from the row.
-   - **Cheapest fix**: from `fix`, without where it goes; the Repo column carries that.
+   - **Cheapest fix**: from `fix`, without where it goes; the Repo column carries that. A public skill row reads "A public skill: <name>" with the first `public` line's name and, in brackets, "runs code" when it does; a `use_what_you_have` row reads "Use what you have: <name>"; an Archive row, "Archive <name>".
 
    Keep names and numbers as the row gives them and add nothing it does not say: whether the setup already covers a row, and what the runs show, is for `/parkho:apply-fix`. Below the table, one line: how many more are "Too early to tell" (seen, not yet often enough).
 4. **Close** with one line: `Run /parkho:apply-fix <number> to draft and apply one.` When nothing qualifies, say how many are still gathering evidence and that the store fills as the user keeps working.

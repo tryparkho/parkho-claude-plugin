@@ -1,0 +1,113 @@
+{
+  "format": 1,
+  "marketplaces": [
+    {
+      "repo": "anthropics/claude-plugins-official",
+      "ref": "main"
+    }
+  ],
+  "skill_repos": [
+    {
+      "repo": "anthropics/skills",
+      "ref": "main"
+    }
+  ],
+  "service_repos": [],
+  "service_orgs": {
+    "getsentry": "sentry",
+    "vercel": "vercel",
+    "netlify": "netlify",
+    "railwayapp": "railway",
+    "render-oss": "render",
+    "PostHog": "posthog",
+    "neondatabase": "neon",
+    "planetscale": "planetscale",
+    "expo": "expo",
+    "Shopify": "shopify",
+    "twilio": "twilio",
+    "figma": "figma",
+    "slackapi": "slack",
+    "atlassian": "atlassian",
+    "datadog-labs": "datadog",
+    "prisma": "prisma",
+    "stripe": "stripe",
+    "cloudflare": "cloudflare",
+    "mongodb": "mongodb",
+    "makenotion": "notion",
+    "resend": "resend",
+    "paypal": "paypal"
+  },
+  "service_domains": {
+    "sentry": [
+      "sentry.io"
+    ],
+    "vercel": [
+      "vercel.com"
+    ],
+    "netlify": [
+      "netlify.com"
+    ],
+    "railway": [
+      "railway.com",
+      "railway.app"
+    ],
+    "render": [
+      "render.com"
+    ],
+    "posthog": [
+      "posthog.com"
+    ],
+    "neon": [
+      "neon.tech"
+    ],
+    "planetscale": [
+      "planetscale.com"
+    ],
+    "expo": [
+      "expo.dev"
+    ],
+    "shopify": [
+      "shopify.com",
+      "shopify.dev"
+    ],
+    "twilio": [
+      "twilio.com"
+    ],
+    "figma": [
+      "figma.com"
+    ],
+    "slack": [
+      "slack.com"
+    ],
+    "atlassian": [
+      "atlassian.com"
+    ],
+    "datadog": [
+      "datadoghq.com"
+    ],
+    "prisma": [
+      "prisma.io"
+    ],
+    "stripe": [
+      "stripe.com"
+    ],
+    "cloudflare": [
+      "cloudflare.com"
+    ],
+    "mongodb": [
+      "mongodb.com"
+    ],
+    "notion": [
+      "notion.so",
+      "notion.com"
+    ],
+    "resend": [
+      "resend.com"
+    ],
+    "paypal": [
+      "paypal.com"
+    ]
+  },
+  "mirrors": {},
+  "category_overrides": {}
+}

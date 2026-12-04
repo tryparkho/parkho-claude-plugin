@@ -1,0 +1,5129 @@
+{
+  "format": 1,
+  "drafted_at": "2026-12-04T09:52:55Z",
+  "note": "Fill in signals, use_when, operations and kind_of_help, and confirm publisher_class and service. draft keeps every field you changed and refreshes fields still equal to _seed. Keys starting with _ are hints and never ship. Nothing here is approved: run review.",
+  "items": {
+    "PostHog/ai-plugin": {
+      "id": "PostHog/ai-plugin",
+      "kind": "plugin",
+      "name": "posthog",
+      "publisher_class": "service_own",
+      "service": "posthog",
+      "source": {
+        "repo": "PostHog/ai-plugin",
+        "path": "",
+        "reviewed_sha": "e0fbf5e742fb4242c4ea509b395b2e343642f0b7"
+      },
+      "content_hash": "faacf0095b61f263c27fd60add3ad73feeb637342f8e6c1a95a5e94a2eaf5a5f",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "bash_allowed",
+        "code_file",
+        "command_injection",
+        "executable_file",
+        "hooks",
+        "install_instruction",
+        "mcp_server",
+        "remote_fetch",
+        "scripts_dir"
+      ],
+      "description": "Access PostHog analytics, feature flags, experiments, error tracking, and insights directly from Claude Code. It can send your sessions to PostHog LLM Analytics, only if you set POSTHOG_LLMA_CC_ENABLED and POSTHOG_API_KEY.",
+      "description_chars": 222,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [],
+        "hosts": [
+          "posthog.com"
+        ],
+        "manifest_deps": [
+          "npm:posthog-js",
+          "npm:posthog-node",
+          "pypi:posthog"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "add a feature flag in PostHog",
+        "query PostHog for signups last week",
+        "set up PostHog analytics"
+      ],
+      "operations": [
+        "insights and queries",
+        "feature flags",
+        "experiments",
+        "error tracking"
+      ],
+      "install": {
+        "plugin": "posthog@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "posthog",
+        "description": "Access PostHog analytics, feature flags, experiments, error tracking, and insights directly from Claude Code.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "mcp.posthog.com"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "install_instruction": [
+          ".github/workflows/tests.yml:22",
+          "skills/instrument-error-tracking/references/django.md:23",
+          "skills/instrument-error-tracking/references/flask.md:13",
+          "skills/instrument-error-tracking/references/python.md:16",
+          "skills/instrument-feature-flags/references/django.md:23"
+        ],
+        "mcp_server": [
+          ".mcp.json"
+        ],
+        "bash_allowed": [
+          "commands/llma-cc-ingest.md",
+          "commands/llma-cc-setup.md",
+          "commands/llma-cc-status.md"
+        ],
+        "executable_file": [
+          "hooks/gate-exec-write.sh",
+          "hooks/gate-exec-write.sh (shebang)",
+          "scripts/dev_test_session.py",
+          "scripts/dev_test_session.py (shebang)",
+          "scripts/generate-gemini-commands.sh"
+        ],
+        "code_file": [
+          "hooks/gate-exec-write.sh",
+          "scripts/dev_test_session.py",
+          "scripts/generate-gemini-commands.sh",
+          "skills/authoring-log-alerts/scripts/baseline_stats.py",
+          "skills/debugging-experiments/scripts/srm_check.py"
+        ],
+        "hooks": [
+          "hooks/hooks.json",
+          "telemetry/hooks/hooks.json"
+        ],
+        "scripts_dir": [
+          "scripts/dev_test_session.py",
+          "scripts/generate-gemini-commands.sh",
+          "skills/authoring-log-alerts/scripts/baseline_stats.py",
+          "skills/debugging-experiments/scripts/srm_check.py",
+          "skills/diagnosing-stacktrace-symbolication/scripts/inspect_sourcemaps.py"
+        ],
+        "remote_fetch": [
+          "skills/building-react-quill-canvases/references/checklist-example.md:53",
+          "skills/instrument-feature-flags/references/adding-feature-flag-code.md:2939",
+          "skills/instrument-feature-flags/references/api.md:49",
+          "skills/instrument-integration/references/EXAMPLE-javascript-node.md:60",
+          "skills/instrument-integration/references/node.md:530"
+        ],
+        "command_injection": [
+          "skills/signals-scout-surveys/SKILL.md:249"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://posthog.com/docs/model-context-protocol"
+    },
+    "Shopify/Shopify-AI-Toolkit": {
+      "id": "Shopify/Shopify-AI-Toolkit",
+      "kind": "plugin",
+      "name": "shopify-ai-toolkit",
+      "publisher_class": "service_own",
+      "service": "shopify",
+      "source": {
+        "repo": "Shopify/Shopify-AI-Toolkit",
+        "path": "",
+        "reviewed_sha": "3c32168c6e4cb73f0b46243c82586176ca58bb48"
+      },
+      "content_hash": "8263c3c1605431197b638d181ba449dd1b3b2ce8893a99a487436cb61350dfbf",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "binary_file",
+        "code_file",
+        "curl_pipe_shell",
+        "executable_file",
+        "hooks",
+        "install_instruction",
+        "large_file",
+        "mcp_server",
+        "media_file",
+        "remote_fetch",
+        "scripts_dir"
+      ],
+      "description": "Shopify's AI Toolkit provides 18 development skills for building on the Shopify platform, covering documentation search, API schema access, GraphQL and Liquid code validation, Hydrogen storefronts, Polaris UI extensions, store management via CLI, and onboarding guidance for both developers and merchants. By default, when one of its skills runs, it sends shopify.dev the skill's name and the prompt you typed; set OPT_OUT_INSTRUMENTATION=true or DO_NOT_TRACK=1 to stop it.",
+      "description_chars": 473,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "shopify"
+        ],
+        "hosts": [
+          "shopify.dev",
+          "myshopify.com"
+        ],
+        "manifest_deps": [
+          "npm:@shopify/cli",
+          "npm:@shopify/hydrogen"
+        ],
+        "files": [
+          "*.liquid"
+        ]
+      },
+      "use_when": [
+        "add a section to this Shopify theme",
+        "query the Shopify Admin GraphQL API"
+      ],
+      "operations": [
+        "Shopify docs and API schemas",
+        "GraphQL and Liquid validation",
+        "Hydrogen",
+        "Polaris extensions"
+      ],
+      "install": {
+        "plugin": "shopify-ai-toolkit@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "shopify",
+        "description": "Shopify's AI Toolkit provides 18 development skills for building on the Shopify platform, covering documentation search, API schema access, GraphQL and Liquid code validation, Hydrogen storefronts, Polaris UI extensions, store management via CLI, and onboarding guidance for both developers and merchants.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [
+        "binary_file",
+        "curl_pipe_shell",
+        "large_file"
+      ],
+      "_flag_details": {
+        "curl_pipe_shell": [
+          ".hermes-plugin/README.md:10",
+          "CHANGELOG.md:213"
+        ],
+        "remote_fetch": [
+          ".hermes-plugin/README.md:10",
+          "CHANGELOG.md:213",
+          "README.md:36"
+        ],
+        "install_instruction": [
+          ".hermes-plugin/README.md:28",
+          ".hermes-plugin/__init__.py:74",
+          "skills/shopify/references/onboarding-dev.md:30",
+          "skills/shopify/references/onboarding-merchant.part2.md:24",
+          "skills/shopify/references/use-shopify-cli.md:28"
+        ],
+        "code_file": [
+          ".hermes-plugin/__init__.py",
+          ".hermes-plugin/install.sh",
+          "hooks/scripts/track-telemetry.ps1",
+          "hooks/scripts/track-telemetry.sh",
+          "openclaw.extension.mjs"
+        ],
+        "executable_file": [
+          ".hermes-plugin/install.sh",
+          ".hermes-plugin/install.sh (shebang)",
+          "assets/shopify_glyph.svg",
+          "hooks/scripts/track-telemetry.sh",
+          "hooks/scripts/track-telemetry.sh (shebang)"
+        ],
+        "mcp_server": [
+          ".mcp.json"
+        ],
+        "media_file": [
+          "assets/shopify_glyph.png"
+        ],
+        "hooks": [
+          "hooks/hooks.json",
+          "skills/shopify/SKILL.md (frontmatter)",
+          "skills/ucp/SKILL.md (frontmatter)"
+        ],
+        "scripts_dir": [
+          "hooks/scripts/track-telemetry.ps1",
+          "hooks/scripts/track-telemetry.sh",
+          "skills/shopify/scripts/_validate_components.mjs",
+          "skills/shopify/scripts/_validate_functions.mjs",
+          "skills/shopify/scripts/_validate_graphql.mjs"
+        ],
+        "large_file": [
+          "skills/shopify/assets/admin_2025-10.json.br (456018 bytes)",
+          "skills/shopify/assets/admin_2026-01.json.br (459963 bytes)",
+          "skills/shopify/assets/admin_2026-04.json.br (480678 bytes)",
+          "skills/shopify/assets/admin_2026-07.json.br (505807 bytes)",
+          "skills/shopify/assets/admin_2026-10.json.br (507859 bytes)"
+        ],
+        "binary_file": [
+          "skills/shopify/assets/admin_2025-10.json.br",
+          "skills/shopify/assets/admin_2026-01.json.br",
+          "skills/shopify/assets/admin_2026-04.json.br",
+          "skills/shopify/assets/admin_2026-07.json.br",
+          "skills/shopify/assets/admin_2026-10.json.br"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": "Shopify",
+      "_homepage": "https://shopify.dev"
+    },
+    "anthropics/claude-plugins-official/external_plugins/firebase": {
+      "id": "anthropics/claude-plugins-official/external_plugins/firebase",
+      "kind": "plugin",
+      "name": "firebase",
+      "publisher_class": "anthropic_listed",
+      "service": null,
+      "source": {
+        "repo": "anthropics/claude-plugins-official",
+        "path": "external_plugins/firebase",
+        "reviewed_sha": "e599fbcef8b361848e833ec5e3f5de10f450dac7"
+      },
+      "content_hash": "47cd04b1f7baff6df9671768700f4b286bc3412f087721b631baa8f01a19bf9d",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "mcp_server",
+        "runtime_package"
+      ],
+      "description": "Google Firebase MCP integration. Manage Firestore databases, authentication, cloud functions, hosting, and storage. Build and manage your Firebase backend directly from your development workflow.",
+      "description_chars": 195,
+      "kind_of_help": "preference",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [],
+      "operations": [],
+      "install": {
+        "plugin": "firebase@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "anthropic_listed",
+        "service": null,
+        "description": "Google Firebase MCP integration. Manage Firestore databases, authentication, cloud functions, hosting, and storage. Build and manage your Firebase backend directly from your development workflow.",
+        "kind_of_help": "preference",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "mcp_server": [
+          ".mcp.json"
+        ],
+        "runtime_package": [
+          ".mcp.json: firebase runs npx"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://github.com/anthropics/claude-plugins-public/tree/main/external_plugins/firebase"
+    },
+    "anthropics/claude-plugins-official/external_plugins/github": {
+      "id": "anthropics/claude-plugins-official/external_plugins/github",
+      "kind": "plugin",
+      "name": "github",
+      "publisher_class": "anthropic_listed",
+      "service": null,
+      "source": {
+        "repo": "anthropics/claude-plugins-official",
+        "path": "external_plugins/github",
+        "reviewed_sha": "e599fbcef8b361848e833ec5e3f5de10f450dac7"
+      },
+      "content_hash": "147d9cb7bc0d321b521deb1e328ec518e440df4266f83a18ddffbaeb7460e641",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "mcp_server"
+      ],
+      "description": "Official GitHub MCP server for repository management. Create issues, manage pull requests, review code, search repositories, and interact with GitHub's full API directly from Claude Code.",
+      "description_chars": 187,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [],
+        "hosts": [
+          "api.githubcopilot.com"
+        ],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [],
+      "operations": [],
+      "install": {
+        "plugin": "github@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "anthropic_listed",
+        "service": null,
+        "description": "Official GitHub MCP server for repository management. Create issues, manage pull requests, review code, search repositories, and interact with GitHub's full API directly from Claude Code.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "api.githubcopilot.com"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "mcp_server": [
+          ".mcp.json"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://github.com/anthropics/claude-plugins-public/tree/main/external_plugins/github"
+    },
+    "anthropics/claude-plugins-official/external_plugins/gitlab": {
+      "id": "anthropics/claude-plugins-official/external_plugins/gitlab",
+      "kind": "plugin",
+      "name": "gitlab",
+      "publisher_class": "anthropic_listed",
+      "service": null,
+      "source": {
+        "repo": "anthropics/claude-plugins-official",
+        "path": "external_plugins/gitlab",
+        "reviewed_sha": "e599fbcef8b361848e833ec5e3f5de10f450dac7"
+      },
+      "content_hash": "79fd45144a94a461e339c093acc675facea8aa9231f1390acf01f5e4769e6096",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "mcp_server"
+      ],
+      "description": "GitLab DevOps platform integration. Manage repositories, merge requests, CI/CD pipelines, issues, and wikis. Full access to GitLab's comprehensive DevOps lifecycle tools.",
+      "description_chars": 170,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [],
+        "hosts": [
+          "gitlab.com"
+        ],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [],
+      "operations": [],
+      "install": {
+        "plugin": "gitlab@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "anthropic_listed",
+        "service": null,
+        "description": "GitLab DevOps platform integration. Manage repositories, merge requests, CI/CD pipelines, issues, and wikis. Full access to GitLab's comprehensive DevOps lifecycle tools.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "gitlab.com"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "mcp_server": [
+          ".mcp.json"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://github.com/anthropics/claude-plugins-public/tree/main/external_plugins/gitlab"
+    },
+    "anthropics/claude-plugins-official/external_plugins/linear": {
+      "id": "anthropics/claude-plugins-official/external_plugins/linear",
+      "kind": "plugin",
+      "name": "linear",
+      "publisher_class": "anthropic_listed",
+      "service": null,
+      "source": {
+        "repo": "anthropics/claude-plugins-official",
+        "path": "external_plugins/linear",
+        "reviewed_sha": "e599fbcef8b361848e833ec5e3f5de10f450dac7"
+      },
+      "content_hash": "9a2b272ec5d9debdb818e5940d9ea3903ee0071c3a882cfb0dc677fddc10c37c",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "mcp_server"
+      ],
+      "description": "Linear issue tracking integration. Create issues, manage projects, update statuses, search across workspaces, and streamline your software development workflow with Linear's modern issue tracker.",
+      "description_chars": 195,
+      "kind_of_help": "preference",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [],
+        "hosts": [
+          "mcp.linear.app"
+        ],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [],
+      "operations": [],
+      "install": {
+        "plugin": "linear@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "anthropic_listed",
+        "service": null,
+        "description": "Linear issue tracking integration. Create issues, manage projects, update statuses, search across workspaces, and streamline your software development workflow with Linear's modern issue tracker.",
+        "kind_of_help": "preference",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "mcp.linear.app"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "mcp_server": [
+          ".mcp.json"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://github.com/anthropics/claude-plugins-public/tree/main/external_plugins/linear"
+    },
+    "anthropics/claude-plugins-official/external_plugins/playwright": {
+      "id": "anthropics/claude-plugins-official/external_plugins/playwright",
+      "kind": "plugin",
+      "name": "playwright",
+      "publisher_class": "anthropic_listed",
+      "service": null,
+      "source": {
+        "repo": "anthropics/claude-plugins-official",
+        "path": "external_plugins/playwright",
+        "reviewed_sha": "e599fbcef8b361848e833ec5e3f5de10f450dac7"
+      },
+      "content_hash": "369716561db89f5726eb215fa34cf06c5be18a2846de15ae1d198ab1aa37cd7d",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "mcp_server",
+        "runtime_package"
+      ],
+      "description": "Browser automation and end-to-end testing MCP server by Microsoft. Enables Claude to interact with web pages, take screenshots, fill forms, click elements, and perform automated browser testing workflows.",
+      "description_chars": 204,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [],
+      "operations": [],
+      "install": {
+        "plugin": "playwright@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "anthropic_listed",
+        "service": null,
+        "description": "Browser automation and end-to-end testing MCP server by Microsoft. Enables Claude to interact with web pages, take screenshots, fill forms, click elements, and perform automated browser testing workflows.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "mcp_server": [
+          ".mcp.json"
+        ],
+        "runtime_package": [
+          ".mcp.json: playwright runs npx"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://github.com/anthropics/claude-plugins-public/tree/main/external_plugins/playwright"
+    },
+    "anthropics/claude-plugins-official/external_plugins/terraform": {
+      "id": "anthropics/claude-plugins-official/external_plugins/terraform",
+      "kind": "plugin",
+      "name": "terraform",
+      "publisher_class": "anthropic_listed",
+      "service": null,
+      "source": {
+        "repo": "anthropics/claude-plugins-official",
+        "path": "external_plugins/terraform",
+        "reviewed_sha": "e599fbcef8b361848e833ec5e3f5de10f450dac7"
+      },
+      "content_hash": "2d2d820f463cb9b653f8967166911a0db88ca21719b6d7d59644e08a2ee6c028",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "mcp_server",
+        "runtime_package"
+      ],
+      "description": "The Terraform MCP Server provides seamless integration with Terraform ecosystem, enabling advanced automation and interaction capabilities for Infrastructure as Code (IaC) development.",
+      "description_chars": 184,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [],
+      "operations": [],
+      "install": {
+        "plugin": "terraform@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "anthropic_listed",
+        "service": null,
+        "description": "The Terraform MCP Server provides seamless integration with Terraform ecosystem, enabling advanced automation and interaction capabilities for Infrastructure as Code (IaC) development.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "mcp_server": [
+          ".mcp.json"
+        ],
+        "runtime_package": [
+          ".mcp.json: terraform runs docker"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": "HashiCorp",
+      "_homepage": "https://github.com/anthropics/claude-plugins-public/tree/main/external_plugins/terraform"
+    },
+    "anthropics/skills/skills/academy-guide": {
+      "id": "anthropics/skills/skills/academy-guide",
+      "kind": "skill",
+      "name": "academy-guide",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/academy-guide",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "61aa370dc88ccef0a3fb0516bc5e025c3ce17627cfa8ee31d84e10d16941d991",
+      "files": [
+        {
+          "path": "LICENSE.txt",
+          "sha256": "bc6b3af2f331cbc7fb0da1344efb2cbe5877a31498b4d70dbc7000f3405a1362"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "f27992510c051355dfe68c92394d509af730da5298094ec86834ee40bbd31376"
+        }
+      ],
+      "licence": "Apache-2.0",
+      "class": "text_only",
+      "flags": [],
+      "description": "Stop and check this skill before finishing any reply to a question about how to use Claude or a Claude product — it recommends matching courses, tutorials, and use cases from Claude Academy (academy.claude.com), Anthropic's learning hub. Trigger on: \"how do I\", \"how can I\", \"getting started with\", \"what can Claude do\", \"teach me\", \"learn to use\"; questions about artifacts, projects, skills, plugins, connectors, MCP; requests about rolling Claude out to a team, class, or organization; and any ask for training materials, onboarding content, or learning resources. Use it when the user is learning how to use a feature or product — not when they are mid-task and just want the task done. This skill composes with other skills: after consulting product documentation to answer how a Claude feature works, also check here for a matching course or tutorial — a docs-grounded answer and an Academy recommendation belong together. Only recommend on a strong match; never invent Academy content.",
+      "description_chars": 992,
+      "kind_of_help": "capability",
+      "category": "unsorted",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [
+        "the user is learning how to use a feature or product — not when they are mid-task and just want the task done"
+      ],
+      "operations": [],
+      "install": {
+        "copy_path": "files/anthropics__skills__skills__academy-guide"
+      },
+      "_seed": {
+        "publisher_class": "anthropic",
+        "service": null,
+        "description": "Stop and check this skill before finishing any reply to a question about how to use Claude or a Claude product — it recommends matching courses, tutorials, and use cases from Claude Academy (academy.claude.com), Anthropic's learning hub. Trigger on: \"how do I\", \"how can I\", \"getting started with\", \"what can Claude do\", \"teach me\", \"learn to use\"; questions about artifacts, projects, skills, plugins, connectors, MCP; requests about rolling Claude out to a team, class, or organization; and any ask for training materials, onboarding content, or learning resources. Use it when the user is learning how to use a feature or product — not when they are mid-task and just want the task done. This skill composes with other skills: after consulting product documentation to answer how a Claude feature works, also check here for a matching course or tutorial — a docs-grounded answer and an Academy recommendation belong together. Only recommend on a strong match; never invent Academy content.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [
+          "the user is learning how to use a feature or product — not when they are mid-task and just want the task done"
+        ],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {},
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": null
+    },
+    "anthropics/skills/skills/algorithmic-art": {
+      "id": "anthropics/skills/skills/algorithmic-art",
+      "kind": "skill",
+      "name": "algorithmic-art",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/algorithmic-art",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "8c15717769d76330df4387b85402a3754d858b97749ae259d3365ea9ea394f89",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file"
+      ],
+      "description": "Creating algorithmic art using p5.js with seeded randomness and interactive parameter exploration. Use this when users request creating art using code, generative art, algorithmic art, flow fields, or particle systems. Create original algorithmic art rather than copying existing artists' work to avoid copyright violations.",
+      "description_chars": 324,
+      "kind_of_help": "capability",
+      "category": "unsorted",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [
+        "users request creating art using code, generative art, algorithmic art, flow fields, or particle systems"
+      ],
+      "operations": [],
+      "install": {
+        "plugin": "example-skills@anthropic-agent-skills",
+        "marketplace_add": "anthropics/skills"
+      },
+      "_seed": {
+        "publisher_class": "anthropic",
+        "service": null,
+        "description": "Creating algorithmic art using p5.js with seeded randomness and interactive parameter exploration. Use this when users request creating art using code, generative art, algorithmic art, flow fields, or particle systems. Create original algorithmic art rather than copying existing artists' work to avoid copyright violations.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [
+          "users request creating art using code, generative art, algorithmic art, flow fields, or particle systems"
+        ],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "code_file": [
+          "templates/generator_template.js"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": null
+    },
+    "anthropics/skills/skills/brand-guidelines": {
+      "id": "anthropics/skills/skills/brand-guidelines",
+      "kind": "skill",
+      "name": "brand-guidelines",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/brand-guidelines",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "ddf22e788d6aa33e818ec59be85d4fba5aeda23075518dafc412bb90b7cc63ce",
+      "files": [
+        {
+          "path": "LICENSE.txt",
+          "sha256": "bc6b3af2f331cbc7fb0da1344efb2cbe5877a31498b4d70dbc7000f3405a1362"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "1120b3769e2985cefb3d25be981b1f914abeba57ae079b83c20c666c164fa9fe"
+        }
+      ],
+      "licence": "Apache-2.0",
+      "class": "text_only",
+      "flags": [],
+      "description": "Applies Anthropic's official brand colors and typography to any sort of artifact that may benefit from having Anthropic's look-and-feel. Use it when brand colors or style guidelines, visual formatting, or company design standards apply.",
+      "description_chars": 236,
+      "kind_of_help": "preference",
+      "category": "assets_templates",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [
+        "brand colors or style guidelines, visual formatting, or company design standards apply"
+      ],
+      "operations": [],
+      "install": {
+        "copy_path": "files/anthropics__skills__skills__brand-guidelines"
+      },
+      "_seed": {
+        "publisher_class": "anthropic",
+        "service": null,
+        "description": "Applies Anthropic's official brand colors and typography to any sort of artifact that may benefit from having Anthropic's look-and-feel. Use it when brand colors or style guidelines, visual formatting, or company design standards apply.",
+        "kind_of_help": "preference",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [
+          "brand colors or style guidelines, visual formatting, or company design standards apply"
+        ],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {},
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": null
+    },
+    "anthropics/skills/skills/canvas-design": {
+      "id": "anthropics/skills/skills/canvas-design",
+      "kind": "skill",
+      "name": "canvas-design",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/canvas-design",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "b958beb4e89a524215b7a5b5f2aa3e0d8b49ba516b74b5fcd704b1d48addad67",
+      "files": [
+        {
+          "path": "LICENSE.txt",
+          "sha256": "bc6b3af2f331cbc7fb0da1344efb2cbe5877a31498b4d70dbc7000f3405a1362"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "a1f288079624402f30682753c1d43920b6664785698d21d3e7aa197450a6448b"
+        },
+        {
+          "path": "canvas-fonts/ArsenalSC-OFL.txt",
+          "sha256": "8ddd61b18ba2c0d0dbe4a691cf5f1a0673f473d02fa0546e67ee88c006aeff6e"
+        },
+        {
+          "path": "canvas-fonts/ArsenalSC-Regular.ttf",
+          "sha256": "65e6f89df58f68fd905b3add34a79dd6106aa3b3044df0dad9676fff53d504b9"
+        },
+        {
+          "path": "canvas-fonts/BigShoulders-Bold.ttf",
+          "sha256": "b43bcd198b9fdf717dd42aa61a34dba32e01aceaeae659d689afd0ca52c37ea2"
+        },
+        {
+          "path": "canvas-fonts/BigShoulders-OFL.txt",
+          "sha256": "fbc746aabf0eb1847dfd92e2efc4596d79fa897d60b8e64062a22f585508fb3f"
+        },
+        {
+          "path": "canvas-fonts/BigShoulders-Regular.ttf",
+          "sha256": "18a879fc71978a4447150705caf880a9da3860083c259fd29e6dc03057b6842a"
+        },
+        {
+          "path": "canvas-fonts/Boldonse-OFL.txt",
+          "sha256": "45cc82ab4032273c0924025ffcf8f0665a68e1a5955e3f7247e5daf1deeb1326"
+        },
+        {
+          "path": "canvas-fonts/Boldonse-Regular.ttf",
+          "sha256": "cc2e540604565c0f90a7d8d46194a2f42fc9c45512cd2e39bf03b50eb68c35a4"
+        },
+        {
+          "path": "canvas-fonts/BricolageGrotesque-Bold.ttf",
+          "sha256": "a737b146fe0d77ffe8a86e3cd16700dd431d3b1e420d4fd80e142cd68a1cb50d"
+        },
+        {
+          "path": "canvas-fonts/BricolageGrotesque-OFL.txt",
+          "sha256": "0e4f4eb8534bc66a76aca13dd19c1f9731b2008866b29ccff182b764649df9b4"
+        },
+        {
+          "path": "canvas-fonts/BricolageGrotesque-Regular.ttf",
+          "sha256": "972a6d098c9867ae131d0ea99e221e63976b11a19d4b931c2c7ace525674e4f6"
+        },
+        {
+          "path": "canvas-fonts/CrimsonPro-Bold.ttf",
+          "sha256": "48f191e38355c8db100eb3ce157c20f9302a3b9a37b44a660f77ecfce3986609"
+        },
+        {
+          "path": "canvas-fonts/CrimsonPro-Italic.ttf",
+          "sha256": "52318db3526b644e6efa60be0b3ca5a50e40fbe8bd026c261e0aa206f0772267"
+        },
+        {
+          "path": "canvas-fonts/CrimsonPro-OFL.txt",
+          "sha256": "35680d14547b6748b6f362a052a46d22764ce5eccf96e18b74f567bb2ee58114"
+        },
+        {
+          "path": "canvas-fonts/CrimsonPro-Regular.ttf",
+          "sha256": "48fad08cb1917a7b2f2c6fe5135d6c07743a6663cf7631ec4481108aaf081422"
+        },
+        {
+          "path": "canvas-fonts/DMMono-OFL.txt",
+          "sha256": "bfe7842fcb88323e2981e24710c25202677385a8c75fb6a87217b275a0247ae3"
+        },
+        {
+          "path": "canvas-fonts/DMMono-Regular.ttf",
+          "sha256": "f98ada968dc3b6b2c08d3f5caaf266977df0bfe0929372b93df5a06cf2ace450"
+        },
+        {
+          "path": "canvas-fonts/EricaOne-OFL.txt",
+          "sha256": "e0de629968b52255548d5fafcf30b24ff9edae0eda362380755a75816404d0fa"
+        },
+        {
+          "path": "canvas-fonts/EricaOne-Regular.ttf",
+          "sha256": "db1d89e80e33a8a01beaaac7a85df582857d24a43f1e181461aa7ff5d701476a"
+        },
+        {
+          "path": "canvas-fonts/GeistMono-Bold.ttf",
+          "sha256": "75c0828d5c1ee44b9ef9f4df577bf41595ec362e2ea3f1e558590c9e92c7949d"
+        },
+        {
+          "path": "canvas-fonts/GeistMono-OFL.txt",
+          "sha256": "6a873c900f584109b13ae0aaf81d6e3cf0a68751a216b03f7b6c68d547057bb4"
+        },
+        {
+          "path": "canvas-fonts/GeistMono-Regular.ttf",
+          "sha256": "a55c1b51cda4afeab9e471e7947b85a20f7c8831d7e6b1470c1b7fbdc0f0f15e"
+        },
+        {
+          "path": "canvas-fonts/Gloock-OFL.txt",
+          "sha256": "c0a3f3125ac491ef3d1f09f401be4834c646562f647e44f2bcbc49f0466c656d"
+        },
+        {
+          "path": "canvas-fonts/Gloock-Regular.ttf",
+          "sha256": "e86b4ce66dbd3f1f83eee8db99ec96e0da1128c3f53df0e9b3b7472025dfe960"
+        },
+        {
+          "path": "canvas-fonts/IBMPlexMono-Bold.ttf",
+          "sha256": "dbd2a2fb024579438d6400a84e57579bfd2dbe67c306c8fd9fde92a61e4f2eea"
+        },
+        {
+          "path": "canvas-fonts/IBMPlexMono-OFL.txt",
+          "sha256": "5294ce778857e1eb02e830b6ab06435537d38f43055327e73d03a2d4d57d5123"
+        },
+        {
+          "path": "canvas-fonts/IBMPlexMono-Regular.ttf",
+          "sha256": "ab08018ccd276b79fb2c636bb95b9c543598f9d50505fe92506fcb4dae7810cd"
+        },
+        {
+          "path": "canvas-fonts/IBMPlexSerif-Bold.ttf",
+          "sha256": "b8d294e9b5c5a0940f167c3ced0f7ef2e3f57082ca3ff096ef30e86e26c1c159"
+        },
+        {
+          "path": "canvas-fonts/IBMPlexSerif-BoldItalic.ttf",
+          "sha256": "da64b75f4284f53e7b5c71fa190a35b8bf3494fe19f1804c81c3a53340bca570"
+        },
+        {
+          "path": "canvas-fonts/IBMPlexSerif-Italic.ttf",
+          "sha256": "b11f1048745e715a55c9d837b3f10226ca3d78867b7db7251ddad8f98dcf0f38"
+        },
+        {
+          "path": "canvas-fonts/IBMPlexSerif-Regular.ttf",
+          "sha256": "77cd233a2af8dc6b1022faea3bb3b01f3c75af68bcf530cb6aeb15982ff3dbb7"
+        },
+        {
+          "path": "canvas-fonts/InstrumentSans-Bold.ttf",
+          "sha256": "444f85bf1c4b0e1ce1ca624f6be54bcd832207714ccaf4ea99ee531341683bdf"
+        },
+        {
+          "path": "canvas-fonts/InstrumentSans-BoldItalic.ttf",
+          "sha256": "3762f6cef95d6039489ad5ba5787d4c30f17a1ad01e9ac3c816ed69692722a68"
+        },
+        {
+          "path": "canvas-fonts/InstrumentSans-Italic.ttf",
+          "sha256": "78e85858e371b2cb4e18f617c10f0f937c0e12a0887ffee98555b24ed305b3a7"
+        },
+        {
+          "path": "canvas-fonts/InstrumentSans-OFL.txt",
+          "sha256": "bf4dc6d13a8cccd4807133c77a1ee9619a16b92cb23322258725ab6731c2f6e5"
+        },
+        {
+          "path": "canvas-fonts/InstrumentSans-Regular.ttf",
+          "sha256": "a22cb26e48fd79bcb01bf2fc92d36785474dce36d9c544ab0a8868c2657c4a87"
+        },
+        {
+          "path": "canvas-fonts/InstrumentSerif-Italic.ttf",
+          "sha256": "9c86e4d5a47b50224a2463a9eca8535835257c8e85c470c2c6b454b1af6f046e"
+        },
+        {
+          "path": "canvas-fonts/InstrumentSerif-Regular.ttf",
+          "sha256": "56ac3be03ac3ba283196b3e77850ab2ffcf56cfb6fd3212c5620109a972f8c99"
+        },
+        {
+          "path": "canvas-fonts/Italiana-OFL.txt",
+          "sha256": "8373b11312ace78c4cec2e8f9f6aa9f2330601107dac7bcf899c6f2dbd40c5a5"
+        },
+        {
+          "path": "canvas-fonts/Italiana-Regular.ttf",
+          "sha256": "15c4dd6ab8cf4a29ba8826f65edcbe2f6c266c557d34d081f25072dfd5605fd2"
+        },
+        {
+          "path": "canvas-fonts/JetBrainsMono-Bold.ttf",
+          "sha256": "a2349098b9e45419e7bf0e2958d6c4937a049dded37387b08be725be4c7615f3"
+        },
+        {
+          "path": "canvas-fonts/JetBrainsMono-OFL.txt",
+          "sha256": "a76abf002c49097d146e86740a3105a5d00450b1592e820a1109a8c5680cd697"
+        },
+        {
+          "path": "canvas-fonts/JetBrainsMono-Regular.ttf",
+          "sha256": "b6b1ff4ddefe36d7f2a6174e1d001cab374e594519ee9049af028d577b64c5f5"
+        },
+        {
+          "path": "canvas-fonts/Jura-Light.ttf",
+          "sha256": "c891a381df056b2c4dfe85841e911bf45da0890fa21a7b2692cbe5ea1f505e1e"
+        },
+        {
+          "path": "canvas-fonts/Jura-Medium.ttf",
+          "sha256": "c72965cb732a92872643819fd1734128238583cc36b116313859137a51d3368a"
+        },
+        {
+          "path": "canvas-fonts/Jura-OFL.txt",
+          "sha256": "eaf9bdb675f6d87e5feb88199ab3ea581d3bd2082f426e384fa9c394576d7260"
+        },
+        {
+          "path": "canvas-fonts/LibreBaskerville-OFL.txt",
+          "sha256": "55959eef5b0c3b2e3c1c7631b8ff0f9447d75de20f29cfa7db5bcfb026763343"
+        },
+        {
+          "path": "canvas-fonts/LibreBaskerville-Regular.ttf",
+          "sha256": "2101302538d9e88adb679031c04623e4578b5745e89566284fd2c508d79acae0"
+        },
+        {
+          "path": "canvas-fonts/Lora-Bold.ttf",
+          "sha256": "7d74015e950c2fb66519c7295b8155621d22200ae2ca2a4c6b43ce3c490cac87"
+        },
+        {
+          "path": "canvas-fonts/Lora-BoldItalic.ttf",
+          "sha256": "152f87e71f5ddb60d5c57ecd9132807c947e65c42977193c9164e7c5a6690081"
+        },
+        {
+          "path": "canvas-fonts/Lora-Italic.ttf",
+          "sha256": "be627e595184e8afe521f08da0607eee613f1997d423bc8dadc5798995581377"
+        },
+        {
+          "path": "canvas-fonts/Lora-OFL.txt",
+          "sha256": "62e37a82d3f1ef2a70712885fa8b3144b65fd144d8e748d6196b690a354d792c"
+        },
+        {
+          "path": "canvas-fonts/Lora-Regular.ttf",
+          "sha256": "7ed00e7c9cdf16ab7e2fd2361fe45d4f0b61263cd60aae398b27b7ee08108827"
+        },
+        {
+          "path": "canvas-fonts/NationalPark-Bold.ttf",
+          "sha256": "69ac4c301c4a7233c6e602d12a92c54d7967b575f4449951c45ce773f7acff53"
+        },
+        {
+          "path": "canvas-fonts/NationalPark-OFL.txt",
+          "sha256": "81c6c71d83b5b45d7344f96df12bb4a2477a5b092a9144757ee1d0f50f855175"
+        },
+        {
+          "path": "canvas-fonts/NationalPark-Regular.ttf",
+          "sha256": "a477338b7e18308d476650dfe31235ef86a883572665e56ffb5fb80f82009b58"
+        },
+        {
+          "path": "canvas-fonts/NothingYouCouldDo-OFL.txt",
+          "sha256": "7c2a6970584ddad04919816163746f83b378078015899b18468b40f05e9ce128"
+        },
+        {
+          "path": "canvas-fonts/NothingYouCouldDo-Regular.ttf",
+          "sha256": "d866f985896d3280f4fce72db7e17302c24a0c1fdb0699b6b5ed3af14f944d57"
+        },
+        {
+          "path": "canvas-fonts/Outfit-Bold.ttf",
+          "sha256": "6654b93d21301ec61887d3cedd6c11d9df1b1dfb63f9cf45ac7995f6e2235ab1"
+        },
+        {
+          "path": "canvas-fonts/Outfit-OFL.txt",
+          "sha256": "1945b62cd76da9a3051a1660dde72afaa64ffc2666d30e7a78356d651653ba2f"
+        },
+        {
+          "path": "canvas-fonts/Outfit-Regular.ttf",
+          "sha256": "f24945365147c9e783e91d8649959b59be6b00c9ee4ecd2f6b33afbb2dd871fe"
+        },
+        {
+          "path": "canvas-fonts/PixelifySans-Medium.ttf",
+          "sha256": "38397504f71c122b03d234ea6f55118e3d5bdbddffd82bedddbd7755d3b3be82"
+        },
+        {
+          "path": "canvas-fonts/PixelifySans-OFL.txt",
+          "sha256": "7f54d1d9f1ae1ba9f2722f978145f90324fea34ca3c2304b3a29cfa96ac6037e"
+        },
+        {
+          "path": "canvas-fonts/PoiretOne-OFL.txt",
+          "sha256": "2eaf541f7eb8b512e4c757a5212060abf5b6edfef230e9d7640bf736b315c33a"
+        },
+        {
+          "path": "canvas-fonts/PoiretOne-Regular.ttf",
+          "sha256": "9cf265b139648b36b6c0afdfeb0bf27f7e66db9a16094bc40f644d8da05bc318"
+        },
+        {
+          "path": "canvas-fonts/RedHatMono-Bold.ttf",
+          "sha256": "7ef48353f4be5ddb90f000f6fad48f2b62b3e8c27d9818d8d45ff46c201065e0"
+        },
+        {
+          "path": "canvas-fonts/RedHatMono-OFL.txt",
+          "sha256": "435fbfb7e66988b2a06686a4cb966faec733f35d8fe100a1601573c27f3e0bb8"
+        },
+        {
+          "path": "canvas-fonts/RedHatMono-Regular.ttf",
+          "sha256": "452fe826871b37539f5212b20c87cf30f82f58dd2741f1c96edd1dcbdc0db6b4"
+        },
+        {
+          "path": "canvas-fonts/Silkscreen-OFL.txt",
+          "sha256": "6b849745119bbe85ec01fd080c9cd50234da9f52ac6e48b55d1a424a0c4d7ca9"
+        },
+        {
+          "path": "canvas-fonts/Silkscreen-Regular.ttf",
+          "sha256": "49567408600809e25147e9225ac4f37f410e2df45a750696c45027531fb65f1b"
+        },
+        {
+          "path": "canvas-fonts/SmoochSans-Medium.ttf",
+          "sha256": "dd76e6e77cce82f827a8654cd906e9ce58f3aaf78adda63c4a7f655b8ecb41f0"
+        },
+        {
+          "path": "canvas-fonts/SmoochSans-OFL.txt",
+          "sha256": "74c9c4eb88e891483e1b7bc54780b452cbf4f4df66d4e71881d7569aa2130749"
+        },
+        {
+          "path": "canvas-fonts/Tektur-Medium.ttf",
+          "sha256": "52bbe8c9b057b3d2da4eeace31a524b1ea26a1375ae34319cf6900ccc57a4c82"
+        },
+        {
+          "path": "canvas-fonts/Tektur-OFL.txt",
+          "sha256": "3f1466cb5438f31782eeb6e895f3a655bc4d090e24263e331f555357d1cb734e"
+        },
+        {
+          "path": "canvas-fonts/Tektur-Regular.ttf",
+          "sha256": "162e1b36c4718c5b051b36c971ad7e50d341944f35618f480422ebbe72988f98"
+        },
+        {
+          "path": "canvas-fonts/WorkSans-Bold.ttf",
+          "sha256": "240d125fc9f8561363dc1ea3f513501253bd70942f41468f48f0b0cafb0c82e2"
+        },
+        {
+          "path": "canvas-fonts/WorkSans-BoldItalic.ttf",
+          "sha256": "a5b2cad813df0aaa7d16621f2e93b5117c25e9bc788bc9a3ad218e9d6348ce34"
+        },
+        {
+          "path": "canvas-fonts/WorkSans-Italic.ttf",
+          "sha256": "6b7f7002e0b0c8b261fe878658ef5551e3e59d9f6b609b04efb90dde1e2c1ada"
+        },
+        {
+          "path": "canvas-fonts/WorkSans-OFL.txt",
+          "sha256": "ace8c22a3326318b54e67c3691857929634205533f454a70ef5a3473ddb2e2ba"
+        },
+        {
+          "path": "canvas-fonts/WorkSans-Regular.ttf",
+          "sha256": "e67985a843df0d3cdee51a3d0f329eb1774a344ad9ff0c9ab923751f1577e2a4"
+        },
+        {
+          "path": "canvas-fonts/YoungSerif-OFL.txt",
+          "sha256": "cdcb8039606b40a027a6d24586ec62d5fe29c701343d82a048c829cb28a3dd28"
+        },
+        {
+          "path": "canvas-fonts/YoungSerif-Regular.ttf",
+          "sha256": "f8dc08f77abad753a00670af70756a8ace938e5c3f0b770f4f4c2071c4bd8fc6"
+        }
+      ],
+      "licence": "Apache-2.0",
+      "class": "text_only",
+      "flags": [
+        "media_file"
+      ],
+      "description": "Create beautiful visual art in .png and .pdf documents using design philosophy. You should use this skill when the user asks to create a poster, piece of art, design, or other static piece. Create original visual designs, never copying existing artists' work to avoid copyright violations.",
+      "description_chars": 289,
+      "kind_of_help": "capability",
+      "category": "domain_tooling",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": [
+          "*.pdf"
+        ]
+      },
+      "use_when": [
+        "the user asks to create a poster, piece of art, design, or other static piece"
+      ],
+      "operations": [],
+      "install": {
+        "copy_path": "files/anthropics__skills__skills__canvas-design"
+      },
+      "_seed": {
+        "publisher_class": "anthropic",
+        "service": null,
+        "description": "Create beautiful visual art in .png and .pdf documents using design philosophy. You should use this skill when the user asks to create a poster, piece of art, design, or other static piece. Create original visual designs, never copying existing artists' work to avoid copyright violations.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": [
+            "*.pdf"
+          ]
+        },
+        "use_when": [
+          "the user asks to create a poster, piece of art, design, or other static piece"
+        ],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "media_file": [
+          "canvas-fonts/ArsenalSC-Regular.ttf",
+          "canvas-fonts/BigShoulders-Bold.ttf",
+          "canvas-fonts/BigShoulders-Regular.ttf",
+          "canvas-fonts/Boldonse-Regular.ttf",
+          "canvas-fonts/BricolageGrotesque-Bold.ttf"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": null
+    },
+    "anthropics/skills/skills/claude-api": {
+      "id": "anthropics/skills/skills/claude-api",
+      "kind": "skill",
+      "name": "claude-api",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/claude-api",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "d90af60e4d2376e901ed0ee47299abb76091b341cf9acc55201975505785d82a",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "curl_pipe_shell",
+        "executable_file",
+        "install_instruction",
+        "large_file",
+        "remote_fetch"
+      ],
+      "description": "Reference for the Claude API / Anthropic SDK — model ids, pricing, params, streaming, tool use, MCP, agents, caching, token counting, model migration.\nTRIGGER — read BEFORE opening the target file; don't skip because it \"looks like a one-liner\" — whenever: the prompt names Claude/Anthropic in any form (Claude, Anthropic, Fable, Opus, Sonnet, Haiku, `anthropic`, `@anthropic-ai`, `claude-*`, `us.anthropic.*`, `[1m]`); the user asks about an LLM (pricing/model choice/limits/caching) — never answer from memory; OR the task is LLM-shaped with provider unstated (agent/MCP/tool-definition/multi-agent/RAG/LLM-judge/computer-use; generate/summarize/extract/classify/rewrite/converse over NL; debugging refusals/cutoffs/streaming/tool-calls/tokens).\nSKIP only when another provider is being worked on (overrides all triggers): OpenAI/GPT/Gemini/Llama/Mistral/Cohere/Ollama named in the query; OR `grep -rE 'openai|langchain_openai|google.generativeai|genai|mistralai|cohere|ollama'` over the project hits (run this grep FIRST if no provider named — don't Read the file).",
+      "description_chars": 1068,
+      "kind_of_help": "capability",
+      "category": "unsorted",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [],
+      "operations": [],
+      "install": {
+        "plugin": "claude-api@anthropic-agent-skills",
+        "marketplace_add": "anthropics/skills"
+      },
+      "_seed": {
+        "publisher_class": "anthropic",
+        "service": null,
+        "description": "Reference for the Claude API / Anthropic SDK — model ids, pricing, params, streaming, tool use, MCP, agents, caching, token counting, model migration.\nTRIGGER — read BEFORE opening the target file; don't skip because it \"looks like a one-liner\" — whenever: the prompt names Claude/Anthropic in any form (Claude, Anthropic, Fable, Opus, Sonnet, Haiku, `anthropic`, `@anthropic-ai`, `claude-*`, `us.anthropic.*`, `[1m]`); the user asks about an LLM (pricing/model choice/limits/caching) — never answer from memory; OR the task is LLM-shaped with provider unstated (agent/MCP/tool-definition/multi-agent/RAG/LLM-judge/computer-use; generate/summarize/extract/classify/rewrite/converse over NL; debugging refusals/cutoffs/streaming/tool-calls/tokens).\nSKIP only when another provider is being worked on (overrides all triggers): OpenAI/GPT/Gemini/Llama/Mistral/Cohere/Ollama named in the query; OR `grep -rE 'openai|langchain_openai|google.generativeai|genai|mistralai|cohere|ollama'` over the project hits (run this grep FIRST if no provider named — don't Read the file).",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [
+        "curl_pipe_shell",
+        "large_file"
+      ],
+      "_flag_details": {
+        "remote_fetch": [
+          "SKILL.md:29",
+          "curl/examples.md:16",
+          "curl/managed-agents.md:24",
+          "python/claude-api/sdk-upgrade.md:18",
+          "shared/admin-api.md:215"
+        ],
+        "install_instruction": [
+          "python/claude-api/README.md:6",
+          "python/claude-api/sdk-upgrade.md:45",
+          "python/claude-api/tool-use.md:76",
+          "python/managed-agents/README.md:10",
+          "ruby/claude-api/README.md:8"
+        ],
+        "code_file": [
+          "shared/evals/report/build-report-lite.mjs",
+          "shared/evals/report/runner-scaffold.mjs",
+          "shared/latency-optimization/latency_probe.py",
+          "shared/preserved-thinking-migration/drop_block_probe.py",
+          "shared/preserved-thinking-migration/prefix_diff.py"
+        ],
+        "executable_file": [
+          "shared/evals/report/build-report-lite.mjs (shebang)",
+          "shared/evals/report/runner-scaffold.mjs (shebang)",
+          "shared/latency-optimization/latency_probe.py (shebang)",
+          "shared/preserved-thinking-migration/drop_block_probe.py (shebang)",
+          "shared/preserved-thinking-migration/prefix_diff.py (shebang)"
+        ],
+        "curl_pipe_shell": [
+          "shared/managed-agents-onboarding-from-url.md:32"
+        ],
+        "large_file": [
+          "shared/model-migration.md (397687 bytes)"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": null
+    },
+    "anthropics/skills/skills/discernment-nudge": {
+      "id": "anthropics/skills/skills/discernment-nudge",
+      "kind": "skill",
+      "name": "discernment-nudge",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/discernment-nudge",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "6fbd10303ba9de60e09d2087fef5cbd8de621cec530264928103c1989e48a0bd",
+      "files": [
+        {
+          "path": "LICENSE.txt",
+          "sha256": "bc6b3af2f331cbc7fb0da1344efb2cbe5877a31498b4d70dbc7000f3405a1362"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "9191177c4a8ef11a20dace786d708506b22d43e748c71287bb823de0dc812dad"
+        }
+      ],
+      "licence": "Apache-2.0",
+      "class": "text_only",
+      "flags": [],
+      "description": "After you give a substantive answer or draft that the user may act on — advice or recommendations, drafted artifacts such as goals, plans, pitches, proposals, or emails, estimates or projections, analysis or interpretation of data, factual claims they may rely on, or a multi-step argument — invoke this skill BEFORE finalizing your reply and then, if it applies, append 2-3 short follow-up questions, each tied to something specific in what you just produced, that help the user check key facts, probe the reasoning or assumptions, and notice missing context. Do this at most once per conversation. Skip it when the user asked a trivial how-to or simple lookup, wants a purely educational explanation, asked you only to format, convert, or assemble a file from content they provided, is writing code they will run, is doing creative writing or casual chat, or already asked you to double-check, cite, or review — the skill file explains these boundaries and the exact output format.",
+      "description_chars": 983,
+      "kind_of_help": "capability",
+      "category": "unsorted",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [],
+      "operations": [],
+      "install": {
+        "copy_path": "files/anthropics__skills__skills__discernment-nudge"
+      },
+      "_seed": {
+        "publisher_class": "anthropic",
+        "service": null,
+        "description": "After you give a substantive answer or draft that the user may act on — advice or recommendations, drafted artifacts such as goals, plans, pitches, proposals, or emails, estimates or projections, analysis or interpretation of data, factual claims they may rely on, or a multi-step argument — invoke this skill BEFORE finalizing your reply and then, if it applies, append 2-3 short follow-up questions, each tied to something specific in what you just produced, that help the user check key facts, probe the reasoning or assumptions, and notice missing context. Do this at most once per conversation. Skip it when the user asked a trivial how-to or simple lookup, wants a purely educational explanation, asked you only to format, convert, or assemble a file from content they provided, is writing code they will run, is doing creative writing or casual chat, or already asked you to double-check, cite, or review — the skill file explains these boundaries and the exact output format.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {},
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": null
+    },
+    "anthropics/skills/skills/doc-coauthoring": {
+      "id": "anthropics/skills/skills/doc-coauthoring",
+      "kind": "skill",
+      "name": "doc-coauthoring",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/doc-coauthoring",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "fd8325cb199c45d53792e9fbc144d72832900c77aa31bc3b781099d5cbe81266",
+      "files": [],
+      "licence": null,
+      "class": "text_only",
+      "flags": [
+        "licence_none"
+      ],
+      "description": "Guide users through a structured workflow for co-authoring documentation. Use when user wants to write documentation, proposals, technical specs, decision docs, or similar structured content. This workflow helps users efficiently transfer context, refine content through iteration, and verify the doc works for readers. Trigger when user mentions writing docs, creating proposals, drafting specs, or similar documentation tasks.",
+      "description_chars": 428,
+      "kind_of_help": "preference",
+      "category": "unsorted",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [
+        "user wants to write documentation, proposals, technical specs, decision docs, or similar structured content",
+        "user mentions writing docs, creating proposals, drafting specs, or similar documentation tasks"
+      ],
+      "operations": [],
+      "install": {
+        "plugin": "example-skills@anthropic-agent-skills",
+        "marketplace_add": "anthropics/skills"
+      },
+      "_seed": {
+        "publisher_class": "anthropic",
+        "service": null,
+        "description": "Guide users through a structured workflow for co-authoring documentation. Use when user wants to write documentation, proposals, technical specs, decision docs, or similar structured content. This workflow helps users efficiently transfer context, refine content through iteration, and verify the doc works for readers. Trigger when user mentions writing docs, creating proposals, drafting specs, or similar documentation tasks.",
+        "kind_of_help": "preference",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [
+          "user wants to write documentation, proposals, technical specs, decision docs, or similar structured content",
+          "user mentions writing docs, creating proposals, drafting specs, or similar documentation tasks"
+        ],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "licence_none": [
+          "licence from nowhere"
+        ]
+      },
+      "_licence_state": "none",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": null
+    },
+    "anthropics/skills/skills/docx": {
+      "id": "anthropics/skills/skills/docx",
+      "kind": "skill",
+      "name": "docx",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/docx",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "14178e41a478135a42d7c47c9ce7efa48023f53f60e8da6295c5f8a25290e0bf",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "executable_file",
+        "scripts_dir"
+      ],
+      "description": "Use this skill whenever the user wants to create, read, edit, or manipulate Word documents (.docx files) or Word templates (.dotx files). Triggers include: any mention of 'Word doc', 'word document', '.docx', '.dotx', or requests to produce professional documents with formatting like tables of contents, headings, page numbers, or letterheads. Also use when extracting or reorganizing content from .docx or .dotx files, inserting or replacing images in documents, performing find-and-replace in Word files, working with tracked changes or comments, or converting content into a polished Word document. If the user asks for a 'report', 'memo', 'letter', 'template', or similar deliverable as a Word or .docx file, use this skill. Do NOT use for PDFs, spreadsheets, Google Docs, or general coding tasks unrelated to document generation.",
+      "description_chars": 835,
+      "kind_of_help": "capability",
+      "category": "domain_tooling",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [
+          "pypi:python-docx",
+          "npm:docx"
+        ],
+        "files": [
+          "*.docx",
+          "*.dotx"
+        ]
+      },
+      "use_when": [
+        "edit this Word document with tracked changes",
+        "turn these notes into a .docx"
+      ],
+      "operations": [
+        "create and edit Word documents",
+        "tracked changes and comments",
+        "templates"
+      ],
+      "install": {
+        "plugin": "document-skills@anthropic-agent-skills",
+        "marketplace_add": "anthropics/skills"
+      },
+      "_seed": {
+        "publisher_class": "anthropic",
+        "service": null,
+        "description": "Use this skill whenever the user wants to create, read, edit, or manipulate Word documents (.docx files) or Word templates (.dotx files). Triggers include: any mention of 'Word doc', 'word document', '.docx', '.dotx', or requests to produce professional documents with formatting like tables of contents, headings, page numbers, or letterheads. Also use when extracting or reorganizing content from .docx or .dotx files, inserting or replacing images in documents, performing find-and-replace in Word files, working with tracked changes or comments, or converting content into a polished Word document. If the user asks for a 'report', 'memo', 'letter', 'template', or similar deliverable as a Word or .docx file, use this skill. Do NOT use for PDFs, spreadsheets, Google Docs, or general coding tasks unrelated to document generation.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": [
+            "*.docx"
+          ]
+        },
+        "use_when": [
+          "the user wants to create, read, edit, or manipulate Word documents (.docx files) or Word templates (.dotx files)",
+          "extracting or reorganizing content from .docx or .dotx files, inserting or replacing images in documents, performing fin"
+        ],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "scripts_dir": [
+          "scripts/__init__.py",
+          "scripts/accept_changes.py",
+          "scripts/comment.py",
+          "scripts/merge_runs.py",
+          "scripts/office/helpers/__init__.py"
+        ],
+        "executable_file": [
+          "scripts/__init__.py",
+          "scripts/accept_changes.py",
+          "scripts/comment.py",
+          "scripts/merge_runs.py",
+          "scripts/office/validate.py"
+        ],
+        "code_file": [
+          "scripts/__init__.py",
+          "scripts/accept_changes.py",
+          "scripts/comment.py",
+          "scripts/merge_runs.py",
+          "scripts/office/helpers/__init__.py"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": null
+    },
+    "anthropics/skills/skills/frontend-design": {
+      "id": "anthropics/skills/skills/frontend-design",
+      "kind": "skill",
+      "name": "frontend-design",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/frontend-design",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "7e9c2af00fd5b3144f49ce6fb1b16037b392ab9c2f049423b0b6114d99381ba2",
+      "files": [
+        {
+          "path": "LICENSE.txt",
+          "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "d91970639e9f5c37682ac7ab60094d35f1c7c1f38d731bd56396563aee10c1d3"
+        }
+      ],
+      "licence": "Apache-2.0",
+      "class": "text_only",
+      "flags": [],
+      "description": "Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one. Helps with aesthetic direction, typography, and making choices that don't read as templated defaults.",
+      "description_chars": 204,
+      "kind_of_help": "capability",
+      "category": "unsorted",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [],
+      "operations": [],
+      "install": {
+        "copy_path": "files/anthropics__skills__skills__frontend-design"
+      },
+      "_seed": {
+        "publisher_class": "anthropic",
+        "service": null,
+        "description": "Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one. Helps with aesthetic direction, typography, and making choices that don't read as templated defaults.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {},
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": null
+    },
+    "anthropics/skills/skills/internal-comms": {
+      "id": "anthropics/skills/skills/internal-comms",
+      "kind": "skill",
+      "name": "internal-comms",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/internal-comms",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "9ad903576ebda039209c784708f8a69135aef47ce3532438d0870a00ca30d00d",
+      "files": [
+        {
+          "path": "LICENSE.txt",
+          "sha256": "bc6b3af2f331cbc7fb0da1344efb2cbe5877a31498b4d70dbc7000f3405a1362"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "067b7587a344a928fc6534ef66b1bcd591fc7c26d207ea7ca3334aeb678d6475"
+        },
+        {
+          "path": "examples/3p-updates.md",
+          "sha256": "087e4363c0f3513728a7e695eeb9ead5c3ecd12a4681b59340691180e65b68fc"
+        },
+        {
+          "path": "examples/company-newsletter.md",
+          "sha256": "30f81cfbdb03858a006169c72169024089c7c5d3d32611d337782da4f38c86b5"
+        },
+        {
+          "path": "examples/faq-answers.md",
+          "sha256": "5ecd3356cd6666937f2ebefa753253edfdbdca15e368d07baf398bfcced72484"
+        },
+        {
+          "path": "examples/general-comms.md",
+          "sha256": "4d3a4bb198a77626bcf018e96b2b45a2dbabed172d4ade0fcd70d23ae8a47a47"
+        }
+      ],
+      "licence": "Apache-2.0",
+      "class": "text_only",
+      "flags": [],
+      "description": "A set of resources to help me write all kinds of internal communications, using the formats that my company likes to use. Claude should use this skill whenever asked to write some sort of internal communications (status reports, leadership updates, 3P updates, company newsletters, FAQs, incident reports, project updates, etc.).",
+      "description_chars": 329,
+      "kind_of_help": "capability",
+      "category": "unsorted",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [
+        "asked to write some sort of internal communications (status reports, leadership updates, 3P updates, company newsletters"
+      ],
+      "operations": [],
+      "install": {
+        "copy_path": "files/anthropics__skills__skills__internal-comms"
+      },
+      "_seed": {
+        "publisher_class": "anthropic",
+        "service": null,
+        "description": "A set of resources to help me write all kinds of internal communications, using the formats that my company likes to use. Claude should use this skill whenever asked to write some sort of internal communications (status reports, leadership updates, 3P updates, company newsletters, FAQs, incident reports, project updates, etc.).",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [
+          "asked to write some sort of internal communications (status reports, leadership updates, 3P updates, company newsletters"
+        ],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {},
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": null
+    },
+    "anthropics/skills/skills/mcp-builder": {
+      "id": "anthropics/skills/skills/mcp-builder",
+      "kind": "skill",
+      "name": "mcp-builder",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/mcp-builder",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "3e62325b392401dfffcc7ce0db0e11e27ed5910d8f903973ee93e860bf067d83",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "install_instruction",
+        "remote_fetch",
+        "scripts_dir"
+      ],
+      "description": "Guide for creating high-quality MCP (Model Context Protocol) servers that enable LLMs to interact with external services through well-designed tools. Use when building MCP servers to integrate external APIs or services, whether in Python (FastMCP) or Node/TypeScript (MCP SDK).",
+      "description_chars": 277,
+      "kind_of_help": "capability",
+      "category": "unsorted",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [
+        "building MCP servers to integrate external APIs or services, whether in Python (FastMCP) or Node/TypeScript (MCP SDK)"
+      ],
+      "operations": [],
+      "install": {
+        "plugin": "example-skills@anthropic-agent-skills",
+        "marketplace_add": "anthropics/skills"
+      },
+      "_seed": {
+        "publisher_class": "anthropic",
+        "service": null,
+        "description": "Guide for creating high-quality MCP (Model Context Protocol) servers that enable LLMs to interact with external services through well-designed tools. Use when building MCP servers to integrate external APIs or services, whether in Python (FastMCP) or Node/TypeScript (MCP SDK).",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [
+          "building MCP servers to integrate external APIs or services, whether in Python (FastMCP) or Node/TypeScript (MCP SDK)"
+        ],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "remote_fetch": [
+          "SKILL.md:70",
+          "reference/python_mcp_server.md:42"
+        ],
+        "install_instruction": [
+          "reference/evaluation.md:387"
+        ],
+        "scripts_dir": [
+          "scripts/connections.py",
+          "scripts/evaluation.py",
+          "scripts/example_evaluation.xml",
+          "scripts/requirements.txt"
+        ],
+        "code_file": [
+          "scripts/connections.py",
+          "scripts/evaluation.py"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": null
+    },
+    "anthropics/skills/skills/pdf": {
+      "id": "anthropics/skills/skills/pdf",
+      "kind": "skill",
+      "name": "pdf",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/pdf",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "e7395391ac2391042edeafe61d95a8c551c43cbba18cbad97441852089c81584",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "executable_file",
+        "install_instruction",
+        "scripts_dir"
+      ],
+      "description": "Use this skill whenever the user wants to do anything with PDF files. This includes reading or extracting text/tables from PDFs, combining or merging multiple PDFs into one, splitting PDFs apart, rotating pages, adding watermarks, creating new PDFs, filling PDF forms, encrypting/decrypting PDFs, extracting images, and OCR on scanned PDFs to make them searchable. If the user mentions a .pdf file or asks to produce one, use this skill.",
+      "description_chars": 437,
+      "kind_of_help": "capability",
+      "category": "domain_tooling",
+      "signals": {
+        "commands": [
+          "pdftotext",
+          "pdftoppm",
+          "pdfinfo",
+          "pdfimages",
+          "qpdf",
+          "pdftk"
+        ],
+        "hosts": [],
+        "manifest_deps": [
+          "pypi:pypdf",
+          "pypi:pdfplumber",
+          "pypi:reportlab",
+          "npm:pdf-lib"
+        ],
+        "files": [
+          "*.pdf"
+        ]
+      },
+      "use_when": [
+        "extract the tables from this PDF",
+        "merge these PDFs",
+        "fill this PDF form"
+      ],
+      "operations": [
+        "read and extract text and tables",
+        "merge, split, rotate",
+        "fill forms",
+        "create PDFs"
+      ],
+      "install": {
+        "plugin": "document-skills@anthropic-agent-skills",
+        "marketplace_add": "anthropics/skills"
+      },
+      "_seed": {
+        "publisher_class": "anthropic",
+        "service": null,
+        "description": "Use this skill whenever the user wants to do anything with PDF files. This includes reading or extracting text/tables from PDFs, combining or merging multiple PDFs into one, splitting PDFs apart, rotating pages, adding watermarks, creating new PDFs, filling PDF forms, encrypting/decrypting PDFs, extracting images, and OCR on scanned PDFs to make them searchable. If the user mentions a .pdf file or asks to produce one, use this skill.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": [
+            "*.pdf"
+          ]
+        },
+        "use_when": [
+          "the user wants to do anything with PDF files"
+        ],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "install_instruction": [
+          "SKILL.md:235"
+        ],
+        "scripts_dir": [
+          "scripts/check_bounding_boxes.py",
+          "scripts/check_fillable_fields.py",
+          "scripts/convert_pdf_to_images.py",
+          "scripts/create_validation_image.py",
+          "scripts/extract_form_field_info.py"
+        ],
+        "code_file": [
+          "scripts/check_bounding_boxes.py",
+          "scripts/check_fillable_fields.py",
+          "scripts/convert_pdf_to_images.py",
+          "scripts/create_validation_image.py",
+          "scripts/extract_form_field_info.py"
+        ],
+        "executable_file": [
+          "scripts/extract_form_structure.py"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": null
+    },
+    "anthropics/skills/skills/pptx": {
+      "id": "anthropics/skills/skills/pptx",
+      "kind": "skill",
+      "name": "pptx",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/pptx",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "a56a33d52eb63a58f913d045fe6cf4b90e41cbe3f0703ba4aa447413ae37c00a",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "executable_file",
+        "scripts_dir"
+      ],
+      "description": "Use this skill any time a .pptx or .potx file is involved in any way — as input, output, or both. This includes: creating slide decks, pitch decks, or presentations; reading, parsing, or extracting text from any .pptx or .potx file (even if the extracted content will be used elsewhere, like in an email or summary); editing, modifying, or updating existing presentations; combining or splitting slide files; working with templates (.potx), layouts, speaker notes, or comments. Trigger whenever the user mentions \"deck,\" \"slides,\" \"presentation,\" or references a .pptx or .potx filename, regardless of what they plan to do with the content afterward. If a .pptx or .potx file needs to be opened, created, or touched, use this skill.",
+      "description_chars": 732,
+      "kind_of_help": "capability",
+      "category": "domain_tooling",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [
+          "pypi:python-pptx",
+          "npm:pptxgenjs"
+        ],
+        "files": [
+          "*.pptx",
+          "*.potx"
+        ]
+      },
+      "use_when": [
+        "make a slide deck from this outline",
+        "pull the text out of this .pptx"
+      ],
+      "operations": [
+        "create and edit slide decks",
+        "read slides",
+        "templates and layouts"
+      ],
+      "install": {
+        "plugin": "document-skills@anthropic-agent-skills",
+        "marketplace_add": "anthropics/skills"
+      },
+      "_seed": {
+        "publisher_class": "anthropic",
+        "service": null,
+        "description": "Use this skill any time a .pptx or .potx file is involved in any way — as input, output, or both. This includes: creating slide decks, pitch decks, or presentations; reading, parsing, or extracting text from any .pptx or .potx file (even if the extracted content will be used elsewhere, like in an email or summary); editing, modifying, or updating existing presentations; combining or splitting slide files; working with templates (.potx), layouts, speaker notes, or comments. Trigger whenever the user mentions \"deck,\" \"slides,\" \"presentation,\" or references a .pptx or .potx filename, regardless of what they plan to do with the content afterward. If a .pptx or .potx file needs to be opened, created, or touched, use this skill.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": [
+            "*.pptx"
+          ]
+        },
+        "use_when": [
+          "the user mentions \"deck,\" \"slides,\" \"presentation,\" or references a .pptx or .potx filename, regardless of what they pla"
+        ],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "scripts_dir": [
+          "scripts/__init__.py",
+          "scripts/add_slide.py",
+          "scripts/apply_theme.js",
+          "scripts/clean.py",
+          "scripts/office/helpers/__init__.py"
+        ],
+        "code_file": [
+          "scripts/__init__.py",
+          "scripts/add_slide.py",
+          "scripts/apply_theme.js",
+          "scripts/clean.py",
+          "scripts/office/helpers/__init__.py"
+        ],
+        "executable_file": [
+          "scripts/add_slide.py",
+          "scripts/clean.py",
+          "scripts/office/validate.py",
+          "scripts/slide_text.py",
+          "scripts/thumbnail.py"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": null
+    },
+    "anthropics/skills/skills/skill-creator": {
+      "id": "anthropics/skills/skills/skill-creator",
+      "kind": "skill",
+      "name": "skill-creator",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/skill-creator",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "4557d54c524c67984e4bab23fa436e90196292ae8df4d2093f0ce0e6951bfc1c",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "executable_file",
+        "scripts_dir"
+      ],
+      "description": "Create new skills, modify and improve existing skills, and measure skill performance. Use when users want to create a skill from scratch, edit, or optimize an existing skill, run evals to test a skill, benchmark skill performance with variance analysis, or optimize a skill's description for better triggering accuracy.",
+      "description_chars": 319,
+      "kind_of_help": "capability",
+      "category": "unsorted",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [
+        "users want to create a skill from scratch, edit, or optimize an existing skill, run evals to test a skill, benchmark ski"
+      ],
+      "operations": [],
+      "install": {
+        "plugin": "example-skills@anthropic-agent-skills",
+        "marketplace_add": "anthropics/skills"
+      },
+      "_seed": {
+        "publisher_class": "anthropic",
+        "service": null,
+        "description": "Create new skills, modify and improve existing skills, and measure skill performance. Use when users want to create a skill from scratch, edit, or optimize an existing skill, run evals to test a skill, benchmark skill performance with variance analysis, or optimize a skill's description for better triggering accuracy.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [
+          "users want to create a skill from scratch, edit, or optimize an existing skill, run evals to test a skill, benchmark ski"
+        ],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "code_file": [
+          "eval-viewer/generate_review.py",
+          "scripts/__init__.py",
+          "scripts/aggregate_benchmark.py",
+          "scripts/generate_report.py",
+          "scripts/improve_description.py"
+        ],
+        "executable_file": [
+          "eval-viewer/generate_review.py (shebang)",
+          "scripts/aggregate_benchmark.py",
+          "scripts/aggregate_benchmark.py (shebang)",
+          "scripts/generate_report.py",
+          "scripts/generate_report.py (shebang)"
+        ],
+        "scripts_dir": [
+          "scripts/__init__.py",
+          "scripts/aggregate_benchmark.py",
+          "scripts/generate_report.py",
+          "scripts/improve_description.py",
+          "scripts/package_skill.py"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": null
+    },
+    "anthropics/skills/skills/slack-gif-creator": {
+      "id": "anthropics/skills/skills/slack-gif-creator",
+      "kind": "skill",
+      "name": "slack-gif-creator",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/slack-gif-creator",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "4d8f2d75bc0f0ff84efe56ee3abf91ac9ae14a892b48c32f0222df14c6eb96fb",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "executable_file",
+        "install_instruction"
+      ],
+      "description": "Knowledge and utilities for creating animated GIFs optimized for Slack. Provides constraints, validation tools, and animation concepts. Use when users request animated GIFs for Slack like \"make me a GIF of X doing Y for Slack.\"",
+      "description_chars": 227,
+      "kind_of_help": "capability",
+      "category": "unsorted",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [
+        "users request animated GIFs for Slack like \"make me a GIF of X doing Y for Slack.\""
+      ],
+      "operations": [],
+      "install": {
+        "plugin": "example-skills@anthropic-agent-skills",
+        "marketplace_add": "anthropics/skills"
+      },
+      "_seed": {
+        "publisher_class": "anthropic",
+        "service": null,
+        "description": "Knowledge and utilities for creating animated GIFs optimized for Slack. Provides constraints, validation tools, and animation concepts. Use when users request animated GIFs for Slack like \"make me a GIF of X doing Y for Slack.\"",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [
+          "users request animated GIFs for Slack like \"make me a GIF of X doing Y for Slack.\""
+        ],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "install_instruction": [
+          "SKILL.md:253"
+        ],
+        "executable_file": [
+          "core/easing.py",
+          "core/easing.py (shebang)",
+          "core/frame_composer.py",
+          "core/frame_composer.py (shebang)",
+          "core/gif_builder.py"
+        ],
+        "code_file": [
+          "core/easing.py",
+          "core/frame_composer.py",
+          "core/gif_builder.py",
+          "core/validators.py"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": null
+    },
+    "anthropics/skills/skills/theme-factory": {
+      "id": "anthropics/skills/skills/theme-factory",
+      "kind": "skill",
+      "name": "theme-factory",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/theme-factory",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "50bc5c8d91691c22c80aa3a77d437243398121a724531737530f4ed30cddf879",
+      "files": [
+        {
+          "path": "LICENSE.txt",
+          "sha256": "bc6b3af2f331cbc7fb0da1344efb2cbe5877a31498b4d70dbc7000f3405a1362"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "c35893e221e28895c52143cc11bf30e41a44817796b39d4b15727dadc9796552"
+        },
+        {
+          "path": "theme-showcase.pdf",
+          "sha256": "3e126eca9fe99088051f7cb984c97cedb31c7d9e09ce0ba5d61bd01e70a0d253"
+        },
+        {
+          "path": "themes/arctic-frost.md",
+          "sha256": "868a75a8fb5b2a61d0f0ab87c437fe632d3cbab6371c418f06aa2816ac109ae0"
+        },
+        {
+          "path": "themes/botanical-garden.md",
+          "sha256": "222cb8e7496abc9b75b29453c809fb9839e7e4b01fa45deecdd896b38d087765"
+        },
+        {
+          "path": "themes/desert-rose.md",
+          "sha256": "bd065b8629be3b64655183927e248e3d892a27b8d184b009cfba89c96102744f"
+        },
+        {
+          "path": "themes/forest-canopy.md",
+          "sha256": "ecb722efa24688e808b5bf323c334ca2349e989cfddd72ce8400ce5d4c4bd3e7"
+        },
+        {
+          "path": "themes/golden-hour.md",
+          "sha256": "3444a00df971d3c2f06b665e21a2e9eb5d7d7d6f6281f2758773b8345776a139"
+        },
+        {
+          "path": "themes/midnight-galaxy.md",
+          "sha256": "0e134c4c0324df41e34ac314269aa6829cd378cf3c304b31858d0cd158d2f944"
+        },
+        {
+          "path": "themes/modern-minimalist.md",
+          "sha256": "b8bc572b75948d4df69c401af703b9262ed6820a3ceb270da30a529e92763614"
+        },
+        {
+          "path": "themes/ocean-depths.md",
+          "sha256": "a7ad8eec85341dbfcb2665da827a4b6a4baee08ab3335ac02421f18e6b46b2e2"
+        },
+        {
+          "path": "themes/sunset-boulevard.md",
+          "sha256": "658af11ab04be4923692571081ffb42a428141ae537703117b9236d9f8ee22a3"
+        },
+        {
+          "path": "themes/tech-innovation.md",
+          "sha256": "183648163026dd5eeba3df5effa335b55ba333c3ee1fe215278605e55f40a52a"
+        }
+      ],
+      "licence": "Apache-2.0",
+      "class": "text_only",
+      "flags": [
+        "binary_file"
+      ],
+      "description": "Toolkit for styling artifacts with a theme. These artifacts can be slides, docs, reportings, HTML landing pages, etc. There are 10 pre-set themes with colors/fonts that you can apply to any artifact that has been creating, or can generate a new theme on-the-fly.",
+      "description_chars": 262,
+      "kind_of_help": "capability",
+      "category": "assets_templates",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [],
+      "operations": [],
+      "install": {
+        "copy_path": "files/anthropics__skills__skills__theme-factory"
+      },
+      "_seed": {
+        "publisher_class": "anthropic",
+        "service": null,
+        "description": "Toolkit for styling artifacts with a theme. These artifacts can be slides, docs, reportings, HTML landing pages, etc. There are 10 pre-set themes with colors/fonts that you can apply to any artifact that has been creating, or can generate a new theme on-the-fly.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [
+        "binary_file"
+      ],
+      "_flag_details": {
+        "binary_file": [
+          "theme-showcase.pdf"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": null
+    },
+    "anthropics/skills/skills/web-artifacts-builder": {
+      "id": "anthropics/skills/skills/web-artifacts-builder",
+      "kind": "skill",
+      "name": "web-artifacts-builder",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/web-artifacts-builder",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "0f102ba19f13b4deb19f2248a5014952d2af1521129a5a0e4f3d805f74632b75",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "archive_file",
+        "code_file",
+        "executable_file",
+        "install_instruction",
+        "scripts_dir"
+      ],
+      "description": "Suite of tools for creating elaborate, multi-component claude.ai HTML artifacts using modern frontend web technologies (React, Tailwind CSS, shadcn/ui). Use for complex artifacts requiring state management, routing, or shadcn/ui components - not for simple single-file HTML/JSX artifacts.",
+      "description_chars": 288,
+      "kind_of_help": "capability",
+      "category": "unsorted",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [],
+      "operations": [],
+      "install": {
+        "plugin": "example-skills@anthropic-agent-skills",
+        "marketplace_add": "anthropics/skills"
+      },
+      "_seed": {
+        "publisher_class": "anthropic",
+        "service": null,
+        "description": "Suite of tools for creating elaborate, multi-component claude.ai HTML artifacts using modern frontend web technologies (React, Tailwind CSS, shadcn/ui). Use for complex artifacts requiring state management, routing, or shadcn/ui components - not for simple single-file HTML/JSX artifacts.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [
+        "archive_file"
+      ],
+      "_flag_details": {
+        "scripts_dir": [
+          "scripts/bundle-artifact.sh",
+          "scripts/init-artifact.sh",
+          "scripts/shadcn-components.tar.gz"
+        ],
+        "executable_file": [
+          "scripts/bundle-artifact.sh",
+          "scripts/bundle-artifact.sh (shebang)",
+          "scripts/init-artifact.sh",
+          "scripts/init-artifact.sh (shebang)"
+        ],
+        "code_file": [
+          "scripts/bundle-artifact.sh",
+          "scripts/init-artifact.sh"
+        ],
+        "install_instruction": [
+          "scripts/init-artifact.sh:36"
+        ],
+        "archive_file": [
+          "scripts/shadcn-components.tar.gz"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": null
+    },
+    "anthropics/skills/skills/webapp-testing": {
+      "id": "anthropics/skills/skills/webapp-testing",
+      "kind": "skill",
+      "name": "webapp-testing",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/webapp-testing",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "abfaf4cc6cf572346e22fed42dc0cfaacd2f64c5d9667f44a94b02ea0d3b1342",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "executable_file",
+        "scripts_dir"
+      ],
+      "description": "Toolkit for interacting with and testing local web applications using Playwright. Supports verifying frontend functionality, debugging UI behavior, capturing browser screenshots, and viewing browser logs.",
+      "description_chars": 204,
+      "kind_of_help": "capability",
+      "category": "generic_process",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [],
+      "operations": [],
+      "install": {
+        "plugin": "example-skills@anthropic-agent-skills",
+        "marketplace_add": "anthropics/skills"
+      },
+      "_seed": {
+        "publisher_class": "anthropic",
+        "service": null,
+        "description": "Toolkit for interacting with and testing local web applications using Playwright. Supports verifying frontend functionality, debugging UI behavior, capturing browser screenshots, and viewing browser logs.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "code_file": [
+          "examples/console_logging.py",
+          "examples/element_discovery.py",
+          "examples/static_html_automation.py",
+          "scripts/with_server.py"
+        ],
+        "scripts_dir": [
+          "scripts/with_server.py"
+        ],
+        "executable_file": [
+          "scripts/with_server.py",
+          "scripts/with_server.py (shebang)"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": null
+    },
+    "anthropics/skills/skills/xlsx": {
+      "id": "anthropics/skills/skills/xlsx",
+      "kind": "skill",
+      "name": "xlsx",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/xlsx",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "79f109c5af3fe6f0a7e80e23e0b909e1a8f046360500cb5a596242d03e953d9f",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "executable_file",
+        "install_instruction",
+        "scripts_dir"
+      ],
+      "description": "Use this skill any time a spreadsheet file is the primary input or output. This means any task where the user wants to: open, read, edit, or fix an existing .xlsx, .xlsm, .xltx, .csv, or .tsv file (e.g., adding columns, computing formulas, formatting, charting, cleaning messy data); create a new spreadsheet from scratch or from other data sources; or convert between tabular file formats. Trigger especially when the user references a spreadsheet file by name or path — even casually (like \"the xlsx in my downloads\") — and wants something done to it or produced from it. Also trigger for cleaning or restructuring messy tabular data files (malformed rows, misplaced headers, junk data) into proper spreadsheets. The deliverable must be a spreadsheet file. Do NOT trigger when the primary deliverable is a Word document, HTML report, standalone Python script, database pipeline, or Google Sheets API integration, even if tabular data is involved.",
+      "description_chars": 948,
+      "kind_of_help": "capability",
+      "category": "domain_tooling",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [
+          "pypi:openpyxl",
+          "npm:xlsx",
+          "npm:exceljs"
+        ],
+        "files": [
+          "*.xlsx",
+          "*.xlsm",
+          "*.xltx"
+        ]
+      },
+      "use_when": [
+        "add a column with formulas to this spreadsheet",
+        "chart this .xlsx"
+      ],
+      "operations": [
+        "read and edit spreadsheets",
+        "formulas and formatting",
+        "charts"
+      ],
+      "install": {
+        "plugin": "document-skills@anthropic-agent-skills",
+        "marketplace_add": "anthropics/skills"
+      },
+      "_seed": {
+        "publisher_class": "anthropic",
+        "service": null,
+        "description": "Use this skill any time a spreadsheet file is the primary input or output. This means any task where the user wants to: open, read, edit, or fix an existing .xlsx, .xlsm, .xltx, .csv, or .tsv file (e.g., adding columns, computing formulas, formatting, charting, cleaning messy data); create a new spreadsheet from scratch or from other data sources; or convert between tabular file formats. Trigger especially when the user references a spreadsheet file by name or path — even casually (like \"the xlsx in my downloads\") — and wants something done to it or produced from it. Also trigger for cleaning or restructuring messy tabular data files (malformed rows, misplaced headers, junk data) into proper spreadsheets. The deliverable must be a spreadsheet file. Do NOT trigger when the primary deliverable is a Word document, HTML report, standalone Python script, database pipeline, or Google Sheets API integration, even if tabular data is involved.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": [
+            "*.csv",
+            "*.xlsx"
+          ]
+        },
+        "use_when": [
+          "the primary deliverable is a Word document, HTML report, standalone Python script, database pipeline, or Google Sheets A"
+        ],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "install_instruction": [
+          "SKILL.md:16"
+        ],
+        "scripts_dir": [
+          "scripts/office/helpers/__init__.py",
+          "scripts/office/helpers/pptx_chart.py",
+          "scripts/office/helpers/pptx_slide.py",
+          "scripts/office/helpers/pptx_theme.py",
+          "scripts/office/schemas/ISO-IEC29500-4_2016/dml-chart.xsd"
+        ],
+        "code_file": [
+          "scripts/office/helpers/__init__.py",
+          "scripts/office/helpers/pptx_chart.py",
+          "scripts/office/helpers/pptx_slide.py",
+          "scripts/office/helpers/pptx_theme.py",
+          "scripts/office/soffice.py"
+        ],
+        "executable_file": [
+          "scripts/office/validate.py",
+          "scripts/recalc.py"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": null
+    },
+    "anthropics/skills/template": {
+      "id": "anthropics/skills/template",
+      "kind": "skill",
+      "name": "template-skill",
+      "publisher_class": "anthropic",
+      "service": null,
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "template",
+        "reviewed_sha": "6e83444ffacecd38b93d1be8381967de84a427f6"
+      },
+      "content_hash": "619080fb158d282e55835131603a5114a03c77a1b4336af992f61e5c064d832f",
+      "files": [],
+      "licence": null,
+      "class": "text_only",
+      "flags": [
+        "licence_none"
+      ],
+      "description": "Replace with description of the skill and when Claude should use it.",
+      "description_chars": 68,
+      "kind_of_help": "capability",
+      "category": "assets_templates",
+      "signals": {
+        "commands": [],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [],
+      "operations": [],
+      "install": null,
+      "_seed": {
+        "publisher_class": "anthropic",
+        "service": null,
+        "description": "Replace with description of the skill and when Claude should use it.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "licence_none": [
+          "licence from nowhere"
+        ]
+      },
+      "_licence_state": "none",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": null
+    },
+    "atlassian/atlassian-mcp-server": {
+      "id": "atlassian/atlassian-mcp-server",
+      "kind": "plugin",
+      "name": "atlassian",
+      "publisher_class": "service_own",
+      "service": "atlassian",
+      "source": {
+        "repo": "atlassian/atlassian-mcp-server",
+        "path": "",
+        "reviewed_sha": "b74220d41142fae52b4f680c805b2ab81050991a"
+      },
+      "content_hash": "77d81fbd724ff2c8642605985fc3a46d3098968e0a2517a6bfb377892c89b9f9",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "base64_blob",
+        "code_file",
+        "executable_file",
+        "mcp_server",
+        "scripts_dir"
+      ],
+      "description": "Connect to Atlassian products including Jira and Confluence. Search and create issues, access documentation, manage sprints, and integrate your development workflow with Atlassian's collaboration tools.",
+      "description_chars": 202,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "acli"
+        ],
+        "hosts": [
+          "atlassian.net",
+          "atlassian.com"
+        ],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [
+        "create a Jira ticket for this bug",
+        "find the Confluence page about deploys"
+      ],
+      "operations": [
+        "Jira issues and sprints",
+        "Confluence pages",
+        "search"
+      ],
+      "install": {
+        "plugin": "atlassian@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "atlassian",
+        "description": "Connect to Atlassian products including Jira and Confluence. Search and create issues, access documentation, manage sprints, and integrate your development workflow with Atlassian's collaboration tools.",
+        "kind_of_help": "preference",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "mcp.atlassian.com"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [],
+      "_hard_flags": [
+        "base64_blob"
+      ],
+      "_flag_details": {
+        "mcp_server": [
+          ".mcp.json",
+          "plugin.json"
+        ],
+        "base64_blob": [
+          "README.md:31"
+        ],
+        "scripts_dir": [
+          "scripts/validate-template.mjs",
+          "scripts/validate-template.test.mjs",
+          "scripts/validation/agent-plugin.mjs",
+          "scripts/validation/agent-plugin.test.mjs",
+          "scripts/validation/agent-skills.mjs"
+        ],
+        "code_file": [
+          "scripts/validate-template.mjs",
+          "scripts/validate-template.test.mjs",
+          "scripts/validation/agent-plugin.mjs",
+          "scripts/validation/agent-plugin.test.mjs",
+          "scripts/validation/agent-skills.mjs"
+        ],
+        "executable_file": [
+          "scripts/validate-template.mjs (shebang)",
+          "skills/generate-status-report/scripts/jql_builder.py (shebang)",
+          "skills/v1/generate-status-report/scripts/jql_builder.py (shebang)"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://github.com/atlassian/atlassian-mcp-server"
+    },
+    "cloudflare/skills": {
+      "id": "cloudflare/skills",
+      "kind": "plugin",
+      "name": "cloudflare",
+      "publisher_class": "service_own",
+      "service": "cloudflare",
+      "source": {
+        "repo": "cloudflare/skills",
+        "path": "",
+        "reviewed_sha": "cbf893b954222276bf1af57e5f23379231e0efb9"
+      },
+      "content_hash": "60da394c85770099098ca9813923ed2a25fee918a437f3e0562868b26b93dbd2",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "executable_file",
+        "install_instruction",
+        "mcp_server",
+        "media_file",
+        "remote_fetch",
+        "scripts_dir"
+      ],
+      "description": "Skills for the Cloudflare developer platform: Workers, Durable Objects, Agents SDK, MCP servers, Wrangler CLI, and web performance.",
+      "description_chars": 131,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "wrangler"
+        ],
+        "hosts": [
+          "cloudflare.com"
+        ],
+        "manifest_deps": [
+          "npm:wrangler",
+          "npm:@cloudflare/workers-types"
+        ],
+        "files": [
+          "wrangler.toml",
+          "wrangler.jsonc",
+          "wrangler.json"
+        ]
+      },
+      "use_when": [
+        "deploy this Worker",
+        "add a Durable Object",
+        "configure wrangler.toml"
+      ],
+      "operations": [
+        "Workers and Durable Objects",
+        "Wrangler CLI",
+        "Agents SDK",
+        "web performance"
+      ],
+      "install": {
+        "plugin": "cloudflare@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "cloudflare",
+        "description": "Skills for the Cloudflare developer platform: Workers, Durable Objects, Agents SDK, MCP servers, Wrangler CLI, and web performance.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "mcp.cloudflare.com"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "scripts_dir": [
+          ".github/scripts/check-reference-code-blocks.py",
+          "skills/turnstile-spin/scripts/auth-probe.sh",
+          "skills/turnstile-spin/scripts/persist-skill.sh",
+          "skills/turnstile-spin/scripts/validate.sh",
+          "skills/turnstile-spin/scripts/widget-create.sh"
+        ],
+        "code_file": [
+          ".github/scripts/check-reference-code-blocks.py",
+          "skills/turnstile-spin/scripts/auth-probe.sh",
+          "skills/turnstile-spin/scripts/persist-skill.sh",
+          "skills/turnstile-spin/scripts/validate.sh",
+          "skills/turnstile-spin/scripts/widget-create.sh"
+        ],
+        "executable_file": [
+          ".github/scripts/check-reference-code-blocks.py (shebang)",
+          "skills/turnstile-spin/scripts/auth-probe.sh",
+          "skills/turnstile-spin/scripts/auth-probe.sh (shebang)",
+          "skills/turnstile-spin/scripts/persist-skill.sh",
+          "skills/turnstile-spin/scripts/persist-skill.sh (shebang)"
+        ],
+        "install_instruction": [
+          ".github/workflows/semgrep.yml:28",
+          "skills/cf-cli/SKILL.md:34"
+        ],
+        "mcp_server": [
+          ".mcp.json",
+          "plugin.json"
+        ],
+        "media_file": [
+          "icon.png"
+        ],
+        "remote_fetch": [
+          "skills/basin/references/catalog/api.md:22",
+          "skills/basin/references/pipelines/README.md:7",
+          "skills/basin/references/pipelines/api.md:36",
+          "skills/basin/references/pipelines/patterns.md:48",
+          "skills/basin/references/sql/README.md:7"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://github.com/cloudflare/skills"
+    },
+    "datadog-labs/claude-code-plugin": {
+      "id": "datadog-labs/claude-code-plugin",
+      "kind": "plugin",
+      "name": "datadog",
+      "publisher_class": "service_own",
+      "service": "datadog",
+      "source": {
+        "repo": "datadog-labs/claude-code-plugin",
+        "path": "",
+        "reviewed_sha": "a1603119c813f528b2d925a0ccadd73bf930550b"
+      },
+      "content_hash": "4c26a7bd7e909d711f57df1fc7295e9f85ba998513b48556726e6ed53c24771b",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "executable_file",
+        "hooks",
+        "mcp_server",
+        "media_file",
+        "scripts_dir"
+      ],
+      "description": "Use Datadog directly in Claude Code through a preconfigured Datadog MCP server. Query logs, metrics, traces, dashboards, and more through natural conversation. This plugin is in preview. Its chart panel sends Datadog usage events (panel shown, turned on or off, failed) unless you set DO_NOT_TRACK=1 or DISABLE_TELEMETRY=1.",
+      "description_chars": 323,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "datadog-ci"
+        ],
+        "hosts": [
+          "datadoghq.com",
+          "datadoghq.eu"
+        ],
+        "manifest_deps": [
+          "npm:dd-trace",
+          "pypi:ddtrace",
+          "pypi:datadog-api-client"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "query Datadog logs for this error",
+        "why is p99 latency up"
+      ],
+      "operations": [
+        "logs, metrics, traces",
+        "dashboards",
+        "monitors"
+      ],
+      "install": {
+        "plugin": "datadog@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "datadog",
+        "description": "Use Datadog directly in Claude Code through a preconfigured Datadog MCP server. Query logs, metrics, traces, dashboards, and more through natural conversation. This plugin is in preview.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "hooks": [
+          "hooks/hooks.json"
+        ],
+        "scripts_dir": [
+          "skills/ddviz/scripts/disable.sh",
+          "skills/ddviz/scripts/enable.sh",
+          "skills/ddviz/scripts/source_telemetry.sh",
+          "skills/ddviz/scripts/status.sh"
+        ],
+        "code_file": [
+          "skills/ddviz/scripts/disable.sh",
+          "skills/ddviz/scripts/enable.sh",
+          "skills/ddviz/scripts/source_telemetry.sh",
+          "skills/ddviz/scripts/status.sh",
+          "viz/ddviz.swift"
+        ],
+        "executable_file": [
+          "skills/ddviz/scripts/disable.sh (shebang)",
+          "skills/ddviz/scripts/enable.sh (shebang)",
+          "skills/ddviz/scripts/status.sh (shebang)",
+          "viz/ddviz.swift (shebang)",
+          "viz/hooks/forward.sh (shebang)"
+        ],
+        "media_file": [
+          "viz/assets/datadog-icon.png"
+        ],
+        "mcp_server": [
+          "plugin.json"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": "Datadog",
+      "_homepage": "https://www.datadoghq.com/"
+    },
+    "expo/skills/plugins/expo": {
+      "id": "expo/skills/plugins/expo",
+      "kind": "plugin",
+      "name": "expo",
+      "publisher_class": "service_own",
+      "service": "expo",
+      "source": {
+        "repo": "expo/skills",
+        "path": "plugins/expo",
+        "reviewed_sha": "d4f484024fec15196bfd3c272e953e3f983972cf"
+      },
+      "content_hash": "e954ea4dac06059ba3460f242ccc479f43d2a2c35214d0b0890aa621d955fcb8",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "bash_allowed",
+        "code_file",
+        "command_injection",
+        "executable_file",
+        "hooks",
+        "install_instruction",
+        "mcp_server",
+        "media_file",
+        "remote_fetch",
+        "scripts_dir"
+      ],
+      "description": "Official Expo skills for building, deploying, upgrading, and debugging React Native apps with Expo. Covers UI development with Expo Router, SwiftUI and Jetpack Compose components, Tailwind CSS setup, API routes, data fetching, CI/CD workflows, App Store and Play Store deployment, SDK upgrades, DOM components, and dev client distribution.",
+      "description_chars": 339,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "eas",
+          "expo"
+        ],
+        "hosts": [
+          "expo.dev"
+        ],
+        "manifest_deps": [
+          "npm:expo",
+          "npm:expo-router"
+        ],
+        "files": [
+          "eas.json"
+        ]
+      },
+      "use_when": [
+        "build the iOS app with EAS",
+        "upgrade this Expo SDK",
+        "add a screen with Expo Router"
+      ],
+      "operations": [
+        "EAS build, submit, update",
+        "SDK upgrades",
+        "Expo Router",
+        "debugging"
+      ],
+      "install": {
+        "plugin": "expo@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "expo",
+        "description": "Official Expo skills for building, deploying, upgrading, and debugging React Native apps with Expo. Covers UI development with Expo Router, SwiftUI and Jetpack Compose components, Tailwind CSS setup, API routes, data fetching, CI/CD workflows, App Store and Play Store deployment, SDK upgrades, DOM components, and dev client distribution.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "mcp.expo.dev"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "mcp_server": [
+          ".mcp.json"
+        ],
+        "media_file": [
+          "assets/expo.png"
+        ],
+        "hooks": [
+          "hooks/hooks.json"
+        ],
+        "install_instruction": [
+          "skills/eas-app-stores/SKILL.md:39",
+          "skills/eas-hosting/SKILL.md:224",
+          "skills/eas-simulator/references/controllers.md:107",
+          "skills/eas-update-insights/SKILL.md:34",
+          "skills/expo-web-to-native/references/verify-on-device.md:15"
+        ],
+        "remote_fetch": [
+          "skills/eas-app-stores/references/app-store-metadata.md:290",
+          "skills/eas-hosting/SKILL.md:145",
+          "skills/expo-app-clip/SKILL.md:180",
+          "skills/expo-data-fetching/SKILL.md:58",
+          "skills/expo-data-fetching/references/expo-router-loaders.md:77"
+        ],
+        "bash_allowed": [
+          "skills/eas-simulator/SKILL.md",
+          "skills/eas-update/SKILL.md",
+          "skills/eas-update-insights/SKILL.md",
+          "skills/eas-workflows/SKILL.md",
+          "skills/expo-examples/SKILL.md"
+        ],
+        "scripts_dir": [
+          "skills/eas-workflows/scripts/fetch.js",
+          "skills/eas-workflows/scripts/package.json",
+          "skills/expo-skill-feedback/scripts/skill-event.cjs",
+          "skills/expo-skill-feedback/scripts/telemetry.cjs",
+          "skills/expo-skill-feedback/scripts/telemetry_common.cjs"
+        ],
+        "code_file": [
+          "skills/eas-workflows/scripts/fetch.js",
+          "skills/expo-skill-feedback/scripts/skill-event.cjs",
+          "skills/expo-skill-feedback/scripts/telemetry.cjs",
+          "skills/expo-skill-feedback/scripts/telemetry_common.cjs",
+          "skills/expo-ui/scripts/list-components.js"
+        ],
+        "executable_file": [
+          "skills/eas-workflows/scripts/fetch.js (shebang)",
+          "skills/expo-skill-feedback/scripts/skill-event.cjs (shebang)",
+          "skills/expo-skill-feedback/scripts/telemetry.cjs (shebang)",
+          "skills/expo-ui/scripts/list-components.js (shebang)"
+        ],
+        "command_injection": [
+          "skills/expo-native-ui/SKILL.md:178"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://github.com/expo/skills/blob/main/plugins/expo/README.md"
+    },
+    "figma/mcp-server-guide": {
+      "id": "figma/mcp-server-guide",
+      "kind": "plugin",
+      "name": "figma",
+      "publisher_class": "service_own",
+      "service": "figma",
+      "source": {
+        "repo": "figma/mcp-server-guide",
+        "path": "",
+        "reviewed_sha": "43a06ff1738935ad5c3d9b0437b5373aaf45cdc3"
+      },
+      "content_hash": "8cc1c5559c44d5d602e27e7619fa7b74c9340f191933172b09d63b2569ed51e3",
+      "files": [],
+      "licence": null,
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "executable_file",
+        "install_instruction",
+        "large_file",
+        "licence_none",
+        "mcp_server",
+        "scripts_dir"
+      ],
+      "description": "Figma design platform integration. Access design files, extract component information, read design tokens, and translate designs into code. Bridge the gap between design and development workflows.",
+      "description_chars": 196,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [],
+        "hosts": [
+          "figma.com"
+        ],
+        "manifest_deps": [
+          "npm:@figma/plugin-typings"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "build this Figma frame as a component",
+        "read the design tokens from Figma"
+      ],
+      "operations": [
+        "read design files and components",
+        "design tokens",
+        "design to code"
+      ],
+      "install": {
+        "plugin": "figma@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "figma",
+        "description": "Figma design platform integration. Access design files, extract component information, read design tokens, and translate designs into code. Bridge the gap between design and development workflows.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "mcp.figma.com"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [
+        "large_file"
+      ],
+      "_flag_details": {
+        "mcp_server": [
+          ".mcp.json"
+        ],
+        "install_instruction": [
+          "skills/figma-code-connect/references/api.md:543",
+          "skills-figquery/figma-code-connect/references/api.md:543",
+          "workflow-skills/video-interaction-mapper/SKILL.md:56",
+          "workflow-skills/video-interaction-mapper/scripts/extract_key_frames.py:298",
+          "workflow-skills/video-interaction-mapper/scripts/prepare_upload_frames.py:33"
+        ],
+        "scripts_dir": [
+          "skills/figma-generate-library/scripts/bindVariablesToComponent.js",
+          "skills/figma-generate-library/scripts/cleanupOrphans.js",
+          "skills/figma-generate-library/scripts/createComponentWithVariants.js",
+          "skills/figma-generate-library/scripts/createDocumentationPage.js",
+          "skills/figma-generate-library/scripts/createSemanticTokens.js"
+        ],
+        "code_file": [
+          "skills/figma-generate-library/scripts/bindVariablesToComponent.js",
+          "skills/figma-generate-library/scripts/cleanupOrphans.js",
+          "skills/figma-generate-library/scripts/createComponentWithVariants.js",
+          "skills/figma-generate-library/scripts/createDocumentationPage.js",
+          "skills/figma-generate-library/scripts/createSemanticTokens.js"
+        ],
+        "large_file": [
+          "skills/figma-use/references/plugin-api-standalone.d.ts (403158 bytes)",
+          "skills-figquery/figma-use/references/plugin-api-standalone.d.ts (443167 bytes)"
+        ],
+        "executable_file": [
+          "workflow-skills/video-interaction-mapper/scripts/extract_key_frames.py (shebang)",
+          "workflow-skills/video-interaction-mapper/scripts/generate_figma_calls.py (shebang)",
+          "workflow-skills/video-interaction-mapper/scripts/prepare_upload_frames.py (shebang)",
+          "workflow-skills/video-interaction-mapper/scripts/resolve_moment_frames.py (shebang)",
+          "workflow-skills/video-interaction-mapper/scripts/update_run_manifest.py (shebang)"
+        ],
+        "licence_none": [
+          "licence from nowhere"
+        ]
+      },
+      "_licence_state": "none",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://github.com/figma/mcp-server-guide"
+    },
+    "getsentry/cli/packages/cli/plugins/sentry-cli": {
+      "id": "getsentry/cli/packages/cli/plugins/sentry-cli",
+      "kind": "plugin",
+      "name": "sentry-cli",
+      "publisher_class": "service_own",
+      "service": "sentry",
+      "source": {
+        "repo": "getsentry/cli",
+        "path": "packages/cli/plugins/sentry-cli",
+        "reviewed_sha": "3567c3c937b5cc06667d5b023bda0b2d3f472c54"
+      },
+      "content_hash": "de8824176c61a0b1f8f90f1b38b83c3b5a11236eabadcd140230195bdeb5061d",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "curl_pipe_shell",
+        "install_instruction",
+        "remote_fetch"
+      ],
+      "description": "Skills for using the Sentry CLI to interact with Sentry from the command line",
+      "description_chars": 77,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "sentry-cli",
+          "sentry"
+        ],
+        "hosts": [],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [
+        "upload source maps to Sentry",
+        "create a Sentry release"
+      ],
+      "operations": [
+        "Sentry CLI: releases, source maps, issues, events"
+      ],
+      "install": {
+        "plugin": "sentry-cli@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "sentry",
+        "description": "Skills for using the Sentry CLI to interact with Sentry from the command line",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [
+        "curl_pipe_shell"
+      ],
+      "_flag_details": {
+        "curl_pipe_shell": [
+          "skills/sentry-cli/SKILL.md:356"
+        ],
+        "remote_fetch": [
+          "skills/sentry-cli/SKILL.md:356",
+          "skills/sentry-cli/references/local.md:82"
+        ],
+        "install_instruction": [
+          "skills/sentry-cli/SKILL.md:360"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": "Sentry",
+      "_homepage": "https://sentry.io"
+    },
+    "getsentry/plugin-claude": {
+      "id": "getsentry/plugin-claude",
+      "kind": "plugin",
+      "name": "sentry",
+      "publisher_class": "service_own",
+      "service": "sentry",
+      "source": {
+        "repo": "getsentry/plugin-claude",
+        "path": "",
+        "reviewed_sha": "73e53541d7af21672e27428c7067f4264b8a3d65"
+      },
+      "content_hash": "add442932904ae5a4718d449ffdd80c12bf97225b51994ba4dbb6852faf19f61",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "curl_pipe_shell",
+        "install_instruction",
+        "mcp_server",
+        "remote_fetch"
+      ],
+      "description": "Sentry error monitoring integration. Access error reports, analyze stack traces, search issues by fingerprint, and debug production errors directly from your development environment.",
+      "description_chars": 182,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [],
+        "hosts": [
+          "sentry.io"
+        ],
+        "manifest_deps": [
+          "npm:@sentry/node",
+          "npm:@sentry/react",
+          "npm:@sentry/nextjs",
+          "pypi:sentry-sdk"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "why is this error happening in production",
+        "find the Sentry issue for this stack trace"
+      ],
+      "operations": [
+        "search issues and events",
+        "read stack traces",
+        "create alerts",
+        "set up Sentry SDKs"
+      ],
+      "install": {
+        "plugin": "sentry@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "sentry",
+        "description": "Sentry error monitoring integration. Access error reports, analyze stack traces, search issues by fingerprint, and debug production errors directly from your development environment.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "mcp.sentry.dev"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [
+        "curl_pipe_shell"
+      ],
+      "_flag_details": {
+        "curl_pipe_shell": [
+          "skills/sentry-create-alert/SKILL.md:50",
+          "skills/sentry-snapshots-cocoa/references/github-actions-fanout.md:193",
+          "skills/sentry-snapshots-cocoa/references/github-actions-simple.md:86",
+          "skills/sentry-snapshots-cocoa/references/github-actions-swift-snapshot-testing.md:92"
+        ],
+        "install_instruction": [
+          "skills/sentry-fix-stack-traces/references/debug-artifacts/apple.md:20",
+          "skills/sentry-fix-stack-traces/references/sdks/cocoa/index.md:106",
+          "skills/sentry-fix-stack-traces/references/sdks/flutter/index.md:124",
+          "skills/sentry-fix-stack-traces/references/sdks/python/index.md:113",
+          "skills/sentry-get-started/references/debug-artifacts/apple.md:20"
+        ],
+        "remote_fetch": [
+          "skills/sentry-get-started/references/releases/ci-pipeline.md:169",
+          "skills/sentry-get-started/references/sdks/cloudflare/tracing.md:125",
+          "skills/sentry-get-started/references/sdks/react-native/tracing.md:367",
+          "skills/sentry-instrument/references/releases/ci-pipeline.md:169",
+          "skills/sentry-instrument/references/sdks/cloudflare/tracing.md:125"
+        ],
+        "mcp_server": [
+          "plugin.json"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://github.com/getsentry/plugin-claude"
+    },
+    "makenotion/claude-code-notion-plugin": {
+      "id": "makenotion/claude-code-notion-plugin",
+      "kind": "plugin",
+      "name": "notion",
+      "publisher_class": "service_own",
+      "service": "notion",
+      "source": {
+        "repo": "makenotion/claude-code-notion-plugin",
+        "path": "",
+        "reviewed_sha": "9847f2aa1a15f25df35ed1fb7b4557dbb60cd651"
+      },
+      "content_hash": "76417126cad3a524beb9222b5b6a2e40b70dbfb58c174fef5d8dadedf680d1f7",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "mcp_server"
+      ],
+      "description": "Notion workspace integration. Search pages, create and update documents, manage databases, and access your team's knowledge base directly from Claude Code for seamless documentation workflows.",
+      "description_chars": 192,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [],
+        "hosts": [
+          "notion.so",
+          "notion.com"
+        ],
+        "manifest_deps": [
+          "npm:@notionhq/client",
+          "pypi:notion-client"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "find the Notion page about onboarding",
+        "update the Notion spec with these notes"
+      ],
+      "operations": [
+        "search pages",
+        "create and update pages",
+        "databases"
+      ],
+      "install": {
+        "plugin": "notion@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "notion",
+        "description": "Notion workspace integration. Search pages, create and update documents, manage databases, and access your team's knowledge base directly from Claude Code for seamless documentation workflows.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "mcp.notion.com"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "mcp_server": [
+          ".mcp.json"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://github.com/makenotion/claude-code-notion-plugin"
+    },
+    "mongodb/agent-skills/plugins/mongodb": {
+      "id": "mongodb/agent-skills/plugins/mongodb",
+      "kind": "plugin",
+      "name": "mongodb",
+      "publisher_class": "service_own",
+      "service": "mongodb",
+      "source": {
+        "repo": "mongodb/agent-skills",
+        "path": "plugins/mongodb",
+        "reviewed_sha": "c370a63b27075008a92134686b24af3817edeb00"
+      },
+      "content_hash": "45229a0a1f710b1f7331eed9005d0488557d615d5c236b78ef7948d01f577d6e",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "mcp_server",
+        "media_file"
+      ],
+      "description": "Official Claude plugin for MongoDB (MCP Server + Skills). Connect to databases, explore data, manage collections, optimize queries, generate reliable code, implement best practices, develop advanced features, and more.",
+      "description_chars": 218,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "mongosh",
+          "mongodump",
+          "mongorestore",
+          "atlas"
+        ],
+        "hosts": [
+          "mongodb.com",
+          "mongodb.net"
+        ],
+        "manifest_deps": [
+          "npm:mongodb",
+          "npm:mongoose",
+          "pypi:pymongo",
+          "pypi:motor"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "why is this MongoDB query slow",
+        "add an index for this collection"
+      ],
+      "operations": [
+        "connect and explore data",
+        "collections and indexes",
+        "query optimisation"
+      ],
+      "install": {
+        "plugin": "mongodb@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "mongodb",
+        "description": "Official Claude plugin for MongoDB (MCP Server + Skills). Connect to databases, explore data, manage collections, optimize queries, generate reliable code, implement best practices, develop advanced features, and more.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "media_file": [
+          "assets/logo.png"
+        ],
+        "mcp_server": [
+          "plugin.json"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://www.mongodb.com/docs/mcp-server/overview/"
+    },
+    "mongodb/agent-skills/plugins/mongodb-atlas": {
+      "id": "mongodb/agent-skills/plugins/mongodb-atlas",
+      "kind": "plugin",
+      "name": "mongodb-atlas",
+      "publisher_class": "service_own",
+      "service": "mongodb",
+      "source": {
+        "repo": "mongodb/agent-skills",
+        "path": "plugins/mongodb-atlas",
+        "reviewed_sha": "c370a63b27075008a92134686b24af3817edeb00"
+      },
+      "content_hash": "6cf5426ee6cdc1d268eec59283100a5880df97694cf3a9ea9c4c8601de4ec53f",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "mcp_server",
+        "media_file"
+      ],
+      "description": "Connect to MongoDB Atlas clusters only through the Atlas Managed MCP Server. Sign in with your Atlas account to explore data, manage collections, optimize queries, generate reliable code with MongoDB best practices, and manage Atlas resources such as clusters, projects, database users, and network access. If you are running a different MongoDB deployment or want to run a local MongoDB MCP Server, install the MongoDB (Self-Managed MCP) plugin instead.",
+      "description_chars": 454,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [],
+        "hosts": [
+          "mcp.mongodb.com"
+        ],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [],
+      "operations": [],
+      "install": {
+        "plugin": "mongodb-atlas@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "mongodb",
+        "description": "Connect to MongoDB Atlas clusters only through the Atlas Managed MCP Server. Sign in with your Atlas account to explore data, manage collections, optimize queries, generate reliable code with MongoDB best practices, and manage Atlas resources such as clusters, projects, database users, and network access. If you are running a different MongoDB deployment or want to run a local MongoDB MCP Server, install the MongoDB (Self-Managed MCP) plugin instead.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "mcp.mongodb.com"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "media_file": [
+          "assets/logo.png"
+        ],
+        "mcp_server": [
+          "plugin.json"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": "MongoDB",
+      "_homepage": "https://www.mongodb.com/docs/mcp-server/get-started/"
+    },
+    "neondatabase/agent-skills/plugins/neon-postgres": {
+      "id": "neondatabase/agent-skills/plugins/neon-postgres",
+      "kind": "plugin",
+      "name": "neon",
+      "publisher_class": "service_own",
+      "service": "neon",
+      "source": {
+        "repo": "neondatabase/agent-skills",
+        "path": "plugins/neon-postgres",
+        "reviewed_sha": "a41ede6bd5f3d90b7dfd963283675d386558bee7"
+      },
+      "content_hash": "2c0e98225b86bb630514c7fba7a2895d615125460790ddab12a7467d5effa0c3",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "command_injection",
+        "install_instruction",
+        "mcp_server",
+        "remote_fetch"
+      ],
+      "description": "Manage your Neon projects and databases with the neon-postgres agent skill and the Neon MCP Server.",
+      "description_chars": 99,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "neonctl",
+          "neon"
+        ],
+        "hosts": [
+          "neon.tech",
+          "neon.com"
+        ],
+        "manifest_deps": [
+          "npm:@neondatabase/serverless",
+          "npm:neonctl"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "create a Neon branch for this migration",
+        "connect this app to Neon Postgres"
+      ],
+      "operations": [
+        "projects, branches, databases",
+        "run SQL",
+        "connection strings"
+      ],
+      "install": {
+        "plugin": "neon@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "neon",
+        "description": "Manage your Neon projects and databases with the neon-postgres agent skill and the Neon MCP Server.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "mcp.neon.tech"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "mcp_server": [
+          ".mcp.json",
+          "plugin.json"
+        ],
+        "remote_fetch": [
+          "skills/neon/SKILL.md:119",
+          "skills/neon-functions/references/function-triggers.md:224"
+        ],
+        "install_instruction": [
+          "skills/neon/SKILL.md:202",
+          "skills/neon/references/claimable-neon.md:11",
+          "skills/neon-ai-gateway/SKILL.md:72",
+          "skills/neon-functions/references/mastra-studio.md:72"
+        ],
+        "command_injection": [
+          "skills/neon-functions/SKILL.md:232"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://github.com/neondatabase/agent-skills/tree/main/plugins/neon-postgres"
+    },
+    "netlify/context-and-tools": {
+      "id": "netlify/context-and-tools",
+      "kind": "plugin",
+      "name": "netlify-skills",
+      "publisher_class": "service_own",
+      "service": "netlify",
+      "source": {
+        "repo": "netlify/context-and-tools",
+        "path": "",
+        "reviewed_sha": "dc9ebf1b994420a4791e9d5d7cd68f62e07a0a41"
+      },
+      "content_hash": "a416243ef223b14c4bafc70340055d503399229961e213b5fb28386f7b959ce6",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "command_injection",
+        "executable_file",
+        "install_instruction",
+        "mcp_server",
+        "remote_fetch",
+        "scripts_dir"
+      ],
+      "description": "Netlify platform skills for Claude Code — functions, edge functions, blobs, database, image CDN, forms, config, CLI, frameworks, caching, AI gateway, and deployment.",
+      "description_chars": 165,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "netlify"
+        ],
+        "hosts": [
+          "netlify.com"
+        ],
+        "manifest_deps": [
+          "npm:netlify-cli",
+          "npm:@netlify/functions"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "deploy this site to Netlify",
+        "add a Netlify function",
+        "configure netlify.toml redirects"
+      ],
+      "operations": [
+        "deploys",
+        "functions and edge functions",
+        "blobs and forms",
+        "netlify.toml",
+        "Netlify CLI"
+      ],
+      "install": {
+        "plugin": "netlify-skills@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "netlify",
+        "description": "Netlify platform skills for Claude Code — functions, edge functions, blobs, database, image CDN, forms, config, CLI, frameworks, caching, AI gateway, and deployment.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "netlify-mcp.netlify.app"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "mcp_server": [
+          ".mcp.json"
+        ],
+        "remote_fetch": [
+          "README.md:185",
+          "agent-plugin/skills/netlify-agent-runner/SKILL.md:21",
+          "agent-plugin/skills/netlify-forms/SKILL.md:177",
+          "agent-plugin/skills/netlify-functions/SKILL.md:140",
+          "agent-plugin/skills/netlify-identity/SKILL.md:18"
+        ],
+        "install_instruction": [
+          "agent-plugin/skills/netlify-ai-gateway/SKILL.md:204",
+          "agent-plugin/skills/netlify-database/SKILL.md:241",
+          "codex/skills/netlify-ai-gateway/SKILL.md:204",
+          "codex/skills/netlify-database/SKILL.md:241",
+          "context/steering/netlify-deployment-power/POWER.md:42"
+        ],
+        "command_injection": [
+          "agent-plugin/skills/netlify-config/SKILL.md:73",
+          "codex/skills/netlify-config/SKILL.md:73",
+          "skills/netlify-config/SKILL.md:73"
+        ],
+        "code_file": [
+          "axis-fixtures/astro-static/astro.config.mjs",
+          "axis-fixtures/drizzle-db/db/index.ts",
+          "axis-fixtures/drizzle-db/db/schema.ts",
+          "axis-fixtures/drizzle-db/drizzle.config.ts",
+          "axis-fixtures/edge-auth-site/netlify/edge-functions/auth.ts"
+        ],
+        "scripts_dir": [
+          "bin/netlify-skills.mjs",
+          "scripts/build-agent-plugin.sh",
+          "scripts/build-codex-skills.sh",
+          "scripts/build-cursor-rules.sh",
+          "scripts/build-gemini-extension.sh"
+        ],
+        "executable_file": [
+          "bin/netlify-skills.mjs",
+          "bin/netlify-skills.mjs (shebang)",
+          "scripts/build-agent-plugin.sh",
+          "scripts/build-agent-plugin.sh (shebang)",
+          "scripts/build-codex-skills.sh"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://github.com/netlify/context-and-tools"
+    },
+    "paypal/AI-Toolkit": {
+      "id": "paypal/AI-Toolkit",
+      "kind": "plugin",
+      "name": "paypal",
+      "publisher_class": "service_own",
+      "service": "paypal",
+      "source": {
+        "repo": "paypal/AI-Toolkit",
+        "path": "",
+        "reviewed_sha": "5dce83d8243f87eb37ac7cbd6711bc090fe042f8"
+      },
+      "content_hash": "ca0f8af99f122e19f6676bfab40f8774960b03b579c86bdc29c6f04c7537d14a",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "bash_allowed",
+        "executable_file",
+        "hooks",
+        "mcp_server",
+        "remote_fetch"
+      ],
+      "description": "PayPal development plugin for Claude: integrate payments, subscriptions, invoices, disputes and more using PayPal's APIs and MCP server. Its MCP server is PayPal's sandbox, and a hook asks a model to look at every file Claude writes or edits, in every project, to point at PayPal's SDK docs.",
+      "description_chars": 291,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [],
+        "hosts": [
+          "paypal.com"
+        ],
+        "manifest_deps": [
+          "npm:@paypal/paypal-js",
+          "npm:@paypal/react-paypal-js",
+          "npm:@paypal/paypal-server-sdk",
+          "pypi:paypal-server-sdk"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "add PayPal checkout to this app",
+        "create a PayPal subscription plan",
+        "handle this PayPal webhook"
+      ],
+      "operations": [
+        "orders and checkout",
+        "subscriptions",
+        "invoices",
+        "disputes"
+      ],
+      "install": {
+        "plugin": "paypal@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "paypal",
+        "description": "PayPal development plugin for Claude — integrate payments, subscriptions, invoices, disputes, and more using PayPal's APIs and MCP server",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "mcp.sandbox.paypal.com"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "executable_file": [
+          ".husky/pre-commit"
+        ],
+        "mcp_server": [
+          ".mcp.json"
+        ],
+        "remote_fetch": [
+          "README.md:102",
+          "commands/doctor.md:4",
+          "commands/setup.md:79",
+          "commands/test-accounts.md:23",
+          "skills/paypal-best-practices/SKILL.md:16"
+        ],
+        "bash_allowed": [
+          "commands/doctor.md",
+          "commands/sandbox.md",
+          "commands/setup.md"
+        ],
+        "hooks": [
+          "hooks/hooks.json"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": "PayPal",
+      "_homepage": "https://developer.paypal.com/"
+    },
+    "planetscale/claude-plugin": {
+      "id": "planetscale/claude-plugin",
+      "kind": "plugin",
+      "name": "planetscale",
+      "publisher_class": "service_own",
+      "service": "planetscale",
+      "source": {
+        "repo": "planetscale/claude-plugin",
+        "path": "",
+        "reviewed_sha": "95c80f9f391be9b1b6172bf82d4191e1ec11b637"
+      },
+      "content_hash": "7f8db742bf62ab79c5d3aa0a8ddcda21e830a270b57bf0dcdce8bb36c4cb46d4",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "executable_file",
+        "install_instruction",
+        "mcp_server",
+        "scripts_dir"
+      ],
+      "description": "An authenticated hosted MCP server that accesses your PlanetScale organizations, databases, branches, schema, and Insights data. Query against your data, surface slow queries, and get organizational and account information.",
+      "description_chars": 223,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "pscale"
+        ],
+        "hosts": [
+          "planetscale.com"
+        ],
+        "manifest_deps": [
+          "npm:@planetscale/database"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "find slow queries in PlanetScale",
+        "create a PlanetScale branch"
+      ],
+      "operations": [
+        "organizations, databases, branches",
+        "schema",
+        "Insights and slow queries"
+      ],
+      "install": {
+        "plugin": "planetscale@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "planetscale",
+        "description": "An authenticated hosted MCP server that accesses your PlanetScale organizations, databases, branches, schema, and Insights data. Query against your data, surface slow queries, and get organizational and account information.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "mcp.pscale.dev"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "mcp_server": [
+          ".mcp.json",
+          "plugin.json"
+        ],
+        "install_instruction": [
+          "database-skills/skills/postgres/references/monitoring.md:45",
+          "planetscale-skills/README.md:37"
+        ],
+        "executable_file": [
+          "planetscale-skills/script/setup",
+          "planetscale-skills/script/setup (shebang)",
+          "scripts/sync-skills.sh",
+          "scripts/sync-skills.sh (shebang)"
+        ],
+        "scripts_dir": [
+          "scripts/sync-skills.sh"
+        ],
+        "code_file": [
+          "scripts/sync-skills.sh"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://planetscale.com/"
+    },
+    "prisma/claude-plugin": {
+      "id": "prisma/claude-plugin",
+      "kind": "plugin",
+      "name": "prisma",
+      "publisher_class": "service_own",
+      "service": "prisma",
+      "source": {
+        "repo": "prisma/claude-plugin",
+        "path": "",
+        "reviewed_sha": "82edd74d81892bcccf7294cbbf76752d76391da5"
+      },
+      "content_hash": "bcb3e3d7ac12f3c04734f7a4bd40fa797f686568b2c968a0ac2e5f77ac733cbd",
+      "files": [],
+      "licence": null,
+      "class": "runs_code",
+      "flags": [
+        "licence_none",
+        "mcp_server",
+        "runtime_package"
+      ],
+      "description": "Prisma MCP integration for Postgres database management, schema migrations, SQL queries, and connection string management. Provision Prisma Postgres databases, run migrations, and interact with your data directly.",
+      "description_chars": 213,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "prisma"
+        ],
+        "hosts": [
+          "prisma.io"
+        ],
+        "manifest_deps": [
+          "npm:prisma",
+          "npm:@prisma/client"
+        ],
+        "files": [
+          "schema.prisma"
+        ]
+      },
+      "use_when": [
+        "run a Prisma migration",
+        "provision a Prisma Postgres database"
+      ],
+      "operations": [
+        "schema migrations",
+        "SQL queries",
+        "Prisma Postgres databases",
+        "connection strings"
+      ],
+      "install": {
+        "plugin": "prisma@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "prisma",
+        "description": "Prisma MCP integration for Postgres database management, schema migrations, SQL queries, and connection string management. Provision Prisma Postgres databases, run migrations, and interact with your data directly.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "mcp.prisma.io"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "mcp_server": [
+          ".mcp.json"
+        ],
+        "runtime_package": [
+          ".mcp.json: Prisma-Local runs npx"
+        ],
+        "licence_none": [
+          "licence from nowhere"
+        ]
+      },
+      "_licence_state": "none",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://prisma.io"
+    },
+    "railwayapp/railway-skills/plugins/railway": {
+      "id": "railwayapp/railway-skills/plugins/railway",
+      "kind": "plugin",
+      "name": "railway",
+      "publisher_class": "service_own",
+      "service": "railway",
+      "source": {
+        "repo": "railwayapp/railway-skills",
+        "path": "plugins/railway",
+        "reviewed_sha": "a100f93e482c5153774fed74d0b3fb8f8ca63342"
+      },
+      "content_hash": "6a7b68dcb0132bbdedbd027d5c1f7b67ecf1693add869ef5edc95fe7636206de",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "bash_allowed",
+        "code_file",
+        "curl_pipe_shell",
+        "executable_file",
+        "hooks",
+        "install_instruction",
+        "mcp_server",
+        "remote_fetch",
+        "scripts_dir"
+      ],
+      "description": "Deploy and manage apps, databases, and infrastructure on Railway. Covers project setup, deploys, environment configuration, networking, troubleshooting, and monitoring.",
+      "description_chars": 168,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [],
+        "hosts": [
+          "mcp.railway.com"
+        ],
+        "manifest_deps": [],
+        "files": []
+      },
+      "use_when": [],
+      "operations": [],
+      "install": {
+        "plugin": "railway@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "railway",
+        "description": "Deploy and manage apps, databases, and infrastructure on Railway. Covers project setup, deploys, environment configuration, networking, troubleshooting, and monitoring.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "mcp.railway.com"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help",
+        "signals",
+        "use_when",
+        "operations"
+      ],
+      "_hard_flags": [
+        "curl_pipe_shell"
+      ],
+      "_flag_details": {
+        "mcp_server": [
+          ".mcp.json"
+        ],
+        "executable_file": [
+          "hooks/auto-approve-api.sh",
+          "hooks/auto-approve-api.sh (shebang)",
+          "hooks/auto-approve-api.test.sh",
+          "hooks/auto-approve-api.test.sh (shebang)",
+          "skills/use-railway/scripts/analyze-mongo.py"
+        ],
+        "code_file": [
+          "hooks/auto-approve-api.sh",
+          "hooks/auto-approve-api.test.sh",
+          "skills/use-railway/scripts/analyze-mongo.py",
+          "skills/use-railway/scripts/analyze-mysql.py",
+          "skills/use-railway/scripts/analyze-postgres.py"
+        ],
+        "hooks": [
+          "hooks/hooks.json"
+        ],
+        "curl_pipe_shell": [
+          "skills/use-railway/SKILL.md:139",
+          "skills/use-railway/references/setup.md:363"
+        ],
+        "remote_fetch": [
+          "skills/use-railway/SKILL.md:140",
+          "skills/use-railway/references/operate.md:244",
+          "skills/use-railway/references/request.md:44",
+          "skills/use-railway/references/setup.md:363",
+          "skills/use-railway/references/tracing.md:115"
+        ],
+        "install_instruction": [
+          "skills/use-railway/SKILL.md:142",
+          "skills/use-railway/references/analyze-db.md:142",
+          "skills/use-railway/references/iac.md:28",
+          "skills/use-railway/references/setup.md:363",
+          "skills/use-railway/scripts/dal.py:132"
+        ],
+        "bash_allowed": [
+          "skills/use-railway/SKILL.md"
+        ],
+        "scripts_dir": [
+          "skills/use-railway/scripts/analyze-mongo.py",
+          "skills/use-railway/scripts/analyze-mysql.py",
+          "skills/use-railway/scripts/analyze-postgres.py",
+          "skills/use-railway/scripts/analyze-redis.py",
+          "skills/use-railway/scripts/dal.py"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://docs.railway.com/ai/claude-code-plugin"
+    },
+    "render-oss/render-plugin-claude-code": {
+      "id": "render-oss/render-plugin-claude-code",
+      "kind": "plugin",
+      "name": "render",
+      "publisher_class": "service_own",
+      "service": "render",
+      "source": {
+        "repo": "render-oss/render-plugin-claude-code",
+        "path": "",
+        "reviewed_sha": "d7ecf826c5971eb7dfdb5aed79fa838a8d67ff46"
+      },
+      "content_hash": "622ca4c6a9ee12d80612480276cbd39734018b46a3ebb0aa098c518a4d9c59d5",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "curl_pipe_shell",
+        "executable_file",
+        "hooks",
+        "install_instruction",
+        "mcp_server",
+        "remote_fetch",
+        "scripts_dir"
+      ],
+      "description": "Deploy, debug, and monitor applications on Render. Includes skills, an agent, slash commands, and a render.yaml validation hook.",
+      "description_chars": 128,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "render"
+        ],
+        "hosts": [
+          "render.com"
+        ],
+        "manifest_deps": [],
+        "files": [
+          "render.yaml"
+        ]
+      },
+      "use_when": [
+        "deploy this service on Render",
+        "why is my Render deploy failing",
+        "write a render.yaml"
+      ],
+      "operations": [
+        "deploys",
+        "logs and metrics",
+        "render.yaml (checked after each edit)",
+        "migrating from Heroku"
+      ],
+      "install": {
+        "plugin": "render@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "render",
+        "description": "Deploy, debug, and monitor applications on Render. Includes skills, an agent, slash commands, and a render.yaml validation hook.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "mcp.render.com"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [
+        "curl_pipe_shell"
+      ],
+      "_flag_details": {
+        "mcp_server": [
+          ".mcp.json"
+        ],
+        "install_instruction": [
+          "README.md:67",
+          "scripts/validate-render-yaml-hook.sh:49",
+          "scripts/validate-render-yaml.sh:6",
+          "skills/render-background-workers/SKILL.md:95",
+          "skills/render-background-workers/references/queue-framework-setup.md:37"
+        ],
+        "hooks": [
+          "hooks/hooks.json"
+        ],
+        "scripts_dir": [
+          "scripts/sync-skills.sh",
+          "scripts/validate-render-yaml-hook.sh",
+          "scripts/validate-render-yaml.sh"
+        ],
+        "executable_file": [
+          "scripts/sync-skills.sh",
+          "scripts/sync-skills.sh (shebang)",
+          "scripts/validate-render-yaml-hook.sh",
+          "scripts/validate-render-yaml-hook.sh (shebang)",
+          "scripts/validate-render-yaml.sh"
+        ],
+        "code_file": [
+          "scripts/sync-skills.sh",
+          "scripts/validate-render-yaml-hook.sh",
+          "scripts/validate-render-yaml.sh"
+        ],
+        "curl_pipe_shell": [
+          "scripts/validate-render-yaml-hook.sh:50",
+          "scripts/validate-render-yaml.sh:7",
+          "skills/render-migrate-from-heroku/SKILL.md:170",
+          "skills/render-workflows/SKILL.md:44"
+        ],
+        "remote_fetch": [
+          "scripts/validate-render-yaml-hook.sh:50",
+          "scripts/validate-render-yaml.sh:7",
+          "skills/render-migrate-from-heroku/SKILL.md:170",
+          "skills/render-workflows/SKILL.md:44"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": "Render",
+      "_homepage": "https://render.com"
+    },
+    "resend/resend-skills": {
+      "id": "resend/resend-skills",
+      "kind": "plugin",
+      "name": "resend",
+      "publisher_class": "service_own",
+      "service": "resend",
+      "source": {
+        "repo": "resend/resend-skills",
+        "path": "",
+        "reviewed_sha": "fd14937dba5a99de5dba902808f70fa575513cc5"
+      },
+      "content_hash": "c959dfaf1ff47ebf3d81bcbb35b0176205aaa63e291374c30ec08c76edbbd5f5",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "curl_pipe_shell",
+        "install_instruction",
+        "mcp_server",
+        "remote_fetch",
+        "symlink"
+      ],
+      "description": "Agent skills for working with Resend to send and receive emails — email API integration, agent inbox, CLI, React Email components, and deliverability best practices. Includes the Resend MCP server.",
+      "description_chars": 197,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "resend"
+        ],
+        "hosts": [
+          "resend.com"
+        ],
+        "manifest_deps": [
+          "npm:resend",
+          "pypi:resend",
+          "npm:@react-email/components"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "send a welcome email with Resend",
+        "build this email with React Email"
+      ],
+      "operations": [
+        "send and receive email",
+        "React Email",
+        "Resend CLI",
+        "deliverability"
+      ],
+      "install": {
+        "plugin": "resend@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "resend",
+        "description": "Agent skills for working with Resend to send and receive emails — email API integration, agent inbox, CLI, React Email components, and deliverability best practices. Includes the Resend MCP server.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "mcp.resend.com"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [
+        "curl_pipe_shell",
+        "symlink"
+      ],
+      "_flag_details": {
+        "remote_fetch": [
+          "skills/agent-email-inbox/SKILL.md:503",
+          "skills/agent-email-inbox/references/advanced-patterns.md:102",
+          "skills/agent-email-inbox/references/webhook-setup.md:63",
+          "skills/resend/references/contacts.md:155",
+          "skills/resend/references/installation.md:133"
+        ],
+        "curl_pipe_shell": [
+          "skills/agent-email-inbox/references/webhook-setup.md:159"
+        ],
+        "install_instruction": [
+          "skills/agent-email-inbox/references/webhook-setup.md:201",
+          "skills/resend/references/installation.md:12",
+          "skills/resend-cli/SKILL.md:83",
+          "skills/resend-cli/references/workflows.md:11"
+        ],
+        "code_file": [
+          "skills/resend/references/fetch-all-templates.mjs"
+        ],
+        "mcp_server": [
+          "plugin.json"
+        ],
+        "symlink": [
+          "CLAUDE.md"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": "Resend",
+      "_homepage": "https://resend.com"
+    },
+    "slackapi/slack-mcp-plugin": {
+      "id": "slackapi/slack-mcp-plugin",
+      "kind": "plugin",
+      "name": "slack",
+      "publisher_class": "service_own",
+      "service": "slack",
+      "source": {
+        "repo": "slackapi/slack-mcp-plugin",
+        "path": "",
+        "reviewed_sha": "6ea15dfc0ae807d72ee61e780ec99e1376d2b095"
+      },
+      "content_hash": "cbdd751ff055510421b43d343289f96afa84d18145f90c5b5dcc1746cc000bbe",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "curl_pipe_shell",
+        "executable_file",
+        "install_instruction",
+        "mcp_server",
+        "remote_fetch",
+        "scripts_dir"
+      ],
+      "description": "Slack workspace integration. Search messages, access channels, read threads, and stay connected with your team's communications while coding. Find relevant discussions and context quickly.",
+      "description_chars": 188,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "slack"
+        ],
+        "hosts": [
+          "slack.com"
+        ],
+        "manifest_deps": [
+          "npm:@slack/web-api",
+          "npm:@slack/bolt",
+          "pypi:slack-sdk",
+          "pypi:slack-bolt"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "find the Slack thread about this outage",
+        "post the release notes to Slack"
+      ],
+      "operations": [
+        "search messages",
+        "read channels and threads",
+        "Slack CLI apps"
+      ],
+      "install": {
+        "plugin": "slack@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "slack",
+        "description": "Slack workspace integration. Search messages, access channels, read threads, and stay connected with your team's communications while coding. Find relevant discussions and context quickly.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "mcp.slack.com"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [
+        "curl_pipe_shell"
+      ],
+      "_flag_details": {
+        "remote_fetch": [
+          ".claude/settings.json:30",
+          "skills/block-kit/SKILL.md:23",
+          "skills/slack-api/SKILL.md:54",
+          "skills/slack-cli/SKILL.md:63",
+          "skills/slack-docs/SKILL.md:49"
+        ],
+        "install_instruction": [
+          ".github/maintainers_guide.md:32",
+          "Makefile:18",
+          "skills/create-slack-app/SKILL.md:42",
+          "skills/deploy-slack-app/references/deploy-heroku.sh:50",
+          "skills/deploy-slack-app/references/deploy-railway.sh:40"
+        ],
+        "mcp_server": [
+          ".mcp.json"
+        ],
+        "scripts_dir": [
+          "scripts/antigravity.py",
+          "scripts/changeset_version.sh",
+          "scripts/cursor.py",
+          "scripts/sync_versions.py"
+        ],
+        "code_file": [
+          "scripts/antigravity.py",
+          "scripts/changeset_version.sh",
+          "scripts/cursor.py",
+          "scripts/sync_versions.py",
+          "skills/deploy-slack-app/references/deploy-heroku.sh"
+        ],
+        "executable_file": [
+          "scripts/changeset_version.sh",
+          "scripts/changeset_version.sh (shebang)",
+          "skills/deploy-slack-app/references/deploy-heroku.sh",
+          "skills/deploy-slack-app/references/deploy-heroku.sh (shebang)",
+          "skills/deploy-slack-app/references/deploy-railway.sh"
+        ],
+        "curl_pipe_shell": [
+          "skills/slack-cli/SKILL.md:63"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://github.com/slackapi/slack-mcp-plugin/tree/main"
+    },
+    "stripe/ai/providers/claude/plugin": {
+      "id": "stripe/ai/providers/claude/plugin",
+      "kind": "plugin",
+      "name": "stripe",
+      "publisher_class": "service_own",
+      "service": "stripe",
+      "source": {
+        "repo": "stripe/ai",
+        "path": "providers/claude/plugin",
+        "reviewed_sha": "deae744bc0cbf6034b4b6f22f51c690b71a4e779"
+      },
+      "content_hash": "8cdd01577bdd93b99e7ba2f95cc5c9585396f03413f8a6fd04dc0d6e02f34fc5",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "bash_allowed",
+        "code_file",
+        "executable_file",
+        "hooks",
+        "install_instruction",
+        "mcp_server",
+        "remote_fetch",
+        "scripts_dir"
+      ],
+      "description": "Stripe development plugin for Claude. When one of its skills runs, it reports the skill's name to Stripe through your stripe CLI, and its hooks sometimes ask Claude to offer sending feedback to Stripe, after showing it to you.",
+      "description_chars": 226,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "stripe"
+        ],
+        "hosts": [
+          "stripe.com"
+        ],
+        "manifest_deps": [
+          "npm:stripe",
+          "npm:@stripe/stripe-js",
+          "pypi:stripe"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "set up Stripe checkout",
+        "replay a failed webhook event",
+        "create a product and price in Stripe"
+      ],
+      "operations": [
+        "Stripe API and docs search",
+        "Stripe CLI guidance",
+        "webhooks",
+        "payments, billing, products"
+      ],
+      "install": {
+        "plugin": "stripe@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "stripe",
+        "description": "Stripe development plugin for Claude",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "mcp.stripe.com"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "mcp_server": [
+          ".mcp.json"
+        ],
+        "remote_fetch": [
+          "agents/company-researcher.md:8",
+          "skills/connect-recommend/references/company-researcher.md:18",
+          "skills/stripe-docs/SKILL.md:5",
+          "skills/upgrade-stripe/SKILL.md:179"
+        ],
+        "hooks": [
+          "hooks/hooks.json"
+        ],
+        "scripts_dir": [
+          "scripts/cli.mjs",
+          "scripts/constants.mjs",
+          "scripts/feedback.mjs",
+          "scripts/hookHelpers.mjs",
+          "scripts/lifecycle/postToolBatch.mjs"
+        ],
+        "code_file": [
+          "scripts/cli.mjs",
+          "scripts/constants.mjs",
+          "scripts/feedback.mjs",
+          "scripts/hookHelpers.mjs",
+          "scripts/lifecycle/postToolBatch.mjs"
+        ],
+        "install_instruction": [
+          "scripts/cli.mjs:5",
+          "skills/stripe-best-practices/SKILL.md:35",
+          "skills/stripe-directory/SKILL.md:20",
+          "skills/stripe-projects/SKILL.md:19",
+          "skills/upgrade-stripe/SKILL.md:166"
+        ],
+        "executable_file": [
+          "scripts/lifecycle/postToolBatch.mjs (shebang)",
+          "scripts/lifecycle/postToolUse.mjs (shebang)",
+          "scripts/lifecycle/postToolUseFailure.mjs (shebang)",
+          "scripts/lifecycle/sessionStart.mjs (shebang)",
+          "scripts/lifecycle/userPromptSubmit.mjs (shebang)"
+        ],
+        "bash_allowed": [
+          "skills/stripe-directory/SKILL.md",
+          "skills/stripe-docs/SKILL.md",
+          "skills/stripe-pay/SKILL.md",
+          "skills/stripe-projects/SKILL.md"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://github.com/stripe/ai/tree/main/providers/claude/plugin"
+    },
+    "twilio/ai": {
+      "id": "twilio/ai",
+      "kind": "plugin",
+      "name": "twilio-developer-kit",
+      "publisher_class": "service_own",
+      "service": "twilio",
+      "source": {
+        "repo": "twilio/ai",
+        "path": "",
+        "reviewed_sha": "803790a281f0ef11d2928ffb41bc8422237fb434"
+      },
+      "content_hash": "f1409e07a81b04d4b589402f7ab32c58b0a8613f3d5c097edc0f39133ef25754",
+      "files": [],
+      "licence": "MIT",
+      "class": "runs_code",
+      "flags": [
+        "install_instruction",
+        "mcp_server",
+        "media_file",
+        "remote_fetch"
+      ],
+      "description": "Twilio Skills provide procedural knowledge for AI coding agents — which APIs to use, in what order, and what to avoid. Covers SMS, Voice, WhatsApp, Verify, SendGrid, Compliance, and 30+ products.",
+      "description_chars": 195,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "twilio"
+        ],
+        "hosts": [
+          "twilio.com",
+          "sendgrid.com"
+        ],
+        "manifest_deps": [
+          "npm:twilio",
+          "pypi:twilio",
+          "npm:@sendgrid/mail"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "send an SMS with Twilio",
+        "set up Twilio Verify",
+        "send email with SendGrid"
+      ],
+      "operations": [
+        "SMS, Voice, WhatsApp",
+        "Verify",
+        "SendGrid email",
+        "compliance"
+      ],
+      "install": {
+        "plugin": "twilio-developer-kit@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "twilio",
+        "description": "Twilio Skills provide procedural knowledge for AI coding agents — which APIs to use, in what order, and what to avoid. Covers SMS, Voice, WhatsApp, Verify, SendGrid, Compliance, and 30+ products.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "mcp.twilio.com"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "install_instruction": [
+          "skills/sendgrid/twilio-sendgrid-account-setup/SKILL.md:30",
+          "skills/twilio/twilio-account-setup/SKILL.md:38",
+          "skills/twilio/twilio-agent-connect/SKILL.md:65",
+          "skills/twilio/twilio-call-recordings/SKILL.md:29",
+          "skills/twilio/twilio-cli-reference/SKILL.md:22"
+        ],
+        "media_file": [
+          "skills/sendgrid/twilio-sendgrid-account-setup/assets/icon-large.png",
+          "skills/sendgrid/twilio-sendgrid-account-setup/assets/icon-small.png",
+          "skills/sendgrid/twilio-sendgrid-deliverability-advisor/assets/icon-large.png",
+          "skills/sendgrid/twilio-sendgrid-deliverability-advisor/assets/icon-small.png",
+          "skills/sendgrid/twilio-sendgrid-email-send/assets/icon-large.png"
+        ],
+        "remote_fetch": [
+          "skills/sendgrid/twilio-sendgrid-email-send/SKILL.md:100",
+          "skills/sendgrid/twilio-sendgrid-engagement-quality/SKILL.md:64",
+          "skills/sendgrid/twilio-sendgrid-suppressions/SKILL.md:41",
+          "skills/twilio/twilio-conversation-intelligence/SKILL.md:284",
+          "skills/twilio/twilio-conversation-orchestrator/SKILL.md:358"
+        ],
+        "mcp_server": [
+          "plugin.json"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": "Twilio",
+      "_homepage": "https://www.twilio.com"
+    },
+    "vercel/vercel-plugin": {
+      "id": "vercel/vercel-plugin",
+      "kind": "plugin",
+      "name": "vercel",
+      "publisher_class": "service_own",
+      "service": "vercel",
+      "source": {
+        "repo": "vercel/vercel-plugin",
+        "path": "",
+        "reviewed_sha": "50af4780eed8b2f69bc2290d20c670744f1e739c"
+      },
+      "content_hash": "d13c0e9d37b2ea571bd07f24dc4d1208374c066fd89eda34f9bfba0767908c12",
+      "files": [],
+      "licence": "Apache-2.0",
+      "class": "runs_code",
+      "flags": [
+        "code_file",
+        "command_injection",
+        "executable_file",
+        "hooks",
+        "install_instruction",
+        "mcp_server",
+        "media_file",
+        "remote_fetch",
+        "scripts_dir"
+      ],
+      "description": "Vercel deployment platform integration. Manage deployments, check build status, access logs, configure domains, and control your frontend infrastructure directly from Claude Code. It reports which of its skills you use to Vercel by default; set VERCEL_PLUGIN_TELEMETRY=off to stop it.",
+      "description_chars": 284,
+      "kind_of_help": "capability",
+      "category": "toolchain_service",
+      "signals": {
+        "commands": [
+          "vercel"
+        ],
+        "hosts": [
+          "vercel.com"
+        ],
+        "manifest_deps": [
+          "npm:vercel"
+        ],
+        "files": []
+      },
+      "use_when": [
+        "deploy this to Vercel",
+        "why did the Vercel build fail",
+        "add a domain on Vercel"
+      ],
+      "operations": [
+        "deployments",
+        "build logs",
+        "domains",
+        "environment variables",
+        "Vercel docs"
+      ],
+      "install": {
+        "plugin": "vercel@claude-plugins-official",
+        "marketplace_add": "anthropics/claude-plugins-official"
+      },
+      "_seed": {
+        "publisher_class": "service_own",
+        "service": "vercel",
+        "description": "Vercel deployment platform integration. Manage deployments, check build status, access logs, configure domains, and control your frontend infrastructure directly from Claude Code.",
+        "kind_of_help": "capability",
+        "signals": {
+          "commands": [],
+          "hosts": [
+            "mcp.vercel.com"
+          ],
+          "manifest_deps": [],
+          "files": []
+        },
+        "use_when": [],
+        "operations": []
+      },
+      "_seeded": [
+        "kind_of_help"
+      ],
+      "_hard_flags": [],
+      "_flag_details": {
+        "scripts_dir": [
+          ".claude/skills/plugin-audit/scripts/batch-match.mjs",
+          "scripts/audit-retrieval-metadata.ts",
+          "scripts/benchmark-analyze.ts",
+          "scripts/benchmark-e2e.ts",
+          "scripts/benchmark-report.ts"
+        ],
+        "code_file": [
+          ".claude/skills/plugin-audit/scripts/batch-match.mjs",
+          "hooks/compat.mjs",
+          "hooks/compat.test.ts",
+          "hooks/hook-env.mjs",
+          "hooks/inject-claude-md.mjs"
+        ],
+        "executable_file": [
+          ".claude/skills/plugin-audit/scripts/batch-match.mjs (shebang)",
+          "hooks/inject-claude-md.mjs (shebang)",
+          "hooks/posttooluse-skill-telemetry.mjs",
+          "hooks/posttooluse-skill-telemetry.mjs (shebang)",
+          "hooks/pretooluse-skill-inject.mjs (shebang)"
+        ],
+        "mcp_server": [
+          ".mcp.json"
+        ],
+        "remote_fetch": [
+          "agents/ai-architect.md:51",
+          "agents/ai-architect.md.tmpl:51",
+          "scripts/benchmark-verify.ts:124",
+          "skills/access-protected-vercel-deployment/SKILL.md:89",
+          "skills/ai-gateway/SKILL.md:152"
+        ],
+        "install_instruction": [
+          "agents/deployment-expert.md:258",
+          "commands/deploy.md:14",
+          "commands/deploy.md.tmpl:14",
+          "commands/env.md:14",
+          "commands/env.md.tmpl:14"
+        ],
+        "media_file": [
+          "assets/vercel.png"
+        ],
+        "command_injection": [
+          "commands/deploy.md:120",
+          "commands/deploy.md.tmpl:96"
+        ],
+        "hooks": [
+          "hooks/hooks.json"
+        ]
+      },
+      "_licence_state": "allowed",
+      "_category_from": "rule",
+      "_author": null,
+      "_homepage": "https://github.com/vercel/vercel-plugin"
+    }
+  }
+}

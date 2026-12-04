@@ -281,6 +281,27 @@ def cmd_opportunities(conn, a) -> None:
             print(f"{'':>6}fix    {o['fix']} · {where_of(conn, o)}")
             for m in json.loads(o["also"]) if o["also"] else []:
                 print(f"{'':>6}also   {m['key']} · {one_line(m['summary'], 200)}")
+            for c in candidates_of(conn, o):
+                print(f"{'':>6}public {c}")
+
+
+def candidates_of(conn, o) -> list[str]:
+    """A public_skill row's public skills, best first: name, kind, whether it runs code, room in your listing."""
+    if o["fix_type"] != "public_skill":
+        return []
+    import catalog
+    entries = catalog.by_id(catalog.load(conn))
+    out = []
+    for c in conn.execute("SELECT * FROM opportunity_candidate WHERE opportunity_key = ? ORDER BY rank",
+                          (o["opportunity_key"],)):
+        e = entries.get(c["entry_id"])
+        if not e:
+            continue  # gone from the catalog since the rows were built
+        runs_code = "runs code" if c["class"] == "runs_code" else "text only"
+        tight = " · your skill listing is nearly full: add it name-only" if c["room"] == "tight" else ""
+        out.append(f"{c['rank']}. {catalog.label(e)} [{c['entry_id']}] · {catalog.publisher(e)} · {runs_code}"
+                   f" · matched {', '.join(v for vs in json.loads(c['matched_on']).values() for v in vs)}{tight}")
+    return out
 
 
 def repos_of(conn, o) -> list[str]:
@@ -323,6 +344,8 @@ def cmd_opportunity(conn, a) -> None:
         print(f"  workflow   {o['workflow_key']}")
     for m in json.loads(o["also"]) if o["also"] else []:
         print(f"  also       {m['key']} · {m['summary']}  (same runs, same cause: merged into this row)")
+    for c in candidates_of(conn, o):
+        print(f"  public     {c}")
     print(f"  evidence   {o['runs']} runs in {o['sessions']} sessions on {o['days']} days · {o['occurrences']} times · "
           f"{local(o['first_ts'], '%Y-%m-%d')} to {local(o['last_ts'], '%Y-%m-%d')}")
     print(f"  rules      {'all met' if o['qualifies'] else 'not met: ' + reasons(o['unmet'])}")

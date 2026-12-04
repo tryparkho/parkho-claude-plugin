@@ -2,6 +2,11 @@
 
 Scope comes from the opportunity: `repo` means one repository (write inside it), more than one repository means the user's own folder (`~/.claude/`). Paths below are for a repository; the user-level path is in brackets.
 
+## Use what you have
+- Goes in: the repository's `CLAUDE.md` [`~/.claude/CLAUDE.md`], like any CLAUDE.md line.
+- One line naming the skill, agent or tool the user already has and when to use it, in the words of the runs: "For questions about the Claude API, load the claude-api skill first."
+- Fits: `use_what_you_have` rows. Something the user has covers the need, and Claude did the work by hand without it.
+
 ## CLAUDE.md line
 - Goes in: the repository's `CLAUDE.md` (or the nearest `CLAUDE.md` / `AGENTS.md` already there) [`~/.claude/CLAUDE.md`].
 - One or two lines, a fact or a rule the runs show Claude lacked: where things are, which command to run, what to never do. Put it under the heading it belongs to.
@@ -45,3 +50,16 @@ Scope comes from the opportunity: `repo` means one repository (write inside it),
 - Prefer an official server for the host the runs reached (the service's own, or one listed in the MCP registry).
 - Fits: Claude worked around a missing connection to the same outside service again and again (curl or another HTTP client, a WebFetch that failed, text from the same app pasted in).
 - Not when `mcp_servers` lists a server or connector for that service, set up now or seen in the user's sessions: then a CLAUDE.md line telling Claude to use it is the fix. Not for a service Claude already reaches through its own signed-in command-line tool (`gh` for GitHub).
+
+## Public skill
+- Comes from: the reviewed catalog that ships with Parkho, and only the entries the row's `public` lines name (`public_skill` shows one). Publishers are Anthropic, the service itself, or (text only) a plugin listed in Anthropic's marketplace.
+- **A plugin**: Parkho never edits settings to install one. Show the commands, and the user runs them: `/plugin marketplace add <marketplace>` (when that marketplace is not added yet), then `/plugin install <name@marketplace>`. Record `decide applied` with `target` the plugin.
+- **An MCP server** (an entry from the MCP Registry): follow the MCP server section above, with the server's registry name.
+- **A text-only skill**: after Apply, `public_install` copies its reviewed files byte for byte, with its licence, into `~/.claude/skills/<name>/` and records where they came from. It never overwrites a folder.
+- **Adapted**: when the user wants it changed for their requests, copy it with `public_install`, then edit the copy. Keep the licence file and every notice; for Apache-2.0, add a line saying the file was changed.
+- **Room in the skill listing**: when the `public` line says the listing is nearly full, add `"<name>": "name-only"` under `skillOverrides` in `~/.claude/settings.json` (the user calls it by name, and its description stays out of the listing), or `"user-invocable-only"` when only the user should start it. Pair the Add with an Archive proposal.
+- **Archive** (the pair to an Add, or an `unused_public_skill` row): for a skill in the user's own folder, move its folder to `~/.claude/parkho-archive/<name>`, which Claude Code does not load (restore by moving it back). For a plugin's skill, set it to `"off"` under `skillOverrides`. For a whole plugin, the user runs `/plugin disable <name@marketplace>`.
+- **Re-test after a model change** (`model_changed` rows): run `test_plan` / `test_start` with `kinds` `["no_skill"]`. If the agent managed without it, propose an Archive; if it struggled, the skill stays (`decide dismissed`).
+- **Update** (`public_update` rows): show what changed between the user's copy (`skill`) and the reviewed version (`public_skill`), then `public_install` with `replace`. When the user changed their copy, ask which version to keep.
+- Fits: `public_tool_by_hand` rows. Claude worked with a public tool or service by hand (its CLI, its docs, its files) and a reviewed public skill covers it.
+- Never: install anything the catalog does not list, use `npx skills`, or raise the skill listing budget.

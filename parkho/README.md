@@ -1,6 +1,6 @@
 # Parkho
 
-Finds the work you repeat and the places Claude struggles in your own Claude Code history, and applies the cheapest fix: a CLAUDE.md line, a permission rule, a script, a hook, a slash command, a subagent, a skill or an MCP server. Everything stays on your computer.
+Finds the work you repeat and the places Claude struggles in your own Claude Code history, and applies the cheapest fix: a CLAUDE.md line, a permission rule, a script, a hook, a slash command, a subagent, a skill or an MCP server. When Claude keeps doing a public tool's work by hand, it suggests a reviewed public skill, or the one you already have. Parkho never sends your data: everything stays on your computer.
 
 ## Install
 
@@ -18,7 +18,7 @@ claude plugin marketplace add tryparkho/parkho-claude-plugin
 claude plugin install parkho@parkho
 ```
 
-Then start a new session: its first start builds your store, and the two commands appear as `/parkho:check-opportunities` and `/parkho:apply-fix`.
+Then start a new session: its first start builds your store, and the three commands appear as `/parkho:check-opportunities`, `/parkho:apply-fix` and `/parkho:settings`.
 
 To update: `/plugin marketplace update parkho`, then start a new session.
 
@@ -27,7 +27,22 @@ To update: `/plugin marketplace update parkho`, then start a new session.
 | Command | What it does |
 |---|---|
 | `/parkho:check-opportunities` | Reads what is new in your history, then lists what is worth fixing, numbered, each with how often it happened and its cheapest fix, as code found them. Changes no file. Whether your setup already covers one, or conflicts with it, `apply-fix` checks for the one you pick. |
-| `/parkho:apply-fix <number>` | Drafts the fix for one opportunity from your own past sessions, shows it with the exact change, and applies it only after you choose **Apply**. **Dismiss** hides it for now; **Never** stops it for good. |
+| `/parkho:apply-fix <number>` | Drafts the fix for one opportunity from your own past sessions, shows it with the exact change, and applies it only after you choose **Apply**. **Dismiss** hides it for now; **Never** stops it for good. For a public skill it can first test it on one of your past requests (see below). |
+| `/parkho:settings` | Shows and changes Parkho's two settings: internet access for the catalog download (off until you turn it on) and the weekly limit on test sessions (unset until you choose one). |
+
+## Public skills
+
+A public skill is a skill, plugin or MCP server someone else wrote and published. Parkho suggests one only when your own history shows the need: Claude ran a public tool's commands, read its docs or worked on its files by hand in several runs. It suggests only entries from the catalog that ships with Parkho, which lists skills from credible sources (Anthropic and each tool's own makers), each reviewed at a fixed version.
+
+- **Use what you have.** When a skill, agent or MCP server you already have covers the need and Claude did the work without it, the fix is a CLAUDE.md line saying when to use it, not something new.
+- **Text-only skills** are copied, after you choose **Apply**, byte for byte with their licence into `~/.claude/skills/<name>/`. Parkho records where each came from and never overwrites a folder.
+- **Plugins and skills that run code** are installed by you: Parkho shows the `/plugin marketplace add` and `/plugin install` commands. It never edits settings to install one, and never uses `npx skills`.
+- **Tests.** Before suggesting a text-only skill, Parkho can replay one of your past requests: once to see whether Claude loads the skill on its own, once without it to see whether Claude even needs it. Each test runs Claude Code itself (`claude -p`) in a throwaway copy of the repository, like a session you start, so it uses your Claude Code plan. It runs only after you choose **Run the test**, within the weekly limit you set, with pushes, deploys and edits outside the copy denied. Test sessions never show up as your own work.
+- **Room.** Claude Code gives skill descriptions a fixed share of the context. When yours is nearly full, a new public skill goes in name-only, paired with an **Archive** of one you have not used.
+- **After you add one**, Parkho watches whether it is used. Unused for 30 days, it proposes an Archive (moved to `~/.claude/parkho-archive/`, restorable). When your model changes, it suggests testing again; when the catalog has a newer reviewed version, it shows what changed.
+- **Never** on a public skill stops it being suggested anywhere. A skill you removed is not suggested again.
+
+Managed settings from your organisation (`strictKnownMarketplaces`, `blockedMarketplaces`, `strictPluginOnlyCustomization`) are respected: a blocked source is never suggested.
 
 ## What happens after you install
 
@@ -44,7 +59,14 @@ After you update Parkho, start new sessions. A session that was open keeps runni
 
 - The store: `~/.claude/plugins/data/parkho-<marketplace>/store/` (`index.sqlite`, `evidence.sqlite`). It is deleted when you uninstall the plugin, unless you uninstall with `--keep-data`.
 - The digest log: `~/Library/Logs/parkho-digest.log` on macOS, otherwise `digest.log` in the store folder.
-- Transcripts are read from `~/.claude/projects/`. Nothing is sent anywhere: the digest is plain Python with no network access, and secrets found in transcripts are redacted before they are stored.
+- Transcripts are read from `~/.claude/projects/`. Parkho also reads your Claude Code setup (settings, skills, plugins, agents, MCP servers) and, in each repository you worked in, the package names in its manifests (`package.json`, `pyproject.toml`, `requirements.txt`, `Cargo.toml`, `go.mod`, `Package.swift`), to match needs to public skills. Secrets found in transcripts are redacted before they are stored.
+- Public skills you add are copied to `~/.claude/skills/<name>/`; archived ones go to `~/.claude/parkho-archive/`.
+
+## Internet access
+
+Parkho never sends your data. With internet access off (the default), the digest is plain Python with no network access, and Parkho uses the catalog that shipped with it.
+
+Turn it on with `/parkho:settings internet on` to get newer reviewed catalogs between releases. Then, at most once a day, the digest downloads the catalog and its skill files from Parkho's public repository on `raw.githubusercontent.com`: plain downloads with a generic User-Agent, no cookies and no query string. Every file is checked against the catalog's hashes, and anything that fails is left out. The download goes to `~/.claude/plugins/data/parkho-<marketplace>/catalog/`. Nothing about you or your history is uploaded.
 
 Claude Code deletes CLI transcripts after 30 days by default. To give the digest more history, set `"cleanupPeriodDays": 90` in `~/.claude/settings.json`.
 
@@ -55,4 +77,4 @@ Claude Code deletes CLI transcripts after 30 days by default. To give the digest
 
 ## Tools Claude gets
 
-The plugin starts an MCP server, `transcript-store`, that the two commands use. Claude can also use it directly: `opportunities`, `opportunity`, `workflows`, `runs`, `run`, `turn`, `event`, `brief`, `errors`, `find`, `sql` (read-only), and setup tools (`claude_md`, `permissions`, `hooks`, `skills`, `commands`, `agents`, `mcp_servers`, `memory`) that never return secret values. Only `refresh` and `decide` write, and only to the plugin's own store.
+The plugin starts an MCP server, `transcript-store`, that the three commands use. Claude can also use it directly: `opportunities`, `opportunity`, `workflows`, `runs`, `run`, `turn`, `event`, `brief`, `errors`, `find`, `sql` (read-only), and setup tools (`claude_md`, `permissions`, `hooks`, `skills`, `commands`, `agents`, `mcp_servers`, `memory`) that never return secret values, and public skill tools (`public_skill`, `public_install`, `test_plan`, `test_start`, `test_status`, `settings`). `refresh`, `decide`, `settings` and `test_start` write only to the plugin's own store; `public_install` copies a reviewed skill into `~/.claude/skills/`, and the commands call it only after you choose **Apply**.

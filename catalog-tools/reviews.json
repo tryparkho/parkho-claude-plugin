@@ -1,0 +1,343 @@
+{
+  "format": 1,
+  "history": [
+    {
+      "id": "anthropics/skills/skills/docx",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "6e83444ffacecd38b93d1be8381967de84a427f6",
+      "content_hash": "14178e41a478135a42d7c47c9ce7efa48023f53f60e8da6295c5f8a25290e0bf",
+      "entry_hash": "sha256:8c521837941b7dcdaa784d110d14e10f4336361e42388f6f7a6cb69a7b49adde",
+      "accepted_flags": [],
+      "note": null
+    },
+    {
+      "id": "anthropics/skills/skills/pdf",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "6e83444ffacecd38b93d1be8381967de84a427f6",
+      "content_hash": "e7395391ac2391042edeafe61d95a8c551c43cbba18cbad97441852089c81584",
+      "entry_hash": "sha256:bba51a90b522863cc3a7dc935fb2b003dab4492b4b15d193c9a879ec154398a4",
+      "accepted_flags": [],
+      "note": null
+    },
+    {
+      "id": "anthropics/skills/skills/pptx",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "6e83444ffacecd38b93d1be8381967de84a427f6",
+      "content_hash": "a56a33d52eb63a58f913d045fe6cf4b90e41cbe3f0703ba4aa447413ae37c00a",
+      "entry_hash": "sha256:9b4b43f9894e57caebe54748fc12f4eef80f0a837a691b7076a313f5b327116f",
+      "accepted_flags": [],
+      "note": null
+    },
+    {
+      "id": "anthropics/skills/skills/xlsx",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "6e83444ffacecd38b93d1be8381967de84a427f6",
+      "content_hash": "79f109c5af3fe6f0a7e80e23e0b909e1a8f046360500cb5a596242d03e953d9f",
+      "entry_hash": "sha256:b4c0bec79c78e2d4dacba2453e7925cb4c27a6bc3b9558810e749773de8a3d6a",
+      "accepted_flags": [],
+      "note": null
+    },
+    {
+      "id": "PostHog/ai-plugin",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "e0fbf5e742fb4242c4ea509b395b2e343642f0b7",
+      "content_hash": "faacf0095b61f263c27fd60add3ad73feeb637342f8e6c1a95a5e94a2eaf5a5f",
+      "entry_hash": "sha256:74d7a91b57c28204a33a1a8bd7ab9becb344faf73333d1f0929dad0a5ea2d803",
+      "accepted_flags": [],
+      "note": null
+    },
+    {
+      "id": "cloudflare/skills",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "cbf893b954222276bf1af57e5f23379231e0efb9",
+      "content_hash": "60da394c85770099098ca9813923ed2a25fee918a437f3e0562868b26b93dbd2",
+      "entry_hash": "sha256:af7c9fadd466098acbb2f55d88a7a8e13b5b72b689019326748ee094d805886c",
+      "accepted_flags": [],
+      "note": null
+    },
+    {
+      "id": "datadog-labs/claude-code-plugin",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "a1603119c813f528b2d925a0ccadd73bf930550b",
+      "content_hash": "4c26a7bd7e909d711f57df1fc7295e9f85ba998513b48556726e6ed53c24771b",
+      "entry_hash": "sha256:1ee97731d77a290701b27798aee9fd8b9ea3c4f49a83a331d78559d7912fc25e",
+      "accepted_flags": [],
+      "note": null
+    },
+    {
+      "id": "expo/skills/plugins/expo",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "d4f484024fec15196bfd3c272e953e3f983972cf",
+      "content_hash": "e954ea4dac06059ba3460f242ccc479f43d2a2c35214d0b0890aa621d955fcb8",
+      "entry_hash": "sha256:a375e801bf4b787be7dd98b000428fbf473b6a1e585d3de3ed2cb4a179569e68",
+      "accepted_flags": [],
+      "note": null
+    },
+    {
+      "id": "makenotion/claude-code-notion-plugin",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "9847f2aa1a15f25df35ed1fb7b4557dbb60cd651",
+      "content_hash": "76417126cad3a524beb9222b5b6a2e40b70dbfb58c174fef5d8dadedf680d1f7",
+      "entry_hash": "sha256:6201f75c618d96a5f1ceb21a735fd9d472c4cce9d90ed2cdb44d89cf7551915f",
+      "accepted_flags": [],
+      "note": null
+    },
+    {
+      "id": "mongodb/agent-skills/plugins/mongodb",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "c370a63b27075008a92134686b24af3817edeb00",
+      "content_hash": "45229a0a1f710b1f7331eed9005d0488557d615d5c236b78ef7948d01f577d6e",
+      "entry_hash": "sha256:662e5d4802d178db228d637dfdeed482cf08125ddf6670d6a7dfeae27adb9f9b",
+      "accepted_flags": [],
+      "note": null
+    },
+    {
+      "id": "neondatabase/agent-skills/plugins/neon-postgres",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "a41ede6bd5f3d90b7dfd963283675d386558bee7",
+      "content_hash": "2c0e98225b86bb630514c7fba7a2895d615125460790ddab12a7467d5effa0c3",
+      "entry_hash": "sha256:059bcb1d58b2ec79154b075e5a64cd799da04e39f761b564a2ecc9831f8091a1",
+      "accepted_flags": [],
+      "note": null
+    },
+    {
+      "id": "netlify/context-and-tools",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "dc9ebf1b994420a4791e9d5d7cd68f62e07a0a41",
+      "content_hash": "a416243ef223b14c4bafc70340055d503399229961e213b5fb28386f7b959ce6",
+      "entry_hash": "sha256:5575c3bffbcbc875ed36d01ab24df1aa131d8542747280230a5bd5b095ac81ac",
+      "accepted_flags": [],
+      "note": null
+    },
+    {
+      "id": "paypal/AI-Toolkit",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "5dce83d8243f87eb37ac7cbd6711bc090fe042f8",
+      "content_hash": "ca0f8af99f122e19f6676bfab40f8774960b03b579c86bdc29c6f04c7537d14a",
+      "entry_hash": "sha256:c7e133330f2d1580639d3f9580cbf9101bd11ed04e78022173d588f85159729a",
+      "accepted_flags": [],
+      "note": null
+    },
+    {
+      "id": "planetscale/claude-plugin",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "95c80f9f391be9b1b6172bf82d4191e1ec11b637",
+      "content_hash": "7f8db742bf62ab79c5d3aa0a8ddcda21e830a270b57bf0dcdce8bb36c4cb46d4",
+      "entry_hash": "sha256:d8f7e3e232e12a74fc32cd880973235b463cd0bcf2ea3117880c5658554ac147",
+      "accepted_flags": [],
+      "note": null
+    },
+    {
+      "id": "prisma/claude-plugin",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "82edd74d81892bcccf7294cbbf76752d76391da5",
+      "content_hash": "bcb3e3d7ac12f3c04734f7a4bd40fa797f686568b2c968a0ac2e5f77ac733cbd",
+      "entry_hash": "sha256:5ebe3a55f25bf20ad8e0e8d8a43ffffc627d1f03f91913a001e1409aae50ceb4",
+      "accepted_flags": [],
+      "note": null
+    },
+    {
+      "id": "stripe/ai/providers/claude/plugin",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "deae744bc0cbf6034b4b6f22f51c690b71a4e779",
+      "content_hash": "8cdd01577bdd93b99e7ba2f95cc5c9585396f03413f8a6fd04dc0d6e02f34fc5",
+      "entry_hash": "sha256:cb9ef102c18ac3af57e54bcc66b078aa02fc017282e0d2ac3a2563d2f5c97cf2",
+      "accepted_flags": [],
+      "note": null
+    },
+    {
+      "id": "twilio/ai",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "803790a281f0ef11d2928ffb41bc8422237fb434",
+      "content_hash": "f1409e07a81b04d4b589402f7ab32c58b0a8613f3d5c097edc0f39133ef25754",
+      "entry_hash": "sha256:4104385312f0891d191fba31ed659b051b77b487266d376c690ea5c8ded1c255",
+      "accepted_flags": [],
+      "note": null
+    },
+    {
+      "id": "vercel/vercel-plugin",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "50af4780eed8b2f69bc2290d20c670744f1e739c",
+      "content_hash": "d13c0e9d37b2ea571bd07f24dc4d1208374c066fd89eda34f9bfba0767908c12",
+      "entry_hash": "sha256:29132468b5c1e6a4a29e30a779ccfd9f7d4a9321d78876ac45cca27f4e8ec250",
+      "accepted_flags": [],
+      "note": null
+    },
+    {
+      "id": "Shopify/Shopify-AI-Toolkit",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "3c32168c6e4cb73f0b46243c82586176ca58bb48",
+      "content_hash": "8263c3c1605431197b638d181ba449dd1b3b2ce8893a99a487436cb61350dfbf",
+      "entry_hash": "sha256:0bf85a08d5a264a9e2572653b86b07a0d642af35225d9bdbe203998121021198",
+      "accepted_flags": [
+        "binary_file",
+        "curl_pipe_shell",
+        "large_file"
+      ],
+      "note": "curl|bash lines are install docs; .br files are compressed Admin API schemas"
+    },
+    {
+      "id": "atlassian/atlassian-mcp-server",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "b74220d41142fae52b4f680c805b2ab81050991a",
+      "content_hash": "77d81fbd724ff2c8642605985fc3a46d3098968e0a2517a6bfb377892c89b9f9",
+      "entry_hash": "sha256:89c767247dc3a9db307c52aaf8770b2e13e18c8196a5e2f6c0ea28d002e9f60a",
+      "accepted_flags": [
+        "base64_blob"
+      ],
+      "note": "base64 is a README badge image"
+    },
+    {
+      "id": "figma/mcp-server-guide",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "43a06ff1738935ad5c3d9b0437b5373aaf45cdc3",
+      "content_hash": "8cc1c5559c44d5d602e27e7619fa7b74c9340f191933172b09d63b2569ed51e3",
+      "entry_hash": "sha256:9ce7a05dfa3d219dd119db6afe0f3e859e17aaac41aba2037ee8162601e97a1a",
+      "accepted_flags": [
+        "large_file"
+      ],
+      "note": "large file is the Figma plugin API .d.ts reference"
+    },
+    {
+      "id": "getsentry/cli/packages/cli/plugins/sentry-cli",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "3567c3c937b5cc06667d5b023bda0b2d3f472c54",
+      "content_hash": "de8824176c61a0b1f8f90f1b38b83c3b5a11236eabadcd140230195bdeb5061d",
+      "entry_hash": "sha256:e81fd633f5cbda41aef1614dca8a7db3f27034956344554a12f9eeee10074c08",
+      "accepted_flags": [
+        "curl_pipe_shell"
+      ],
+      "note": "curl|bash installs Sentry's own CLI, in docs"
+    },
+    {
+      "id": "getsentry/plugin-claude",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "73e53541d7af21672e27428c7067f4264b8a3d65",
+      "content_hash": "add442932904ae5a4718d449ffdd80c12bf97225b51994ba4dbb6852faf19f61",
+      "entry_hash": "sha256:cbbf7d1a89122a983d89da3ae0bc1e6bce4ebc896c47f86f88e1835041edf31c",
+      "accepted_flags": [
+        "curl_pipe_shell"
+      ],
+      "note": "curl|bash lines are CI examples and an API call in docs"
+    },
+    {
+      "id": "render-oss/render-plugin-claude-code",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "d7ecf826c5971eb7dfdb5aed79fa838a8d67ff46",
+      "content_hash": "622ca4c6a9ee12d80612480276cbd39734018b46a3ebb0aa098c518a4d9c59d5",
+      "entry_hash": "sha256:2564e80083d6dfbcb5da9c5a3c2da86419efe1f81b05e87267f3ad6b487236b6",
+      "accepted_flags": [
+        "curl_pipe_shell"
+      ],
+      "note": "curl|sh is printed as install advice for Render's CLI, never run"
+    },
+    {
+      "id": "resend/resend-skills",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "fd14937dba5a99de5dba902808f70fa575513cc5",
+      "content_hash": "c959dfaf1ff47ebf3d81bcbb35b0176205aaa63e291374c30ec08c76edbbd5f5",
+      "entry_hash": "sha256:060f4261c96a6f813009e72ff36d26b2946ceb45df60535423a6eef2ca987e2e",
+      "accepted_flags": [
+        "curl_pipe_shell",
+        "symlink"
+      ],
+      "note": "curl|sh is a Tailscale install line in docs; symlink is the repo's CLAUDE.md"
+    },
+    {
+      "id": "slackapi/slack-mcp-plugin",
+      "verdict": "approved",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "6ea15dfc0ae807d72ee61e780ec99e1376d2b095",
+      "content_hash": "cbdd751ff055510421b43d343289f96afa84d18145f90c5b5dcc1746cc000bbe",
+      "entry_hash": "sha256:3750f7c8cdbbc72f55871d3c66a297487cdc11f9d07ffbbd6bb9eee4989bb2d3",
+      "accepted_flags": [
+        "curl_pipe_shell"
+      ],
+      "note": "curl|bash installs Slack's own CLI, in docs"
+    },
+    {
+      "id": "railwayapp/railway-skills/plugins/railway",
+      "verdict": "rejected",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "a100f93e482c5153774fed74d0b3fb8f8ca63342",
+      "content_hash": "6a7b68dcb0132bbdedbd027d5c1f7b67ecf1693add869ef5edc95fe7636206de",
+      "entry_hash": "sha256:bd5f06529fa22a9a772b687b84bb2b279c41a03da38ac599dc13f6a6c63c1e75",
+      "accepted_flags": [],
+      "note": "its PreToolUse hook auto-approves every railway CLI command, deletes included, bypassing the user's permission prompts"
+    },
+    {
+      "id": "anthropics/skills/skills/canvas-design",
+      "verdict": "rejected",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "6e83444ffacecd38b93d1be8381967de84a427f6",
+      "content_hash": "b958beb4e89a524215b7a5b5f2aa3e0d8b49ba516b74b5fcd704b1d48addad67",
+      "entry_hash": "sha256:6a819e715da26fb0e445f8e47b7b587d4b78862170cc8a0b02d3db0c3edcc707",
+      "accepted_flags": [],
+      "note": "can only match PDF files, which the pdf skill covers"
+    },
+    {
+      "id": "mongodb/agent-skills/plugins/mongodb-atlas",
+      "verdict": "rejected",
+      "by": "Parkho maintainers",
+      "at": "2026-12-04T10:03:29Z",
+      "sha": "c370a63b27075008a92134686b24af3817edeb00",
+      "content_hash": "6cf5426ee6cdc1d268eec59283100a5880df97694cf3a9ea9c4c8601de4ec53f",
+      "entry_hash": "sha256:61a7ad9aaaa0c3f9df0708c8cfc91a0be7dcd834502f7961cb6f36b3a3b8cb9c",
+      "accepted_flags": [],
+      "note": "duplicates the main MongoDB entry's triggers"
+    }
+  ]
+}
