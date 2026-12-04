@@ -10,10 +10,12 @@ opens a network connection.
 from __future__ import annotations
 
 import fcntl
+import functools
 import hashlib
 import json
 import os
 import shutil
+import ssl
 import time
 import urllib.request
 from pathlib import Path
@@ -25,13 +27,29 @@ BASE = f"https://{HOST}/tryparkho/parkho-claude-plugin/main/parkho/catalog"
 EVERY_S = 24 * 3600
 MAX_BYTES = 5_000_000
 TIMEOUT_S = 20
+# The system's own list of trusted certificates: macOS, then Debian/Ubuntu, then Fedora/RHEL.
+SYSTEM_CERTS = ("/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt")
+
+
+@functools.lru_cache(maxsize=None)
+def tls() -> ssl.SSLContext:
+    """Checks the server's certificate as Python normally does. Python from python.org on macOS has no certificates
+    of its own until you run its "Install Certificates" step, so there every download failed; then this trusts the
+    system's list instead. Checking is never turned off."""
+    ctx = ssl.create_default_context()
+    paths = ssl.get_default_verify_paths()
+    if not paths.cafile and not (paths.capath and any(Path(paths.capath).iterdir())):
+        system = next((f for f in SYSTEM_CERTS if os.path.isfile(f)), None)
+        if system:
+            ctx.load_verify_locations(cafile=system)
+    return ctx
 
 
 def fetch(url: str) -> bytes:
     if not url.startswith(f"https://{HOST}/"):
         raise ValueError(f"not {HOST}: {url}")
     req = urllib.request.Request(url, headers={"User-Agent": "parkho-catalog"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:  # noqa: S310 (https to one fixed host)
+    with urllib.request.urlopen(req, timeout=TIMEOUT_S, context=tls()) as resp:  # noqa: S310 (https, one fixed host)
         body = resp.read(MAX_BYTES + 1)
     if len(body) > MAX_BYTES:
         raise ValueError(f"larger than {MAX_BYTES} bytes: {url}")
