@@ -463,8 +463,10 @@ SETTINGS = {
                                    "Not set: no tests run. A test of one public skill uses 1 to 4 sessions."),
     "proactive_help": ("on", "on | off. On (the default): when a command fails with an error you hit before in this "
                              "repository, Parkho gives Claude up to 3 lines from your past runs: what fixed it and "
-                             "what did not help; and when Claude finishes a task that is a qualifying opportunity, "
-                             "you see one line offering its fix (at most one a day). Off: neither."),
+                             "what did not help; at each session start, Claude gets up to 5 lines on where the work "
+                             "on this branch stands (past 7 days); and when Claude finishes a task that is a "
+                             "qualifying opportunity, you see one line offering its fix (at most one a day). "
+                             "Off: none of these."),
 }
 ON_OFF = ("internet", "proactive_help")  # settings that are on or off
 

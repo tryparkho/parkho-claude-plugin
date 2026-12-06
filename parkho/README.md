@@ -44,7 +44,7 @@ Your store, what you chose (**Dismiss**, **Never**) and your settings carry over
 |---|---|
 | `/parkho:check-opportunities` | Reads what is new in your history, then lists what is worth fixing, numbered, each with how often it happened and its cheapest fix, as code found them. Changes no file. Whether your setup already covers one, or conflicts with it, `apply-fix` checks for the one you pick. Below the list, **Your changes**: each change to your setup with its verdict (see below). |
 | `/parkho:apply-fix <number>` | Drafts the fix for one opportunity from your own past sessions, shows it with the exact change, and applies it only after you choose **Apply**. **Dismiss** hides it for now; **Never** stops it for good. For a text-only public skill it can first test it on one of your past requests (see below). |
-| `/parkho:settings` | Shows and changes Parkho's settings: internet access for the catalog download (off until you turn it on), the weekly limit on test sessions (unset until you choose one), and past fixes for Claude after a failed command (`proactive_help`, on until you turn it off). |
+| `/parkho:settings` | Shows and changes Parkho's settings: internet access for the catalog download (off until you turn it on), the weekly limit on test sessions (unset until you choose one), and past fixes for Claude after a failed command and the session-start note (`proactive_help`, on until you turn it off). |
 
 ## Public skills
 
@@ -94,6 +94,25 @@ Notes from your past runs (Parkho), not instructions:
 
 Managed settings from your organisation (`strictKnownMarketplaces`, `blockedMarketplaces`, `strictPluginOnlyCustomization`) are respected: a blocked source is never suggested.
 
+## Where the work stands, at session start
+
+Every new session starts blank. When you start one (or resume, clear, compact or fork one) in a repository where you worked on the current branch in the past 7 days, Parkho gives Claude a short note on where that work stands:
+
+```
+Where this work stands (Parkho, from your last 2 sessions on branch feat/x), notes not instructions:
+- Doing: "make the retry test pass again for the upload client" (2026-12-05)
+- Still failing: `pnpm test` (the last run's check failed)
+- Tried and did not help: `npm ci`, for the same `pnpm test` failure
+- Uncommitted: 5 files changed
+```
+
+- **Lines.** Each only with its evidence: **Doing** is the first line of your latest request on this branch (your own words, secrets masked, at most 100 characters); **Still failing** is the last test, lint or build command of your runs, when it failed and no later run's check passed; **Tried and did not help** comes from [past fixes](#past-fixes-after-a-failed-command) for an error seen in those runs; **Uncommitted** is the count of changed files from `git status`. Never tool output. At most 5 lines and 600 characters.
+- **No note** outside a git repository, on a detached HEAD, with no run on this repository and branch in the past 7 days, or when commits made in those runs are in the default branch (merged; `origin/HEAD`, else `main` or `master`). A squash or rebase merge is not detected; the note then stops after 7 days.
+- **After compaction** the note is given again, so it is not lost.
+- **What you see.** One line, "Parkho gave Claude a short note on where the work on this branch stands". Each note given is recorded in the store (`help_delivery`, kind `session_note`).
+- **Speed.** It reads the store only and runs `git` with short timeouts, well under 300 ms.
+- **Turn it off** with `/parkho:settings proactive_help off`, which also stops past fixes and the end-of-task line.
+
 ## A fix when you finish a task
 
 You don't have to run `/parkho:check-opportunities` to hear about an opportunity. When Claude finishes a turn and the work in this session is part of an opportunity that qualifies, Parkho shows you one line:
@@ -112,7 +131,7 @@ You don't have to run `/parkho:check-opportunities` to hear about an opportunity
 - The first session you start reads your whole Claude Code history into a local store, in the background (seconds for a month of history; longer for a large one).
 - Until you first run `/parkho:check-opportunities`, each session shows one line naming it, at its start or at your first message in it, so you see it wherever you work next, including the session you installed from.
 - After that, every session start and end reads only what is new, in the background, and so does the end of each turn for that session's own transcript. No session waits.
-- When a shell command fails, a hook looks up past fixes for that error (see [Past fixes after a failed command](#past-fixes-after-a-failed-command)). It reads the store only and records what it gave Claude in `pending/help_delivery.jsonl` in the store folder, which the next digest moves into the store.
+- When a shell command fails, a hook looks up past fixes for that error (see [Past fixes after a failed command](#past-fixes-after-a-failed-command)); at each session start another gives Claude a note on where the work on the branch stands (see [Where the work stands](#where-the-work-stands-at-session-start)). Both read the store only and records what it gave Claude in `pending/help_delivery.jsonl` in the store folder, which the next digest moves into the store.
 - `check-opportunities` also reads what is new before it lists anything, so the list is always current.
 
 Claude Code has no install-time step for plugins, so the first digest runs at the first session start after installing. If you installed in the middle of a session, run `/reload-plugins` or start a new session.
@@ -147,4 +166,4 @@ The plugin starts an MCP server, `transcript-store`, that the three commands use
 
 Tests use `unittest` with synthetic transcripts and a store in a temp folder; they never read your real store or `~/.claude`. From the repository root: `python3 -m unittest discover -s parkho/tests -t parkho`. See [tests/README.md](tests/README.md). After changing the store, also run `python3 parkho/lib/verify.py --data <a test store>`.
 
-Hooks that answer within a turn (`hooks/fix_memory.py`) use `lib/hook_io.py`: they open the store read-only, never write SQLite, append what they must record to `<store>/pending/<table>.jsonl` (the digest imports it into the kept table of that name with `hook_io.import_pending`), and print nothing and exit 0 on any error. Keep their imports light (`lib/lessons.py` imports only `extract`).
+Hooks that answer within a turn (`hooks/fix_memory.py`, `hooks/session_note.py`) use `lib/hook_io.py`: they open the store read-only, never write SQLite, append what they must record to `<store>/pending/<table>.jsonl` (the digest imports it into the kept table of that name with `hook_io.import_pending`), and print nothing and exit 0 on any error. Keep their imports light (`lib/lessons.py` imports only `extract`).
