@@ -131,6 +131,41 @@ def _claude_md(conn, root: str, stamp: str) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- hooks and permission rules
+
+
+def settings_items(root: str) -> tuple[dict[str, str], dict[str, str]]:
+    """({"<file>\\t<event>\\t<hash>": ""} for each hook, {"<file>\\t<list>\\t<rule>": ""} for each permission rule)
+    in one place's settings files. A hook is kept as a hash of its matcher and definition, never its command."""
+    hooks, rules = {}, {}
+    for f in claude_setup.settings_files(None if root == GLOBAL else Path(root)):
+        data = claude_setup.read_json(f)
+        for event, groups in (data.get("hooks") or {}).items() if isinstance(data.get("hooks"), dict) else ():
+            for g in groups if isinstance(groups, list) else ():
+                if not isinstance(g, dict):
+                    continue
+                for hook in g.get("hooks") or []:
+                    hooks[f"{f}\t{event}\t{h(json.dumps([g.get('matcher'), hook], sort_keys=True))}"] = ""
+        perms = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
+        for kind in ("allow", "deny", "ask"):
+            for rule in perms.get(kind) or [] if isinstance(perms.get(kind), list) else []:
+                rules[f"{f}\t{kind}\t{redact(str(rule))[:LINE_CHARS]}"] = ""
+    return hooks, rules
+
+
+def _settings(conn, root: str, stamp: str) -> list[dict]:
+    hooks, rules = settings_items(root)
+    out = []
+    for kind, now in (("hook", hooks), ("permission", rules)):
+        added, removed, _ = _diff(conn, kind, root, now)
+        for action, keys in (("added", added), ("removed", removed)):
+            for k in keys:
+                path, a, b = k.split("\t", 2)
+                detail = {"file": path, "before" if action == "removed" else "after": b if kind == "hook" else h(k)}
+                out.append(change(stamp, kind, f"{a} {b}", action, scope_of(root), detail))
+    return out
+
+
 # ---------------------------------------------------------------- all of it
 
 
@@ -152,7 +187,7 @@ def record(conn, repos, stamp: str) -> int:
         return 0  # a moved or unreadable home folder is not every line removed
     found: list[dict] = []
     for root in roots(repos):
-        found += _claude_md(conn, root, stamp)
+        found += _claude_md(conn, root, stamp) + _settings(conn, root, stamp)
     before = conn.total_changes
     for c in found:
         conn.execute("INSERT OR IGNORE INTO setup_change (id, ts, kind, name, action, source, opportunity_key, scope, "

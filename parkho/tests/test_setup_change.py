@@ -1,6 +1,7 @@
 """Eval 1 (#2): every change to the setup is recorded in setup_change, at each digest."""
 from __future__ import annotations
 
+import json
 import unittest
 
 from tests.helpers import StoreTestCase
@@ -30,6 +31,79 @@ class SetupChangeTest(StoreTestCase):
         rows = self.changes("claude_md_line")
         self.assertEqual([r["action"] for r in rows], ["added", "removed"])
         self.assertEqual(rows[0]["name"], rows[1]["name"])
+
+    def test_whitespace_and_blank_lines_are_not_changes(self):
+        repo = self.repo("api")
+        md = self.write(repo / "CLAUDE.md", "# API\nRun tests with npm test.\n")
+        self.session(repo)
+        self.digest()
+        md.write_text("# API\n\n\n   Run  tests with npm test.   \n")
+        self.digest()
+        self.assertEqual(self.changes(), [])
+
+    def test_global_claude_md_line_has_global_scope(self):
+        md = self.write(self.home / ".claude" / "CLAUDE.md", "Be brief.\n")
+        self.session(self.repo("api"))
+        self.digest()
+        md.write_text("Be brief.\nUse uv, not pip.\n")
+        self.digest()
+        rows = self.changes()
+        self.assertEqual([(r["kind"], r["action"], r["scope"]) for r in rows], [("claude_md_line", "added", "global")])
+        self.assertTrue(rows[0]["name"].startswith("~/.claude/CLAUDE.md:"))
+
+    def test_digest_again_with_nothing_changed_adds_no_rows(self):
+        repo = self.repo("api")
+        md = self.write(repo / "CLAUDE.md", "one\n")
+        self.session(repo)
+        self.digest()
+        md.write_text("one\ntwo\n")
+        self.digest()
+        self.assertEqual(len(self.changes()), 1)
+        self.session(repo)  # a new session: the rollup runs again, the setup is the same
+        self.assertTrue(self.digest()["rolled_up"])
+        self.digest()
+        self.assertEqual(len(self.changes()), 1)
+
+    def test_hooks_and_permission_rules_without_secret_values(self):
+        repo = self.repo("api")
+        secret = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+        settings = repo / ".claude" / "settings.json"
+        self.write_json(settings, {"permissions": {"allow": ["Bash(npm test:*)"]},
+                                   "env": {"GITHUB_TOKEN": secret}})
+        self.session(repo)
+        self.digest()
+        self.assertEqual(self.changes(), [])
+
+        self.write_json(settings, {
+            "permissions": {"allow": ["Bash(npm test:*)", f"Bash(curl -H 'Authorization: token {secret}':*)"],
+                            "deny": ["Bash(rm -rf:*)"]},
+            "env": {"GITHUB_TOKEN": secret},
+            "hooks": {"PostToolUse": [{"matcher": "Edit|Write",
+                                       "hooks": [{"type": "command", "command": f"GH={secret} npm run lint"}]}]}})
+        self.digest()
+        rows = self.changes()
+        self.assertEqual(sorted((r["kind"], r["action"], r["scope"]) for r in rows),
+                         [("hook", "added", "repo api"), ("permission", "added", "repo api"),
+                          ("permission", "added", "repo api")])
+        self.assertIn("deny Bash(rm -rf:*)", [r["name"] for r in rows])
+        self.assertTrue([r for r in rows if r["kind"] == "hook"][0]["name"].startswith("PostToolUse "))
+        stored = json.dumps(self.rows("SELECT * FROM setup_change")) + json.dumps(self.rows("SELECT * FROM setup_state"))
+        self.assertNotIn(secret, stored)
+        self.assertNotIn("npm run lint", stored)  # a hook is kept as a hash only
+
+        self.write_json(settings, {"permissions": {"allow": ["Bash(npm test:*)"]}})
+        self.digest()
+        removed = [r for r in self.changes() if r["action"] == "removed"]
+        self.assertEqual(sorted(r["kind"] for r in removed), ["hook", "permission", "permission"])
+
+    def test_a_repository_seen_for_the_first_time_is_a_baseline(self):
+        self.session(self.repo("api"))
+        self.digest()
+        web = self.repo("web")
+        self.write(web / "CLAUDE.md", "Use pnpm.\n")
+        self.session(web)
+        self.digest()
+        self.assertEqual(self.changes(), [])
 
 
 if __name__ == "__main__":
