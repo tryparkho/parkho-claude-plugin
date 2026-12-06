@@ -185,6 +185,79 @@ class SetupChangeTest(StoreTestCase):
         self.assertEqual([(r["action"], r["ts"]) for r in self.changes()][1:],
                          [("changed", "2026-12-05T09:00:00+00:00")])
 
+    def recurring_error(self, repo) -> str:
+        """Three sessions hitting the same error: one opportunity. Returns its key."""
+        for day in (1, 2, 3):
+            self.session(repo, ts=f"2026-12-0{day}T10:00:00Z", prompt=f"run the api tests please, attempt {day}",
+                         error="Error: connect ECONNREFUSED 127.0.0.1:5432")
+        self.digest()
+        keys = [r["opportunity_key"] for r in self.rows("SELECT opportunity_key FROM opportunity "
+                                                         "WHERE signal = 'recurring_error'")]
+        self.assertEqual(len(keys), 1)
+        return keys[0]
+
+    def decide(self, **args) -> str:
+        server = self.mcp()
+        return server.tool_decide(args)
+
+    def test_a_fix_applied_through_apply_fix_is_marked_parkho_fix(self):
+        repo = self.repo("api")
+        md = self.write(repo / "CLAUDE.md", "# API\n")
+        key = self.recurring_error(repo)
+        md.write_text("# API\nStart Postgres with `make db` before the tests.\n")  # apply-fix writes, then decides
+        self.decide(ref=key, decision="applied", fix_type="claude_md", target=str(md))
+        self.digest()
+        rows = self.changes("claude_md_line")
+        self.assertEqual([(r["action"], r["source"], r["opportunity_key"]) for r in rows], [("added", "parkho_fix", key)])
+        detail = json.loads(rows[0]["detail"])
+        self.assertEqual(detail["opportunity"]["signal"], "recurring_error")  # kept for Eval 2 after the row is gone
+        self.assertTrue(detail["opportunity"]["run_keys"])
+
+    def test_a_change_seen_before_the_decision_is_marked_later(self):
+        repo = self.repo("api")
+        md = self.write(repo / "CLAUDE.md", "# API\n")
+        key = self.recurring_error(repo)
+        md.write_text("# API\nStart Postgres with `make db` before the tests.\n")
+        self.digest()  # a digest ran between the edit and the decision
+        self.decide(ref=key, decision="applied", fix_type="claude_md", target=str(md))
+        self.session(repo, ts="2026-12-05T10:00:00Z")
+        self.digest()
+        rows = self.changes()
+        self.assertEqual([(r["kind"], r["source"], r["opportunity_key"]) for r in rows],
+                         [("claude_md_line", "parkho_fix", key)])
+
+    def test_an_applied_fix_with_no_change_seen_still_gets_its_row(self):
+        repo = self.repo("api")
+        key = self.recurring_error(repo)
+        self.decide(ref=key, decision="applied", fix_type="script", target=str(repo / "scripts" / "db.sh"))
+        self.digest()  # the decision alone is enough for a rollup
+        self.digest()
+        rows = self.changes()
+        self.assertEqual([(r["kind"], r["action"], r["source"], r["opportunity_key"], r["scope"]) for r in rows],
+                         [("script", "added", "parkho_fix", key, "repo api")])
+
+    def test_upgrading_an_existing_store_keeps_its_tables_and_records_only_dated_changes(self):
+        repo = self.repo("api")
+        self.write(repo / "CLAUDE.md", "Use pnpm.\n")
+        self.skill(self.home / ".claude" / "skills", "deploy")
+        key = self.recurring_error(repo)
+        self.decide(ref=key, decision="dismissed")
+        c = self.conn()  # make it a schema 10 store, from before setup changes were kept
+        c.execute("INSERT INTO decision (opportunity_key, decision, fix_type, target, ts) VALUES "
+                  "('hook:after_edit:00000000', 'applied', 'hook', ?, '2026-11-30T12:00:00+00:00')",
+                  (str(repo / ".claude" / "settings.json"),))
+        c.execute("DROP TABLE setup_change")
+        c.execute("DROP TABLE setup_state")
+        c.execute("UPDATE meta SET value = '10' WHERE key = 'schema_version'")
+        c.close()
+        self._conns.remove(c)
+
+        self.digest()
+        self.assertEqual(self.rows("SELECT decision FROM decision WHERE opportunity_key = ?", key),
+                         [{"decision": "dismissed"}])
+        self.assertEqual([(r["kind"], r["source"], r["ts"]) for r in self.changes()],
+                         [("hook", "parkho_fix", "2026-11-30T12:00:00+00:00")])
+
     def test_a_repository_seen_for_the_first_time_is_a_baseline(self):
         self.session(self.repo("api"))
         self.digest()

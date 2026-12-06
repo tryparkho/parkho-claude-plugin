@@ -125,6 +125,16 @@ class StoreTestCase(unittest.TestCase):
         self._conns.append(c)
         return c
 
+    def mcp(self):
+        """The MCP server module, pointed at this test's store (call its tool_* functions with an args dict)."""
+        import mcp_server
+        if mcp_server.STATE["conn"] is not None:
+            mcp_server.STATE["conn"].close()
+        mcp_server.STATE.update(conn=None, data=self.data)
+        self.addCleanup(mcp_server.STATE.update, conn=None)  # cleanups run last first: close, then forget
+        self.addCleanup(lambda: mcp_server.STATE["conn"] and mcp_server.STATE["conn"].close())
+        return mcp_server
+
     def rows(self, sql: str, *params) -> list[dict]:
         c = self.conn()
         return [dict(r) for r in c.execute(sql, params)]

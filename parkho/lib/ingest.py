@@ -490,6 +490,8 @@ def rollup_code(conn=None) -> str:
     repos = [Path(r[0]) for r in conn.execute("SELECT DISTINCT repo FROM session WHERE repo IS NOT NULL")] if conn else []
     h.update(claude_setup.fingerprint(catalog.paths(), sorted(repos)).encode())
     h.update(str(catalog.internet_on(conn)).encode())  # internet on uses a downloaded catalog: another list
+    if conn:  # a fix applied through apply-fix is a setup change (setup_changes.py)
+        h.update(str(conn.execute("SELECT count(*), max(ts) FROM decision WHERE decision = 'applied'").fetchone()[:]).encode())
     return h.hexdigest()[:16]
 
 

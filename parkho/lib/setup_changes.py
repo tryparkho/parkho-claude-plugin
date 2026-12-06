@@ -261,6 +261,80 @@ def _timeline(conn, kind: str) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- fixes applied through apply-fix
+
+
+def _when(ts: str | None) -> datetime | None:
+    try:
+        t = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def _targets(target: str | None, row: dict) -> bool:
+    """Whether a change is in the place apply-fix named: the file, the folder, or the name."""
+    if not target:
+        return True
+    t = Path(target.strip()).expanduser()
+    detail = json.loads(row["detail"] or "{}")
+    for c in (detail.get("file"), detail.get("path"), detail.get("entry"), row["name"]):
+        if not c:
+            continue
+        if target.strip() == c or t == Path(c).expanduser():
+            return True
+        p = Path(c).expanduser()
+        if p.is_absolute() and (p in t.parents or t in p.parents):
+            return True
+    return row["kind"] in ("skill", "agent", "command", "mcp_server", "plugin") and row["name"] in t.parts
+
+
+def _scope_of_target(target: str | None, repos: list[str]) -> str:
+    if target:
+        t = Path(target).expanduser()
+        for r in sorted(repos, key=len, reverse=True):
+            if r != GLOBAL and (t == Path(r) or Path(r) in t.parents):
+                return scope_of(r)
+    return GLOBAL
+
+
+def _opportunity(conn, key: str) -> dict | None:
+    """What Eval 2 needs to find runs like the fix's after the opportunity row is gone."""
+    o = conn.execute("SELECT signal, subject, repo, run_keys FROM opportunity WHERE opportunity_key = ?", (key,)).fetchone()
+    return {"signal": o["signal"], "subject": o["subject"], "repo": o["repo"], "run_keys": json.loads(o["run_keys"])} \
+        if o else None
+
+
+def _link_fixes(conn, repos: list[str]) -> list[dict]:
+    """Applied decisions not yet tied to a change: the changes of the fix's kind in its target, within a day of the
+    decision, become source parkho_fix. A fix with no such change (a script, a skill edit, or one applied before
+    Parkho kept changes) gets a row of its own at the decision's time."""
+    out = []
+    for d in conn.execute("SELECT * FROM decision WHERE decision = 'applied' AND opportunity_key NOT IN "
+                          "(SELECT opportunity_key FROM setup_change WHERE opportunity_key IS NOT NULL)").fetchall():
+        when = _when(d["ts"])
+        kinds = FIX_KINDS.get(d["fix_type"] or "", ())
+        near = [dict(r) for r in conn.execute(
+            f"SELECT * FROM setup_change WHERE source = 'you' AND kind IN ({','.join('?' * len(kinds))})", kinds)
+            if when and _when(r["ts"]) and abs(_when(r["ts"]) - when) <= MATCH_WINDOW] if kinds else []
+        matched = [r for r in near if _targets(d["target"], r)]
+        opp = _opportunity(conn, d["opportunity_key"])
+        for r in matched:
+            detail = json.loads(r["detail"] or "{}")
+            detail["opportunity"] = opp
+            conn.execute("UPDATE setup_change SET source = 'parkho_fix', opportunity_key = ?, detail = ? WHERE id = ?",
+                         (d["opportunity_key"], json.dumps(detail, sort_keys=True), r["id"]))
+        if not matched:
+            kind = kinds[0] if kinds and d["fix_type"] not in ("script", "skill_edit", "archive") else d["fix_type"] or "fix"
+            action = "removed" if d["fix_type"] == "archive" else "changed" if d["fix_type"] == "skill_edit" else "added"
+            c = change(_ts(d["ts"]) or d["ts"], kind, d["target"] or d["opportunity_key"], action,
+                       _scope_of_target(d["target"], repos), {"target": d["target"], "opportunity": opp},
+                       source="parkho_fix")
+            c["opportunity_key"] = d["opportunity_key"]
+            out.append(c)
+    return out
+
+
 # ---------------------------------------------------------------- all of it
 
 
@@ -283,8 +357,13 @@ def record(conn, repos, stamp: str) -> int:
         found += _installed(conn, stamp)
         for root in roots(repos):
             found += _claude_md(conn, root, stamp) + _settings(conn, root, stamp)
+    added = _insert(conn, found)
+    return added + _insert(conn, _link_fixes(conn, roots(repos)))
+
+
+def _insert(conn, rows: list[dict]) -> int:
     before = conn.total_changes
-    for c in found:
+    for c in rows:
         conn.execute("INSERT OR IGNORE INTO setup_change (id, ts, kind, name, action, source, opportunity_key, scope, "
                      "detail) VALUES (:id, :ts, :kind, :name, :action, :source, :opportunity_key, :scope, :detail)", c)
     return conn.total_changes - before
