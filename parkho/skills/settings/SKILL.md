@@ -1,7 +1,7 @@
 ---
 name: settings
-description: Show or change Parkho's settings, internet access for the public skill catalog and the weekly limit on test sessions.
-argument-hint: "[internet on|off] [tests <sessions per week>]"
+description: Show or change Parkho's settings, internet access for the public skill catalog, the weekly limit on test sessions, and proactive help (past fixes for Claude after a failed command).
+argument-hint: "[internet on|off] [tests <sessions per week>] [proactive_help on|off]"
 disable-model-invocation: true
 allowed-tools: mcp__plugin_parkho_transcript-store
 ---
@@ -14,8 +14,9 @@ Every tool named here belongs to the `transcript-store` MCP server of this plugi
 
 ## Steps
 
-1. **Show.** Call `settings` with no arguments. Show each setting in one line: its value and what it means, in the tool's words. The two settings are:
+1. **Show.** Call `settings` with no arguments. Show each setting in one line: its value and what it means, in the tool's words. The settings are:
    - **Internet access** (off by default). Off: Parkho suggests public skills only from the reviewed catalog in this release. On: once a day it downloads the newer reviewed catalog and the files of text-only public skills from raw.githubusercontent.com. Nothing about the user is ever sent; matching happens on this computer.
    - **Weekly test limit** (not set by default). This is how many Claude Code sessions tests on the user's own past requests may use in 7 days. With no limit set, no test runs. Each test uses 1 to 4 sessions from the user's plan.
-2. **Change** only what the user asked for, in $ARGUMENTS or in their reply: `internet on` / `internet off`, or `tests <n>`. With no change asked, ask with AskUserQuestion which one to change, with **Leave as is** as an option. Call `settings` with only that value (`internet`, or `weekly_test_sessions`).
-3. **Confirm** in one line what changed. After a change to internet access, add that the next session's background refresh uses it.
+   - **Proactive help** (on by default). On: when a command fails with an error the user hit before in that repository, Parkho gives Claude up to 3 lines from their past runs (what fixed it, what did not help), once per session for each error. Off: Parkho adds nothing to Claude's context on its own.
+2. **Change** only what the user asked for, in $ARGUMENTS or in their reply: `internet on` / `internet off`, `tests <n>`, or `proactive_help on` / `proactive_help off`. With no change asked, ask with AskUserQuestion which one to change, with **Leave as is** as an option. Call `settings` with only that value (`internet`, `weekly_test_sessions` or `proactive_help`).
+3. **Confirm** in one line what changed. After a change to internet access, add that the next session's background refresh uses it. A change to proactive help applies from the next failed command.

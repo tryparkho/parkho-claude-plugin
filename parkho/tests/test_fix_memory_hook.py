@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -123,6 +124,42 @@ class FixMemoryHookTest(StoreTestCase):
         self.assertIsNone(self.context(self.payload()))
         self.mcp().tool_settings({"proactive_help": "on"})
         self.assertIsNotNone(self.context(self.payload()))
+
+    def test_p95_is_under_150_ms_on_a_store_with_1000_runs(self):
+        self.lesson()
+        conn = self.conn()
+        run = self.rows("SELECT * FROM run LIMIT 1")[0]
+        lesson = self.rows("SELECT * FROM lesson LIMIT 1")[0]
+        conn.execute("BEGIN")
+        for i in range(1000):
+            conn.execute(f"INSERT INTO run ({', '.join(run)}) VALUES ({', '.join('?' * len(run))})",
+                         tuple(dict(run, run_key=f"bulk-{i}@1", session_id=f"bulk-{i}").values()))
+            conn.execute(f"INSERT INTO lesson ({', '.join(lesson)}) VALUES ({', '.join('?' * len(lesson))})",
+                         tuple(dict(lesson, lesson_key=f"bulk{i:012d}", command_class=f"cmd {i}").values()))
+            conn.execute("INSERT INTO help_delivery (ts, session_id, kind, key) VALUES (?, ?, 'fix_memory', ?)",
+                         (f"2026-11-01T00:00:{i % 60:02d}Z", f"old-{i}", f"bulk{i:012d}"))
+        conn.execute("COMMIT")
+        self.assertEqual(self.rows("SELECT count(*) n FROM run")[0]["n"], 1002)
+
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("fix_memory", HOOK)
+        hook = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+        times = []
+        for i in range(40):  # each in a new session, so each one is a delivery (the slowest path)
+            t = time.perf_counter()
+            out = hook.main(self.payload(session=f"perf-{i}"))
+            times.append(time.perf_counter() - t)
+            self.assertIsNotNone(out)
+        p95 = sorted(times)[int(len(times) * 0.95) - 1]
+        self.assertLess(p95, 0.150, f"p95 {p95 * 1000:.1f} ms")
+
+        whole = []  # the whole hook, Python start-up included: a generous bound for slow machines
+        for i in range(10):
+            t = time.perf_counter()
+            self.assertEqual(self.hook(self.payload(session=f"proc-{i}")).returncode, 0)
+            whole.append(time.perf_counter() - t)
+        self.assertLess(sorted(whole)[-2], 1.0, f"{[round(w * 1000) for w in whole]} ms")
 
 
 if __name__ == "__main__":

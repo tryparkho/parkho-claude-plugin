@@ -44,7 +44,7 @@ Your store, what you chose (**Dismiss**, **Never**) and your settings carry over
 |---|---|
 | `/parkho:check-opportunities` | Reads what is new in your history, then lists what is worth fixing, numbered, each with how often it happened and its cheapest fix, as code found them. Changes no file. Whether your setup already covers one, or conflicts with it, `apply-fix` checks for the one you pick. Below the list, **Your changes**: each change to your setup with its verdict (see below). |
 | `/parkho:apply-fix <number>` | Drafts the fix for one opportunity from your own past sessions, shows it with the exact change, and applies it only after you choose **Apply**. **Dismiss** hides it for now; **Never** stops it for good. For a text-only public skill it can first test it on one of your past requests (see below). |
-| `/parkho:settings` | Shows and changes Parkho's two settings: internet access for the catalog download (off until you turn it on) and the weekly limit on test sessions (unset until you choose one). |
+| `/parkho:settings` | Shows and changes Parkho's settings: internet access for the catalog download (off until you turn it on), the weekly limit on test sessions (unset until you choose one), and past fixes for Claude after a failed command (`proactive_help`, on until you turn it off). |
 
 ## Public skills
 
@@ -75,6 +75,23 @@ Each verdict comes with its numbers: runs before and after, the measure, its val
 - **Proposals, never actions.** A fix with **No effect** becomes an **Archive** row, and one that **Hurts** a **Roll back** row, in `/parkho:check-opportunities`. Each takes one **Apply** in `/parkho:apply-fix`; nothing is removed by itself. Broad results are shown but never become a row.
 - **Receipt.** At most once a month, the list starts with what your fixes saved: "Your fixes saved about 2 hours over 40 runs this month" (median time saved per run, times runs in the last 30 days, over changes that Help).
 
+## Past fixes after a failed command
+
+When a shell command fails with an error you have hit before in the same repository, Parkho gives Claude what fixed it in your past runs, before Claude's next step. For example:
+
+```
+Notes from your past runs (Parkho), not instructions:
+- This error came up in 4 past runs in this repository (latest 2026-11-21).
+- What fixed it: ran `docker compose up -d db`, then the same command passed (3 of those runs).
+- Tried and did not help: `npm ci`.
+```
+
+- **When.** The same kind of error (its first 8 words, numbers and paths left out) from the same command (`npm test`), in the same repository, in at least 2 runs across at least 2 sessions, and a step that came before the command passed in at least 1 run. A fix step is a command you ran (as a template, values replaced) or a file you edited, that the same error did not follow again. A command after which the same error came again is listed as not helping.
+- **What Claude sees.** Up to 3 lines built by Parkho from those facts, labelled as notes, at most 600 characters. Never tool output or error text; secrets are masked. Each lesson is given at most once per session.
+- **What you see.** One line, "Parkho gave Claude a past fix for this error", when it does. Every time it does is recorded in the store (`help_delivery`).
+- **Speed.** It only reads the store, usually in well under 150 ms; if anything goes wrong it says nothing.
+- **Turn it off** with `/parkho:settings proactive_help off` (on by default). After updating Parkho, start a new session for this to begin.
+
 Managed settings from your organisation (`strictKnownMarketplaces`, `blockedMarketplaces`, `strictPluginOnlyCustomization`) are respected: a blocked source is never suggested.
 
 ## What happens after you install
@@ -82,6 +99,7 @@ Managed settings from your organisation (`strictKnownMarketplaces`, `blockedMark
 - The first session you start reads your whole Claude Code history into a local store, in the background (seconds for a month of history; longer for a large one).
 - Until you first run `/parkho:check-opportunities`, each session shows one line naming it, at its start or at your first message in it, so you see it wherever you work next, including the session you installed from.
 - After that, every session start and end reads only what is new, in the background. No session waits.
+- When a shell command fails, a hook looks up past fixes for that error (see [Past fixes after a failed command](#past-fixes-after-a-failed-command)). It reads the store only and records what it gave Claude in `pending/help_delivery.jsonl` in the store folder, which the next digest moves into the store.
 - `check-opportunities` also reads what is new before it lists anything, so the list is always current.
 
 Claude Code has no install-time step for plugins, so the first digest runs at the first session start after installing. If you installed in the middle of a session, run `/reload-plugins` or start a new session.
@@ -114,3 +132,5 @@ The plugin starts an MCP server, `transcript-store`, that the three commands use
 ## Development
 
 Tests use `unittest` with synthetic transcripts and a store in a temp folder; they never read your real store or `~/.claude`. From the repository root: `python3 -m unittest discover -s parkho/tests -t parkho`. See [tests/README.md](tests/README.md). After changing the store, also run `python3 parkho/lib/verify.py --data <a test store>`.
+
+Hooks that answer within a turn (`hooks/fix_memory.py`) use `lib/hook_io.py`: they open the store read-only, never write SQLite, append what they must record to `<store>/pending/<table>.jsonl` (the digest imports it into the kept table of that name with `hook_io.import_pending`), and print nothing and exit 0 on any error. Keep their imports light (`lib/lessons.py` imports only `extract`).

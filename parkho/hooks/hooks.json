@@ -1,6 +1,21 @@
 {
-  "description": "Keeps the Parkho store current: the first session after install builds it from your history, later sessions add what is new, in the background. Until you first run /parkho:check-opportunities, each session also shows one line naming it, at its start or first message; after that, messages cost one file check.",
+  "description": "Keeps the Parkho store current: the first session after install builds it from your history, later sessions add what is new, in the background. Until you first run /parkho:check-opportunities, each session also shows one line naming it, at its start or first message; after that, messages cost one file check. When a shell command fails with an error you hit before in this repository, it gives Claude what fixed it in your past runs (read-only, once per session per error; turn it off with /parkho:settings).",
   "hooks": {
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/fix_memory.py"
+            ],
+            "timeout": 3
+          }
+        ]
+      }
+    ],
     "SessionStart": [
       {
         "hooks": [
