@@ -328,7 +328,7 @@ def _link_fixes(conn, repos: list[str]) -> list[dict]:
                          (d["opportunity_key"], json.dumps(detail, sort_keys=True), r["id"]))
         if not matched:
             kind = kinds[0] if kinds and d["fix_type"] not in ("script", "skill_edit", "archive", "rollback") else d["fix_type"] or "fix"
-            action = "removed" if d["fix_type"] in ("archive", "rollback") else "changed" if d["fix_type"] == "skill_edit" else "added"
+            action = "removed" if d["fix_type"] in ("archive", "rollback") else "changed" if d["fix_type"] in ("skill_edit", "setting") else "added"
             c = change(_ts(d["ts"]) or d["ts"], kind, d["target"] or d["opportunity_key"], action,
                        _scope_of_target(d["target"], repos), {"target": d["target"], "opportunity": opp},
                        source="parkho_fix")

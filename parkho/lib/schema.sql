@@ -417,6 +417,26 @@ CREATE TABLE IF NOT EXISTS change_score (
   PRIMARY KEY (change_id, measure)
 ) WITHOUT ROWID;
 
+-- L6: Parkho's own help measured (holdout.py, Eval 4): runs that got a past-fix note or a session-start note beside
+-- runs where it was held back at random (help_delivery.held_back). One row per kind of help and measure; every row
+-- of a kind carries its verdict.
+CREATE TABLE IF NOT EXISTS help_score (
+  kind          TEXT NOT NULL,      -- fix_memory | session_note
+  measure       TEXT NOT NULL,      -- steps_to_fix | seconds_to_fix | fixed_in_run | same_error_again | done_right |
+                                    -- steps_before_edit | asked_again | dead_end_again
+  role          TEXT NOT NULL,      -- primary | guard | measure, as in change_score
+  n_with        INTEGER NOT NULL,   -- cases that got the help (one per session and lesson, or per session)
+  n_without     INTEGER NOT NULL,   -- cases where it was held back
+  with_value    REAL,               -- median (or share) with the help; NULL with nothing to measure
+  without_value REAL,
+  low           REAL,               -- 90% bootstrap interval of with - without; NULL below 5 cases in either arm
+  high          REAL,
+  verdict       TEXT NOT NULL,      -- Helps | Not enough runs yet | No effect | Hurts
+  decided_by    TEXT,               -- the measure that decided it
+  computed_ts   TEXT NOT NULL,
+  PRIMARY KEY (kind, measure)
+) WITHOUT ROWID;
+
 -- L6: past fixes for an error (lessons.py): in one repository, a command class that failed with an error family in
 -- 2+ runs across 2+ sessions, and what came before the same command class passed. Only rows that qualify (a fix
 -- step seen before a pass in 1+ run). hooks/fix_memory.py reads one row by key when a command fails.
@@ -510,6 +530,7 @@ CREATE TABLE IF NOT EXISTS test_run (
 -- Not rebuilt: your Parkho settings (/parkho:settings).
 CREATE TABLE IF NOT EXISTS setting (
   key   TEXT PRIMARY KEY,   -- internet (on | off) | weekly_test_sessions (a number) | proactive_help (on | off)
+                          -- | holdout (on | off)
   value TEXT
 );
 

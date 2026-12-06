@@ -37,7 +37,7 @@ from turns import build_turns, parse_ts  # noqa: E402
 SCHEMA = (Path(__file__).resolve().parent / "schema.sql").read_text()
 # Bump when the event, turn or error_template tables change. Those tables are then dropped and re-derived
 # from L1; source_file (L0) and record (L1) are never dropped.
-SCHEMA_VERSION = 14  # 4: event.copied_from; 5: run.investigation; 6: command templates, hosts, opportunity;
+SCHEMA_VERSION = 15  # 4: event.copied_from; 5: run.investigation; 6: command templates, hosts, opportunity;
                      # 7: word hashes, error chains, run endings and starting commit, repeated-work route
                      # 8: event.arg_files and rule_source, opportunity.also; 9: event.quoted_chars,
                      # session.mcp_servers; 10: public skills (profile, manifest_dep, opportunity_candidate, and the
@@ -46,12 +46,14 @@ SCHEMA_VERSION = 14  # 4: event.copied_from; 5: run.investigation; 6: command te
                      # 12: change_score (the live scorecard), decision.opportunity
                      # 13: the kept table nudge (fixes offered at the end of a task)
                      # 14: lesson (past fixes for an error), the kept table help_delivery
+                     # 15: help_score (Parkho's own help, with and held back)
 DERIVED_TABLES = ("event", "turn", "error_template", "command_template", "session", "task", "run", "run_turn",
                   "workflow", "workflow_run", "opportunity", "opportunity_candidate", "profile", "manifest_dep", "change_score",
-                  "lesson")
+                  "lesson", "help_score")
 # The code that builds L4 to L6: a change to any of it rebuilds them on the next run (rollup_code).
 ROLLUP_MODULES = ("rollup.py", "opportunities.py", "work_profile.py", "catalog.py", "claude_setup.py",
-                  "setup_changes.py", "scorecard.py", "lessons.py")
+                  "setup_changes.py", "scorecard.py", "lessons.py",
+                  "holdout.py")
 DEFAULT_ROOT = Path(os.environ.get("PSL_ROOT") or "~/.claude/projects").expanduser()
 # Files in the data folder that the plugin's welcome reads (hooks/digest.py; hooks.json names CHECKED too):
 CHECKED = ".checked"    # the user has listed opportunities once: the welcome stops for good
@@ -532,7 +534,7 @@ def run(root: Path, data_dir: Path, quiet: bool = False, session: str | None = N
     totals["help_delivered"] = hook_io.import_pending(conn, data_dir, "help_delivery", HELP_DELIVERY_COLUMNS,
                                                       required=HELP_DELIVERY_COLUMNS[:4], defaults={"held_back": 0})
     stored_code = conn.execute("SELECT value FROM meta WHERE key = 'rollup_code'").fetchone()
-    if not totals["changed"] and not totals["gone"] and stored_code and stored_code[0] == rollup_code(conn):
+    if not totals["changed"] and not totals["gone"] and not totals["help_delivered"] and stored_code and stored_code[0] == rollup_code(conn):
         totals["rolled_up"] = False  # nothing new: L4 to L6 are already current
         conn.close()
         return totals

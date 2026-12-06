@@ -26,6 +26,13 @@ def git(repo: Path, *args: str) -> str:
 
 
 class SessionNoteTest(StoreTestCase):
+    """These tests are about the help itself: holding back (#8, test_holdout.py) is off, so every delivery shows."""
+
+    def digest(self) -> dict:
+        out = super().digest()
+        self.conn().execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('holdout', 'off')")
+        return out
+
 
     def setUp(self) -> None:
         super().setUp()

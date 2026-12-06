@@ -11,8 +11,9 @@ on this branch stands, from your runs on it in the past 7 days (Help 2, #5).
 Each line only with its evidence. No note when: not a git repository, no store, the proactive_help setting is off,
 no run on this repository and branch in the past 7 days, or the branch's commits are merged into the default branch.
 It reads the store only (hook_io) and runs git with short timeouts; each note given is appended to
-pending/help_delivery.jsonl (kind session_note), which the next digest moves into help_delivery. Any error: nothing,
-exit 0.
+pending/help_delivery.jsonl (kind session_note), which the next digest moves into help_delivery. With the holdout
+setting on (the default), 1 in 10 sessions, chosen by a stable hash of the session, repository and branch, has the
+note held back (Eval 4, #8): recorded with held_back = 1 and not shown. Any error: nothing, exit 0.
 """
 from __future__ import annotations
 
@@ -201,16 +202,19 @@ def main(p: dict) -> dict | None:
             return None
         conn.execute("ATTACH DATABASE ? AS ev", ((data / "evidence.sqlite").as_uri() + "?mode=ro",))
         made = build(conn, cwd)
+        holdout = hook_io.setting(conn, "holdout", "on") == "on"
     finally:
         conn.close()
     if not made:
         return None
     text, repo, branch = made
+    where = hashlib.sha1(f"{repo}\0{branch}".encode()).hexdigest()[:16]
+    held = holdout and hook_io.held_back(session, KIND, where)  # without the source: one answer all session
     record = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"), "session_id": session, "kind": KIND,
-              "key": f"{hashlib.sha1(f'{repo}{chr(0)}{branch}'.encode()).hexdigest()[:16]}:{source}", "held_back": 0,
+              "key": f"{where}:{source}", "held_back": int(held),
               "text_hash": hashlib.sha1(text.encode()).hexdigest()[:16]}
-    if not hook_io.append_pending(data, "help_delivery", record):
-        return None  # not recorded: say nothing rather than help that is never counted
+    if not hook_io.append_pending(data, "help_delivery", record) or held:
+        return None  # not recorded: say nothing rather than help that is never counted; held back: say nothing
     return {"systemMessage": NOTICE,
             "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
 

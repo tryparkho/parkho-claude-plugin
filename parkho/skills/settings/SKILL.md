@@ -1,7 +1,7 @@
 ---
 name: settings
-description: Show or change Parkho's settings, internet access for the public skill catalog, the weekly limit on test sessions, and proactive help (past fixes for Claude after a failed command).
-argument-hint: "[internet on|off] [tests <sessions per week>] [proactive_help on|off]"
+description: Show or change Parkho's settings, internet access for the public skill catalog, the weekly limit on test sessions, proactive help (past fixes for Claude after a failed command), and holding back 1 in 10 of that help to measure it.
+argument-hint: "[internet on|off] [tests <sessions per week>] [proactive_help on|off] [holdout on|off]"
 disable-model-invocation: true
 allowed-tools: mcp__plugin_parkho_transcript-store
 ---
@@ -18,5 +18,6 @@ Every tool named here belongs to the `transcript-store` MCP server of this plugi
    - **Internet access** (off by default). Off: Parkho suggests public skills only from the reviewed catalog in this release. On: once a day it downloads the newer reviewed catalog and the files of text-only public skills from raw.githubusercontent.com. Nothing about the user is ever sent; matching happens on this computer.
    - **Weekly test limit** (not set by default). This is how many Claude Code sessions tests on the user's own past requests may use in 7 days. With no limit set, no test runs. Each test uses 1 to 4 sessions from the user's plan.
    - **Proactive help** (on by default). On: when a command fails with an error the user hit before in that repository, Parkho gives Claude up to 3 lines from their past runs (what fixed it, what did not help), once per session for each error; at each session start, Claude gets up to 5 lines on where the work on the current branch stands (from the past 7 days); and when Claude finishes a task that is a qualifying opportunity, the user sees one line offering its fix (at most one a day). Off: none of these.
-2. **Change** only what the user asked for, in $ARGUMENTS or in their reply: `internet on` / `internet off`, `tests <n>`, or `proactive_help on` / `proactive_help off`. With no change asked, ask with AskUserQuestion which one to change, with **Leave as is** as an option. Call `settings` with only that value (`internet`, `weekly_test_sessions` or `proactive_help`).
-3. **Confirm** in one line what changed. After a change to internet access, add that the next session's background refresh uses it. A change to proactive help applies from the next failed command or session start.
+   - **Holding back** (on by default). On: 1 in 10 of those past fixes and session-start notes, chosen at random, is held back and only recorded, so the scorecard can compare the user's runs with and without it. Off: every one is given.
+2. **Change** only what the user asked for, in $ARGUMENTS or in their reply: `internet on` / `internet off`, `tests <n>`, `proactive_help on` / `proactive_help off`, or `holdout on` / `holdout off`. With no change asked, ask with AskUserQuestion which one to change, with **Leave as is** as an option. Call `settings` with only that value (`internet`, `weekly_test_sessions`, `proactive_help` or `holdout`).
+3. **Confirm** in one line what changed. After a change to internet access, add that the next session's background refresh uses it. A change to proactive help or holding back applies from the next failed command or session start.

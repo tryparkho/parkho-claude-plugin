@@ -296,7 +296,30 @@ def verify_lessons(conn, c: Checks) -> None:
     bad = conn.execute(f"SELECT count(*) FROM help_delivery WHERE kind NOT IN ({','.join('?' * len(HELP_KINDS))}) "
                        "OR held_back NOT IN (0, 1)", tuple(HELP_KINDS)).fetchone()[0]
     c.check("help_delivery kind and held_back are known values", not bad, f"{bad} rows")
+    verify_help_score(conn, c)
     verify_nudges(conn, c)
+
+
+def verify_help_score(conn, c: Checks) -> None:
+    """help_score (Eval 4): one verdict per kind, no verdict below 5 cases in either arm, a turn-it-off row only from
+    a kind that Hurts."""
+    import holdout
+    import scorecard
+    for kind, n in conn.execute("SELECT kind, count(DISTINCT verdict || n_with || '/' || n_without) FROM help_score "
+                                "GROUP BY kind"):
+        c.check("help_score: one verdict and one n per kind of help", n == 1 and kind in holdout.KINDS, kind)
+    for r in conn.execute("SELECT * FROM help_score"):
+        ref = f"{r['kind']} {r['measure']}"
+        c.check("help_score verdict is known; Not enough runs yet below 5 cases in either arm",
+                r["verdict"] in scorecard.VERDICTS and (r["verdict"] == scorecard.NOT_ENOUGH
+                                                        or min(r["n_with"], r["n_without"]) >= scorecard.MIN_RUNS), ref)
+        c.check("help_score interval only with 5+ cases in each arm, low <= high",
+                r["low"] is None or (min(r["n_with"], r["n_without"]) >= scorecard.MIN_RUNS and r["low"] <= r["high"]),
+                ref)
+    hurting = {r[0] for r in conn.execute("SELECT DISTINCT kind FROM help_score WHERE verdict = ?", (scorecard.HURTS,))}
+    for o in conn.execute("SELECT opportunity_key, subject FROM opportunity WHERE signal = 'help_hurts'"):
+        c.check("a help_hurts row only for help that Hurts", o["subject"].removeprefix("help:") in hurting,
+                o["opportunity_key"])
 
 
 def verify_nudges(conn, c: Checks) -> None:

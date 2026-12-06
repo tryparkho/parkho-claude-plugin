@@ -71,3 +71,9 @@ Scope comes from the opportunity: `repo` means one repository (write inside it),
 - **A script**: move it to `~/.claude/parkho-archive/<name>` and remove the CLAUDE.md line that names it.
 - Then `decide` with decision `applied`, `fix_type` `archive` or `rollback`, and `target` the file you changed.
 - Never: remove more than the fix added, or act on a broad result (the scorecard never makes a row from one).
+
+## Turn off Parkho's own help (holdout rows)
+- Comes from: a `help_hurts` row. Parkho held back 1 in 10 of its past-fix notes or session-start notes at random, and runs with the help did worse than runs without it, beyond the interval. `scorecard` shows both arms under "Parkho's own help".
+- Goes in: Parkho's own setting, through the `settings` tool with `proactive_help` `off`, only after **Apply**. Say in the card that this also stops the other help Parkho gives in a session (past fixes, the session-start note and the end-of-task line); there is no switch for one kind alone.
+- Then `decide` with decision `applied`, `fix_type` `setting`, and `target` `proactive_help off`.
+- Never: change the setting without **Apply**, or edit any file for this row.

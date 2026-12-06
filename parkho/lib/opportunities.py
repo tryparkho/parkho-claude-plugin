@@ -34,6 +34,8 @@ paths, error templates, fingerprints, permission decisions) and L5 runs.
 | public_skill  | public_update        | a newer reviewed version of a public skill you copied                       |
 | archive       | no_effect            | a fix you applied made no difference over 15+ runs (scorecard.py)           |
 | rollback      | hurts                | a fix you applied made its runs worse (scorecard.py)                        |
+| setting       | help_hurts           | Parkho's own help in a session did worse than when held back (holdout.py):  |
+|               |                      | turn it off, only through apply-fix                                         |
 
 A blocked call never becomes a proposal to loosen the rule that blocked it; it becomes a CLAUDE.md line that
 tells the agent the allowed way. Blocked calls are grouped by the deny rule that blocked them (read from the
@@ -87,6 +89,7 @@ RULES = {
     "public_update": (1, 1, 1, 0),
     "no_effect": (1, 1, 1, 0),  # the scorecard (scorecard.py) found a fix made no difference: it waited for runs
     "hurts": (1, 1, 1, 0),      # the scorecard found a fix made things worse
+    "help_hurts": (1, 1, 1, 0), # Parkho's own help did worse than when it was held back (holdout.py)
 }
 FIX_FOR = {
     "script": "a script or Makefile target that runs these commands",
@@ -101,6 +104,7 @@ FIX_FOR = {
     "public_skill": "a public skill",
     "archive": "an Archive: switch it off and set it aside (restorable)",
     "rollback": "a Roll back: undo the change (keep a copy to restore)",
+    "setting": "a Parkho setting (/parkho:settings)",
 }
 MAX_CANDIDATES = 3  # public skills shown per row
 SAME_REQUEST = 0.8        # requests this similar are "the same request"
