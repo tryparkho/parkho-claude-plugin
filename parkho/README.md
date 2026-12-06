@@ -43,7 +43,7 @@ Your store, what you chose (**Dismiss**, **Never**) and your settings carry over
 | Command | What it does |
 |---|---|
 | `/parkho:check-opportunities` | Reads what is new in your history, then lists what is worth fixing, numbered, each with how often it happened and its cheapest fix, as code found them. Changes no file. Whether your setup already covers one, or conflicts with it, `apply-fix` checks for the one you pick. Below the list, **Your changes**: each change to your setup with its verdict (see below). |
-| `/parkho:apply-fix <number>` | Drafts the fix for one opportunity from your own past sessions, shows it with the exact change, and applies it only after you choose **Apply**. **Dismiss** hides it for now; **Never** stops it for good. For a text-only public skill it can first test it on one of your past requests (see below). |
+| `/parkho:apply-fix <number>` | Drafts the fix for one opportunity from your own past sessions, shows it with the exact change, and applies it only after you choose **Apply**. **Dismiss** hides it for now; **Never** stops it for good. For a text fix (a skill, a text-only public skill, a CLAUDE.md line, a hook or a permission rule) it can first test it on your past requests, with and without it ([Tests](#tests-before-a-fix-ships)). |
 | `/parkho:settings` | Shows and changes Parkho's settings: internet access for the catalog download (off until you turn it on), the weekly limit on test sessions (unset until you choose one), and past fixes for Claude after a failed command and the session-start note (`proactive_help`, on until you turn it off). |
 
 ## Public skills
@@ -53,7 +53,7 @@ A public skill is a skill, plugin or MCP server someone else wrote and published
 - **Use what you have.** When a skill, agent or MCP server you already have covers the need and Claude did the work without it, the fix is a CLAUDE.md line saying when to use it, not something new.
 - **Text-only skills** are copied, after you choose **Apply**, byte for byte with their licence into `~/.claude/skills/<name>/`. Parkho records where each came from and never overwrites a folder.
 - **Plugins and skills that run code** are installed by you: Parkho shows the `/plugin marketplace add` and `/plugin install` commands. It never edits settings to install one, and never uses `npx skills`.
-- **Tests.** Before suggesting a text-only skill, Parkho can replay one of your past requests: once to see whether Claude loads the skill on its own, once without it to see whether Claude even needs it. Each test runs Claude Code itself (`claude -p`) in a throwaway copy of the repository, like a session you start, so it uses your Claude Code plan. It runs only after you choose **Run the test**, within the weekly limit you set, with pushes, deploys and edits outside the copy denied. Test sessions never show up as your own work.
+- **Tests.** Before suggesting a text-only skill, Parkho can replay your past requests: to see whether Claude loads the skill on its own, and with and without it to see whether it makes a difference ([Tests](#tests-before-a-fix-ships)).
 - **Room.** Claude Code gives skill descriptions a fixed share of the context. When yours is nearly full, a new public skill goes in name-only, paired with an **Archive** of one you have not used.
 - **After you add one**, Parkho watches whether it is used. Unused for 30 days, it proposes an Archive (moved to `~/.claude/parkho-archive/`, restorable). When your model changes, it suggests testing again; when the catalog has a newer reviewed version, it shows what changed.
 - **Never** on a public skill stops it being suggested anywhere. A skill you removed is not suggested again.
@@ -74,6 +74,25 @@ Each verdict comes with its numbers: runs before and after, the measure, its val
 - **One model.** When your model changed inside the window, only runs on one model are compared, and the verdict says so.
 - **Proposals, never actions.** A fix with **No effect** becomes an **Archive** row, and one that **Hurts** a **Roll back** row, in `/parkho:check-opportunities`. Each takes one **Apply** in `/parkho:apply-fix`; nothing is removed by itself. Broad results are shown but never become a row.
 - **Receipt.** At most once a month, the list starts with what your fixes saved: "Your fixes saved about 2 hours over 40 runs this month" (median time saved per run, times runs in the last 30 days, over changes that Help).
+
+## Tests before a fix ships
+
+In `/parkho:apply-fix`, a text fix (a skill, a text-only public skill, a CLAUDE.md line, a hook or a permission rule) can be tested on your own past requests before you choose **Apply**:
+
+> Test it on 3 of your past requests (7 sessions, from your weekly limit)
+
+The result is in the card, above **Apply**:
+
+> With the fix: 3 of 3 passed your tests, 2 failed calls. Without: 1 of 3, 9 failed calls. The two runs without it differed by 1 failed call, so this is beyond noise.
+
+- **Which requests.** Up to 3 of the opportunity's runs that opened with a request you typed: runs that struggled first, then runs with a test, lint or build command, then the newest.
+- **With and without.** Each request runs once without the fix and once with it. The fix goes only into that run's throwaway copy of the repository (a git worktree at the commit the run started from, inside Parkho's store): the skill in its `.claude/skills/`, the line appended to its `CLAUDE.md`, the hook or rule in its `.claude/settings.json`. Your checkout is never touched, and each copy is removed afterwards.
+- **The noise band.** The first request runs a second time without the fix. Two runs of the same thing differ by chance; a difference counts only when it is bigger than that.
+- **Grading, by code.** The run's own check is re-run in the copy, and failed calls, turns and tokens are counted. **Beyond noise** only when the difference with the fix (the mean per request) is bigger than the difference between the two runs without it, on the same measure, and at least 2 of the requests move the same way. Otherwise **within noise**: the test can't tell the fix from chance. A fix that makes things worse beyond noise says so.
+- **A model judge, only with no check.** When none of the requests had a check, Claude Code (`claude -p`, no tools) reads the two answers for each request in random order, not told which had the fix, and says which better completes the request. Each judge run is one more session, and its result is marked as weaker evidence.
+- **Cost.** Sessions = 2 × requests + 1 (plus one per request for a judge), shown before anything starts and counted against the weekly limit you set in `/parkho:settings`. No limit set, no test; a test over what is left this week is refused. Tests run only after you choose **Run the test**.
+- **Safety.** Each run is Claude Code itself in the copy, so it uses your Claude Code plan. Pushing, publishing, deploying and the network clients are denied; it may run only the programs the original run ran (a hook or rule in the fix that would run more is refused); edits only inside the copy; sessions are not saved, and never show up as your own work.
+- **Afterwards.** Once the fix is applied, `scorecard` shows the paired result next to the live verdict from your real runs.
 
 ## Past fixes after a failed command
 
@@ -160,7 +179,7 @@ Claude Code deletes CLI transcripts after 30 days by default. To give the digest
 
 ## Tools Claude gets
 
-The plugin starts an MCP server, `transcript-store`, that the three commands use. Claude can also use it directly: `opportunities`, `opportunity`, `workflows`, `runs`, `run`, `turn`, `event`, `brief`, `errors`, `find`, `changes` (what changed in your setup, and when), `scorecard` (each change's verdict and numbers), `sql` (read-only), and setup tools (`claude_md`, `permissions`, `hooks`, `skills`, `commands`, `agents`, `mcp_servers`, `memory`) that never return secret values, and public skill tools (`public_skill`, `public_install`, `test_plan`, `test_start`, `test_status`, `settings`). `refresh`, `decide`, `settings` and `test_start` write only to the plugin's own store; `public_install` copies a reviewed skill into `~/.claude/skills/`, and the commands call it only after you choose **Apply**.
+The plugin starts an MCP server, `transcript-store`, that the three commands use. Claude can also use it directly: `opportunities`, `opportunity`, `workflows`, `runs`, `run`, `turn`, `event`, `brief`, `errors`, `find`, `changes` (what changed in your setup, and when), `scorecard` (each change's verdict and numbers), `sql` (read-only), and setup tools (`claude_md`, `permissions`, `hooks`, `skills`, `commands`, `agents`, `mcp_servers`, `memory`) that never return secret values, and public skill tools (`public_skill`, `public_install`), test tools (`test_plan`, `test_start`, `test_status`: a load check, a run without a skill, or a paired test of a drafted fix), and `settings`. `refresh`, `decide`, `settings` and `test_start` write only to the plugin's own store; `public_install` copies a reviewed skill into `~/.claude/skills/`, and the commands call it only after you choose **Apply**.
 
 ## Development
 

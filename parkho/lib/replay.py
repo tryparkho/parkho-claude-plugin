@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests a public skill on your own past requests (D8): a load check, and one run without the skill.
+"""Tests a fix on your own past requests (D8, Eval 3): a load check, one run without a skill, and a paired test.
 
   python3 replay.py run <test id> --data DIR      the detached job that test_start starts
 
@@ -9,6 +9,14 @@
   no-skill run   the run's opening request, as it was, without the skill. Graded by code: the run's own last check
                  (its test or lint command) re-run in the replay's folder, and the agent's failed calls. "managed
                  without it" means a skill is not needed for this; "struggled without it" means it may be.
+  paired test    a text fix (a public skill, or the drafted skill, CLAUDE.md line, hook or permission rule) on up to
+                 3 of the row's runs, those that struggled first, then those with a check. Each runs once without the
+                 fix and once with it placed in its own worktree; the first runs once more without it, for the noise
+                 band (sessions: 2 x cases + 1). Graded by code: the check re-run, failed calls, turns, tokens. "helps"
+                 or "hurts" only when the mean with-minus-without difference per case is larger than the two
+                 without-runs' difference on the same measure and at least 2 cases move the same way; otherwise
+                 "within noise". Only when no case has a check, a blind judge (`claude -p`, the two answers in random
+                 order, one session per case) says which better completes the request: weaker evidence.
 
 Each replay runs `claude -p` in a git worktree at the commit the run started from, inside the store's replays/
 folder, so your checkout is never touched; the worktree is removed afterwards. Sessions are not saved

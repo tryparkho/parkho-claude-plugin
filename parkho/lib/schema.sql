@@ -503,8 +503,8 @@ CREATE TABLE IF NOT EXISTS test_run (
   started         TEXT NOT NULL,
   ended           TEXT,
   sessions        INTEGER NOT NULL,  -- Claude Code sessions it started
-  result          TEXT NOT NULL,     -- running | passed | failed | error
-  details         TEXT               -- JSON: per run, what was checked and what happened
+  result          TEXT NOT NULL,     -- running | error | loaded | not loaded | managed without it | struggled without it | helps | hurts | mixed | within noise | too few cases
+  details         TEXT               -- JSON: per run (paired: per case and arm), what was checked and what happened
 );
 
 -- Not rebuilt: your Parkho settings (/parkho:settings).

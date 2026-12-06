@@ -38,3 +38,5 @@ Running and reading:
 - `self.verify()`: runs `lib/verify.py` on the store; assert `returncode == 0`.
 
 Hooks: set `PSL_HOOK_NO_SPAWN=1` so `hooks/nudge.py` does not start its background digest (test_nudge.py does, except where it tests that digest). Run them with `subprocess.run([sys.executable, "parkho/hooks/<hook>.py"], input=json.dumps(payload), env=dict(os.environ), capture_output=True, timeout=5)` inside a test, so they see the temp store.
+
+Replays: no test starts a real `claude -p`. Set `PSL_REPLAY_NO_SPAWN=1` so `replay.start` records the test without starting its background job, then call `replay.run_job(data, ids, runner=fake, rng=random.Random(seed))`; the fake runner takes `(args, cwd, timeout, stop=None)` and returns `(stream-json events, how it ended)` (see `test_replay_paired.py`).
