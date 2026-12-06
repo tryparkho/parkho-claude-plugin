@@ -24,6 +24,7 @@ from pathlib import Path
 
 import work_profile
 from extract import server_of_tool, similarity, word_overlap
+from lessons import git_root  # noqa: F401 (rollup.git_root: the hook needs it without importing rollup)
 from turns import parse_ts
 
 # L5: what starts a run
@@ -70,19 +71,6 @@ STATUS_TOO_EARLY = "Too early to tell"
 
 
 # ---------------------------------------------------------------- helpers
-
-
-def git_root(cwd: str | None, cache: dict) -> str | None:
-    if not cwd:
-        return None
-    if cwd not in cache:
-        root = cwd
-        for d in [Path(cwd), *Path(cwd).parents]:
-            if (d / ".git").exists():
-                root = str(d)
-                break
-        cache[cwd] = root
-    return cache[cwd]
 
 
 def local_day(ts: str | None) -> str:
@@ -449,7 +437,7 @@ def _insert(conn, table: str, row: dict) -> None:
 
 def rebuild(conn) -> dict:
     """Rebuilds L4 to L6 from the stored L0 to L3. Call inside a transaction."""
-    for table in ("change_score", "opportunity_candidate", "opportunity", "profile", "manifest_dep", "workflow_run", "workflow",
+    for table in ("lesson", "change_score", "opportunity_candidate", "opportunity", "profile", "manifest_dep", "workflow_run", "workflow",
                   "run_turn", "run", "task", "session"):
         conn.execute(f"DELETE FROM {table}")
     files = {r["file_key"]: dict(r) for r in conn.execute("SELECT * FROM source_file")}
@@ -608,6 +596,11 @@ def rebuild(conn) -> dict:
         _insert(conn, "opportunity", o)
     for c in candidates:
         _insert(conn, "opportunity_candidate", c)
+
+    # L6: past fixes for an error, for the fix_memory hook (lessons.py)
+    import lessons
+    for row in lessons.build(own, steps, commands, error_texts):
+        _insert(conn, "lesson", row)
 
     # L4: sessions and tasks
     runs_per_session = Counter(r["session_id"] for r in runs)

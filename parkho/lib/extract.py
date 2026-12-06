@@ -404,6 +404,15 @@ def error_facts(text: str) -> tuple[int | None, str, bool]:
     return exit_code, normalize_error(first), soft
 
 
+ERROR_FAMILY_WORDS = 8  # errors whose first 8 words match are one family (one guard, several wordings)
+
+
+def error_family(template: str) -> str:
+    """An error template's family: its first 8 words. The recurring_error row, the lessons and the fix_memory hook
+    group errors by it."""
+    return " ".join(template.split()[:ERROR_FAMILY_WORDS])
+
+
 # ---------------------------------------------------------------- MinHash fingerprint
 
 _P = (1 << 61) - 1

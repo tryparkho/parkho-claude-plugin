@@ -59,7 +59,7 @@ from collections import Counter, defaultdict
 from itertools import combinations
 from pathlib import Path
 
-from extract import SHELL_WORDS, server_name, similarity
+from extract import SHELL_WORDS, error_family, server_name, similarity
 from rollup import CHECKS, FOLLOW_UP_MAX_WORDS, GENERIC_COMMANDS, UnionFind
 from turns import parse_ts
 
@@ -88,7 +88,6 @@ RULES = {
     "no_effect": (1, 1, 1, 0),  # the scorecard (scorecard.py) found a fix made no difference: it waited for runs
     "hurts": (1, 1, 1, 0),      # the scorecard found a fix made things worse
 }
-ERROR_FAMILY_WORDS = 8    # errors whose first 8 words match are one family (one guard, several wordings)
 FIX_FOR = {
     "script": "a script or Makefile target that runs these commands",
     "slash_command": "a slash command you call by name instead of typing the request",
@@ -271,10 +270,6 @@ def early_read(b: Builder, runs, steps) -> None:
             b.add("claude_md", "early_read", f"{repo}|{path}",
                   f"The agent reads {path} at the start of {len(rs)} runs; a CLAUDE.md line could carry what it needs from it",
                   rs.keys(), rs.values(), repo=None if repo == "?" else repo)
-
-
-def error_family(template: str) -> str:
-    return " ".join(template.split()[:ERROR_FAMILY_WORDS])
 
 
 def recurring_error(b: Builder, runs, steps, errors: dict[int, str]) -> None:

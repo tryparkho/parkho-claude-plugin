@@ -64,6 +64,37 @@ def session_lines(sid: str, cwd: Path, ts: str = "2026-12-01T10:00:00Z", prompt:
     return lines
 
 
+def runs_lines(sid: str, cwd: Path, runs: list[tuple[str, list]], ts: str = "2026-12-01T10:00:00Z",
+               model: str = "claude-opus-5", version: str = "2.1.300") -> list[dict]:
+    """A session of several runs: each (prompt, calls), the prompt over 5 words so it starts a run. A call is
+    ("Bash", command, error or None) or (tool, file_path) for Edit/Write/Read. Records are 5 seconds apart."""
+    from datetime import datetime, timedelta
+    t0 = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ")
+    clock = iter(range(0, 10**6, 5))
+    at = lambda: (t0 + timedelta(seconds=next(clock))).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+    lines, parent, n = [], None, 0
+    for prompt, calls in runs:
+        p = record("user", sid, at(), prompt, cwd, parent, version=version)
+        lines.append(p)
+        parent = p["uuid"]
+        for call in calls:
+            n += 1
+            tid = f"t{n}"
+            if call[0] == "Bash":
+                inp, error = {"command": call[1]}, call[2]
+            else:
+                inp, error = {"file_path": str(cwd / call[1])}, None
+            a = record("assistant", sid, at(), [{"type": "tool_use", "id": tid, "name": call[0], "input": inp}],
+                       cwd, parent, version=version, requestId=f"req-{sid[:8]}-{n}")
+            a["message"].update({"model": model, "usage": {"input_tokens": 10, "output_tokens": 5}})
+            r = record("user", sid, at(), [{"type": "tool_result", "tool_use_id": tid, "is_error": bool(error),
+                                             "content": f"Exit code 1\n{error}" if error else "ok"}],
+                       cwd, a["uuid"], version=version)
+            lines += [a, r]
+            parent = r["uuid"]
+    return lines
+
+
 class StoreTestCase(unittest.TestCase):
     """A temp home (with ~/.claude), transcripts root and store per test."""
 
@@ -105,6 +136,14 @@ class StoreTestCase(unittest.TestCase):
         proj = self.root / ingest.project_dir_name(cwd)
         proj.mkdir(parents=True, exist_ok=True)
         (proj / f"{sid}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in session_lines(sid, cwd, **kw)))
+        return sid
+
+    def session_of_runs(self, cwd: Path, runs: list[tuple[str, list]], sid: str | None = None, **kw) -> str:
+        """Writes one session of several runs (see runs_lines). Returns its id."""
+        sid = sid or str(uuid.uuid4())
+        proj = self.root / ingest.project_dir_name(cwd)
+        proj.mkdir(parents=True, exist_ok=True)
+        (proj / f"{sid}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in runs_lines(sid, cwd, runs, **kw)))
         return sid
 
     def write(self, path: Path, text: str) -> Path:

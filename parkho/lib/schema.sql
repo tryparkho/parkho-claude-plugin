@@ -417,6 +417,24 @@ CREATE TABLE IF NOT EXISTS change_score (
   PRIMARY KEY (change_id, measure)
 ) WITHOUT ROWID;
 
+-- L6: past fixes for an error (lessons.py): in one repository, a command class that failed with an error family in
+-- 2+ runs across 2+ sessions, and what came before the same command class passed. Only rows that qualify (a fix
+-- step seen before a pass in 1+ run). hooks/fix_memory.py reads one row by key when a command fails.
+CREATE TABLE IF NOT EXISTS lesson (
+  lesson_key    TEXT PRIMARY KEY,  -- lessons.key(repo, family, command_class)
+  repo          TEXT NOT NULL,
+  family        TEXT NOT NULL,     -- the error family: the first 8 words of the error template
+  command_class TEXT NOT NULL,     -- the failing command's class ("npm test")
+  runs          INTEGER NOT NULL,  -- runs where it failed this way
+  sessions      INTEGER NOT NULL,
+  fixed_runs    INTEGER NOT NULL,  -- runs where the top fix step came before the same command class passed
+  latest        TEXT NOT NULL,     -- local day of the latest such run
+  fix_steps     TEXT NOT NULL,     -- JSON [{kind: command|edit, what: template or file, runs}], at most 2, commands first
+  dead_ends     TEXT NOT NULL,     -- JSON [{what: template, runs}]: commands after which the same error came again
+  run_keys      TEXT NOT NULL,     -- JSON
+  refs          TEXT NOT NULL      -- JSON, <file_key>:<line> of the failures (at most 20)
+) WITHOUT ROWID;
+
 -- Not rebuilt: the commit each run most likely started from, found once with git (rollup.start_commit).
 CREATE TABLE IF NOT EXISTS git_cache (
   key        TEXT PRIMARY KEY,   -- "<repo>|<branch>|<run start time>"
