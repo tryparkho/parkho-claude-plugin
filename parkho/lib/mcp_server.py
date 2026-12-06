@@ -463,7 +463,8 @@ SETTINGS = {
                                    "Not set: no tests run. A test of one public skill uses 1 to 4 sessions."),
     "proactive_help": ("on", "on | off. On (the default): when a command fails with an error you hit before in this "
                              "repository, Parkho gives Claude up to 3 lines from your past runs: what fixed it and "
-                             "what did not help. Off: Parkho adds nothing to Claude's context on its own."),
+                             "what did not help; and when Claude finishes a task that is a qualifying opportunity, "
+                             "you see one line offering its fix (at most one a day). Off: neither."),
 }
 ON_OFF = ("internet", "proactive_help")  # settings that are on or off
 
@@ -731,7 +732,7 @@ TOOLS = {
                _schema({"project": {"type": "string"}}), tool_memory),
     "settings": ("Parkho's settings: internet access for the catalog download (off by default), the weekly limit "
                  "of test sessions (not set by default: no tests), and proactive help, past fixes given to Claude "
-                 "after a failed command (on by default). Without arguments it only shows them; change one only "
+                 "after a failed command and a fix offered at the end of a task (on by default). Without arguments it only shows them; change one only "
                  "after the user said so.",
                  _schema({"internet": {"type": "string", "enum": ["on", "off"]},
                           "weekly_test_sessions": {"type": "integer", "minimum": 0, "maximum": 200},

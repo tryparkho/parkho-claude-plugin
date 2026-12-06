@@ -24,6 +24,7 @@ from opportunities import RULES  # noqa: E402
 from rollup import UNPROVEN_GROUP  # noqa: E402
 from ingest import connect, default_data_dir, head_hash  # noqa: E402
 import lessons  # noqa: E402
+import nudges  # noqa: E402
 import scorecard  # noqa: E402
 import setup_changes  # noqa: E402
 
@@ -271,6 +272,18 @@ def verify_lessons(conn, c: Checks) -> None:
     bad = conn.execute(f"SELECT count(*) FROM help_delivery WHERE kind NOT IN ({','.join('?' * len(HELP_KINDS))}) "
                        "OR held_back NOT IN (0, 1)", tuple(HELP_KINDS)).fetchone()[0]
     c.check("help_delivery kind and held_back are known values", not bad, f"{bad} rows")
+    verify_nudges(conn, c)
+
+
+def verify_nudges(conn, c: Checks) -> None:
+    """nudge: known outcomes, an outcome from a decision only where one exists, at most one line a day."""
+    for n in conn.execute("SELECT n.*, d.decision FROM nudge n LEFT JOIN decision d USING (opportunity_key)"):
+        k = n["opportunity_key"]
+        c.check("nudge response is a known value", n["response"] is None or n["response"] in nudges.RESPONSES, k)
+        c.check("nudge response follows the decision", n["decision"] is None and n["response"] in (None, "ignored")
+                or n["decision"] is not None and n["response"] == n["decision"], k)
+    per_day = conn.execute("SELECT substr(ts, 1, 10) day, count(*) n FROM nudge GROUP BY day HAVING n > 2").fetchall()
+    c.check("nudge at most one a day (two where UTC and local days differ)", not per_day, [tuple(r) for r in per_day])
 
 
 def verify_scorecard(conn, c: Checks) -> None:

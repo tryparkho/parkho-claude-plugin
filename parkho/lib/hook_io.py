@@ -21,7 +21,7 @@ from typing import Callable
 
 PENDING = "pending"         # folder in the store for records hooks append
 LOCK_WAIT_S = 0.2           # how long a hook waits for the pending file while a digest imports it
-MIN_SCHEMA = 13             # the first store schema with lesson and help_delivery
+MIN_SCHEMA = 14             # the first store schema with lesson and help_delivery
 
 
 def default_data_dir() -> Path:
@@ -45,7 +45,8 @@ def open_store(data: Path, min_schema: int = MIN_SCHEMA) -> sqlite3.Connection |
     path = data / "index.sqlite"
     if not path.exists():
         return None
-    conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=0.5)
+    conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=0.2)
+    conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA query_only = ON")
     row = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
     if not row or not str(row[0]).isdigit() or int(row[0]) < min_schema:

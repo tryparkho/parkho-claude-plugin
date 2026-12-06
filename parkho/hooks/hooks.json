@@ -1,5 +1,5 @@
 {
-  "description": "Keeps the Parkho store current: the first session after install builds it from your history, later sessions add what is new, in the background. Until you first run /parkho:check-opportunities, each session also shows one line naming it, at its start or first message; after that, messages cost one file check. When a shell command fails with an error you hit before in this repository, it gives Claude what fixed it in your past runs (read-only, once per session per error; turn it off with /parkho:settings).",
+  "description": "Keeps the Parkho store current: the first session after install builds it from your history, later sessions add what is new, in the background. Until you first run /parkho:check-opportunities, each session also shows one line naming it, at its start or first message; after that, messages cost one file check. When Claude finishes a turn whose work is a qualifying opportunity, shows one line offering /parkho:apply-fix (at most one a day), then adds the session's new lines to the store in the background. When a shell command fails with an error you hit before in this repository, gives Claude what fixed it in your past runs (read-only, once per session per error). /parkho:settings proactive_help off stops both.",
   "hooks": {
     "PostToolUseFailure": [
       {
@@ -26,6 +26,14 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/digest.py"
             ],
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/nudge.py"
+            ],
+            "timeout": 5
           }
         ]
       }
@@ -37,6 +45,20 @@
             "type": "command",
             "timeout": 10,
             "command": "[ -e \"$CLAUDE_PLUGIN_DATA/store/.checked\" ] || python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/digest.py\""
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/nudge.py"
+            ],
+            "timeout": 5
           }
         ]
       }

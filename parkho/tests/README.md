@@ -37,4 +37,4 @@ Running and reading:
 - `self.mcp()`: the MCP server module pointed at this store; call `server.tool_decide({...})` or `server.TOOLS[name][2]({...})`.
 - `self.verify()`: runs `lib/verify.py` on the store; assert `returncode == 0`.
 
-Hooks: run them with `subprocess.run([sys.executable, "parkho/hooks/<hook>.py"], input=json.dumps(payload), env=dict(os.environ), capture_output=True, timeout=5)` inside a test, so they see the temp store.
+Hooks: set `PSL_HOOK_NO_SPAWN=1` so `hooks/nudge.py` does not start its background digest (test_nudge.py does, except where it tests that digest). Run them with `subprocess.run([sys.executable, "parkho/hooks/<hook>.py"], input=json.dumps(payload), env=dict(os.environ), capture_output=True, timeout=5)` inside a test, so they see the temp store.
