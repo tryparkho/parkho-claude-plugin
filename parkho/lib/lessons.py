@@ -13,11 +13,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from extract import command_class, error_facts, error_family, redact
+from extract import command_class, error_facts, error_family, one_line, redact
 
 MAX_STEPS = 2        # fix steps kept per lesson, commands first
 MAX_DEAD_ENDS = 2
@@ -160,23 +159,18 @@ def build(runs: list[dict], steps: dict[str, list[dict]], commands: dict[int, st
 # ---------------------------------------------------------------- the note to Claude (read by the hook)
 
 
-def _clean(what: str) -> str:
-    """One template or file name as it may appear in the note: secrets masked, no backticks or line breaks, short."""
-    t = re.sub(r"\s+", " ", redact(str(what))).replace("`", "'").strip()
-    return t if len(t) <= MAX_WHAT else t[:MAX_WHAT - 1] + "…"
-
-
 def note(row: dict) -> str:
     """The note for Claude, built only from the lesson's fields and fixed wording; never any tool output."""
     steps = json.loads(row["fix_steps"])
-    did = " and ".join(f"ran `{_clean(s['what'])}`" if s["kind"] == "command" else f"edited `{_clean(s['what'])}`"
+    did = " and ".join(f"{'ran' if s['kind'] == 'command' else 'edited'} `{one_line(s['what'], MAX_WHAT)}`"
                        for s in steps)
-    lines = [f"- This error came up in {int(row['runs'])} past runs in this repository (latest {_clean(row['latest'])}).",
+    lines = [f"- This error came up in {int(row['runs'])} past runs in this repository "
+             f"(latest {one_line(row['latest'], MAX_WHAT)}).",
              f"- What fixed it: {did}, then the same command passed "
              f"({int(row['fixed_runs'])} of those runs)."]
     dead = json.loads(row["dead_ends"])
     if dead:
-        lines.append("- Tried and did not help: " + ", ".join(f"`{_clean(d['what'])}`" for d in dead) + ".")
+        lines.append("- Tried and did not help: " + ", ".join(f"`{one_line(d['what'], MAX_WHAT)}`" for d in dead) + ".")
     text = "\n".join([HEADER] + lines[:MAX_LINES])
     while len(text) > MAX_CHARS and len(lines) > 2:
         lines.pop()

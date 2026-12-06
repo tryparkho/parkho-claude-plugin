@@ -104,6 +104,15 @@ def redact(value: Any) -> Any:
     return value
 
 
+def one_line(text: Any, cap: int, code: bool = False) -> str:
+    """Code-written text as a help hook may show it: secrets masked, on one line, cut at `cap` characters. Backticks
+    become ' so the text can sit inside `...`, unless `code` (text that already marks its own code with them)."""
+    t = " ".join(redact(str(text or "")).split())
+    if not code:
+        t = t.replace("`", "'")
+    return t if len(t) <= cap else t[:cap - 1].rstrip() + "…"
+
+
 def _trim_values(value: Any) -> Any:
     if isinstance(value, str):
         return trim(value, LIMIT_INPUT_VALUE)

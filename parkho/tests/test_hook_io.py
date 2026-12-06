@@ -1,0 +1,37 @@
+"""The shared in-turn hook helpers (lib/hook_io.py) that every help hook reads its settings through."""
+from __future__ import annotations
+
+import sqlite3
+import unittest
+
+from tests.helpers import LIB  # noqa: F401 (puts lib on the path)
+
+import hook_io
+from extract import one_line
+
+
+class HelpOnTest(unittest.TestCase):
+    def test_only_an_explicit_off_turns_help_off(self):
+        """The same rule in fix_memory, session_note and nudge: no setting means on."""
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT)")
+        self.assertTrue(hook_io.help_on(conn))
+        for value, on in (("on", True), ("off", False), ("OFF", False), (" off ", False), ("yes", True), ("", True)):
+            with self.subTest(value):
+                conn.execute("INSERT OR REPLACE INTO setting VALUES ('proactive_help', ?)", (value,))
+                self.assertEqual(hook_io.help_on(conn), on)
+
+
+class OneLineTest(unittest.TestCase):
+    def test_masks_secrets_joins_lines_and_caps(self):
+        text = one_line("export  API_KEY=sk-ant-abcdefghijklmnopqrstuvwxyz0123456789\nthen `run` it", 60)
+        self.assertNotIn("abcdefghijklmnop", text)
+        self.assertNotIn("\n", text)
+        self.assertNotIn("`", text)
+        self.assertLessEqual(len(one_line("x " * 100, 20)), 20)
+        self.assertTrue(one_line("x " * 100, 20).endswith("…"))
+        self.assertEqual(one_line("keep `code` here", 80, code=True), "keep `code` here")
+
+
+if __name__ == "__main__":
+    unittest.main()

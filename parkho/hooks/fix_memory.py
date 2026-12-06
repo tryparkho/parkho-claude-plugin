@@ -35,7 +35,7 @@ def main(p: dict) -> dict | None:
     if conn is None:
         return None
     try:
-        if hook_io.setting(conn, "proactive_help", "on") != "on":
+        if not hook_io.help_on(conn):
             return None
         key = lessons.failure_key(p.get("cwd"), command, error)
         row = lessons.lookup(conn, key) if key else None

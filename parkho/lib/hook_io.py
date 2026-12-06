@@ -62,6 +62,11 @@ def setting(conn: sqlite3.Connection, key: str, default: str) -> str:
     return str(row[0]) if row and row[0] is not None else default
 
 
+def help_on(conn: sqlite3.Connection) -> bool:
+    """The proactive_help setting, as every help hook reads it: only an explicit "off" turns help off."""
+    return setting(conn, "proactive_help", "on").strip().lower() != "off"
+
+
 HOLD_BACK = 0.1             # Eval 4 (#8): the share of Parkho's own help held back to measure it
 
 

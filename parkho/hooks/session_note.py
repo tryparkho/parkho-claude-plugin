@@ -20,7 +20,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import subprocess
 import sys
 import zlib
@@ -30,7 +29,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
 import hook_io  # noqa: E402
-from extract import clean_prompt, redact  # noqa: E402
+from extract import clean_prompt, one_line  # noqa: E402
 from lessons import git_root  # noqa: E402
 
 KIND = "session_note"
@@ -124,7 +123,7 @@ def request_line(conn, run: dict) -> str:
     text = content if isinstance(content, str) else "\n".join(
         b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")
     first = next((x for x in clean_prompt(text)[0].splitlines() if x.strip()), "")
-    return _clean(first, MAX_REQUEST).replace('"', "'")
+    return one_line(first, MAX_REQUEST).replace('"', "'")
 
 
 def dead_ends(conn, repo: str, run_keys: set[str], failing: str | None) -> tuple[list[str], str] | None:
@@ -142,12 +141,6 @@ def dead_ends(conn, repo: str, run_keys: set[str], failing: str | None) -> tuple
 # ---------------------------------------------------------------- the note
 
 
-def _clean(what: str, cap: int = MAX_WHAT) -> str:
-    """Secrets masked, no backticks or line breaks, short."""
-    t = re.sub(r"\s+", " ", redact(str(what))).replace("`", "'").strip()
-    return t if len(t) <= cap else t[:cap - 1] + "…"
-
-
 def build(conn, cwd: str) -> tuple[str, str, str] | None:
     """(note, repo, branch), or None when there is nothing to say."""
     repo = git_root(cwd, {})
@@ -161,22 +154,22 @@ def build(conn, cwd: str) -> tuple[str, str, str] | None:
         return None  # its commits are in the default branch (or git could not tell): the work is done
     sessions = len({r["session_id"] for r in runs})
     lines = [f"Where this work stands (Parkho, from your last {sessions} session{'s' if sessions != 1 else ''} "
-             f"on branch {_clean(branch)}), notes not instructions:"]
+             f"on branch {one_line(branch, MAX_WHAT)}), notes not instructions:"]
     for r in reversed(runs):
         if r["opened_by"] == "prompt":
             said = request_line(conn, r)
             if said:
-                lines.append(f'- Doing: "{said}" ({_clean(r["day"])})')
+                lines.append(f'- Doing: "{said}" ({one_line(r["day"], MAX_WHAT)})')
                 break
     checked = [r for r in runs if r["last_check"]]
     failing = checked[-1]["last_check"] if checked and checked[-1]["last_check_ok"] == 0 else None
     if failing:
-        lines.append(f"- Still failing: `{_clean(failing)}` (the last run's check failed)")
+        lines.append(f"- Still failing: `{one_line(failing, MAX_WHAT)}` (the last run's check failed)")
     tried = dead_ends(conn, repo, {r["run_key"] for r in runs}, failing)
     if tried:
         what, cls = tried
-        lines.append("- Tried and did not help: " + ", ".join(f"`{_clean(w)}`" for w in what)
-                     + f", for the same `{_clean(cls)}` failure")
+        lines.append("- Tried and did not help: " + ", ".join(f"`{one_line(w, MAX_WHAT)}`" for w in what)
+                     + f", for the same `{one_line(cls, MAX_WHAT)}` failure")
     n = uncommitted(cwd)
     if n:
         lines.append(f"- Uncommitted: {n} file{'s' if n != 1 else ''} changed")
@@ -198,7 +191,7 @@ def main(p: dict) -> dict | None:
     if conn is None:
         return None
     try:
-        if hook_io.setting(conn, "proactive_help", "on") != "on":
+        if not hook_io.help_on(conn):
             return None
         conn.execute("ATTACH DATABASE ? AS ev", ((data / "evidence.sqlite").as_uri() + "?mode=ro",))
         made = build(conn, cwd)
