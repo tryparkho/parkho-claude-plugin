@@ -5,6 +5,7 @@
   python3 ingest.py --rederive      rebuild L2 and L3 from the stored evidence (L1); no transcript is read
   python3 ingest.py --data DIR      where the two databases live (default below)
   python3 ingest.py --quiet         for a hook: one line when something changed, nothing otherwise
+  python3 ingest.py --session ID    read only that session's transcripts (the end-of-turn digest, hooks/nudge.py)
 
 Default data folder: ~/Library/Application Support/parkho-self-lr on macOS, ~/.local/share/parkho-self-lr
 elsewhere, or $PSL_DATA. It holds index.sqlite (L0, L2, L3) and evidence.sqlite (L1).
@@ -35,13 +36,14 @@ from turns import build_turns, parse_ts  # noqa: E402
 SCHEMA = (Path(__file__).resolve().parent / "schema.sql").read_text()
 # Bump when the event, turn or error_template tables change. Those tables are then dropped and re-derived
 # from L1; source_file (L0) and record (L1) are never dropped.
-SCHEMA_VERSION = 12  # 4: event.copied_from; 5: run.investigation; 6: command templates, hosts, opportunity;
+SCHEMA_VERSION = 13  # 4: event.copied_from; 5: run.investigation; 6: command templates, hosts, opportunity;
                      # 7: word hashes, error chains, run endings and starting commit, repeated-work route
                      # 8: event.arg_files and rule_source, opportunity.also; 9: event.quoted_chars,
                      # session.mcp_servers; 10: public skills (profile, manifest_dep, opportunity_candidate, and the
                      # kept tables installed, public_decision, lock, test_run, setting)
                      # 11: the kept tables setup_change and setup_state (every change to your setup)
                      # 12: change_score (the live scorecard), decision.opportunity
+                     # 13: the kept table nudge (fixes offered at the end of a task)
 DERIVED_TABLES = ("event", "turn", "error_template", "command_template", "session", "task", "run", "run_turn",
                   "workflow", "workflow_run", "opportunity", "opportunity_candidate", "profile", "manifest_dep", "change_score")
 # The code that builds L4 to L6: a change to any of it rebuilds them on the next run (rollup_code).
@@ -122,7 +124,7 @@ def _tables_match(conn: sqlite3.Connection) -> bool:
 
 # Tables never dropped: L0, and what you decided or set. A column this code adds to one is added in place.
 KEPT_TABLES = ("source_file", "decision", "git_cache", "installed", "public_decision", "lock", "test_run", "setting",
-               "setup_change", "setup_state")
+               "setup_change", "setup_state", "nudge")
 
 
 def _add_kept_columns(conn: sqlite3.Connection) -> None:
@@ -496,7 +498,9 @@ def rollup_code(conn=None) -> str:
     return h.hexdigest()[:16]
 
 
-def run(root: Path, data_dir: Path, quiet: bool = False) -> dict:
+def run(root: Path, data_dir: Path, quiet: bool = False, session: str | None = None) -> dict:
+    """Reads what is new in every transcript, or with `session` only that session's own files (hooks/nudge.py runs
+    this at the end of each turn so the session is in the store before it ends), then rolls up if anything changed."""
     conn = connect(data_dir)
     stored = _version(conn, "extractor_version")
     if stored is not None and stored > EXTRACTOR_VERSION:
@@ -507,19 +511,23 @@ def run(root: Path, data_dir: Path, quiet: bool = False) -> dict:
             print(f"extractor changed ({stored} → {EXTRACTOR_VERSION}): re-deriving L2 and L3 from L1 first")
         rederive(conn)
     conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('extractor_version', ?)", (str(EXTRACTOR_VERSION),))
+    import nudges
+    nudges.record(conn, data_dir)  # fixes offered at the end of a task: what the hook left, and their outcomes
 
     totals = {"files": 0, "changed": 0, "lines": 0, "records": 0, "events": 0, "gone": 0}
     seen = set()
     replays = data_dir / "replays"  # replay.py's worktrees: never your runs
     skip = tuple({project_dir_name(replays), project_dir_name(replays.resolve())})
     for path, file_key, session_id, agent_id, project_dir in discover(root, skip):
+        if session and session_id != session:
+            continue
         seen.add(file_key)
         r = ingest_file(conn, path, file_key, session_id, agent_id, project_dir)
         totals["files"] += 1
         totals["changed"] += int(r["changed"])
         for k in ("lines", "records", "events"):
             totals[k] += r[k]
-    for row in conn.execute("SELECT file_key, path FROM source_file WHERE gone_at IS NULL").fetchall():
+    for row in [] if session else conn.execute("SELECT file_key, path FROM source_file WHERE gone_at IS NULL").fetchall():
         # Only files under this run's root can be gone: another --root's files were simply not looked at.
         if row["file_key"] not in seen and row["path"].startswith(str(root).rstrip("/") + "/"):
             conn.execute("UPDATE source_file SET gone_at = ? WHERE file_key = ?", (now(), row["file_key"]))
@@ -566,6 +574,7 @@ def main() -> None:
     ap.add_argument("--rederive", action="store_true", help="rebuild L2 and L3 from L1 only")
     ap.add_argument("--quiet", action="store_true", help="one line when something changed, nothing otherwise")
     ap.add_argument("--wait", action="store_true", help="if another ingest is running, wait for it, then read what is still new")
+    ap.add_argument("--session", help="read only this session's transcripts (the end-of-turn digest, hooks/nudge.py)")
     a = ap.parse_args()
     started = time.monotonic()
     a.data.mkdir(parents=True, exist_ok=True)
@@ -578,12 +587,14 @@ def main() -> None:
             print("another ingest is running; it will pick up the new lines")
         return
     if a.quiet and not a.rederive:
-        t = run(a.root.expanduser(), a.data, quiet=True)
+        t = run(a.root.expanduser(), a.data, quiet=True, session=a.session)
         if t["rolled_up"]:
-            print(f"{datetime.now().astimezone():%Y-%m-%d %H:%M} files changed {t['changed']} · new lines "
+            print(f"{datetime.now().astimezone():%Y-%m-%d %H:%M} {'session ' + a.session[:8] + ' · ' if a.session else ''}"
+                  f"files changed {t['changed']} · new lines "
                   f"{t['lines']:,} · runs {t['runs']} · opportunities {t['opportunities']} ({t['qualifying']} qualify) "
                   f"· {time.monotonic() - started:.1f}s")
-        update_catalog(a.data)
+        if not a.session:  # the end-of-turn digest stays short; session start and end check the catalog
+            update_catalog(a.data)
         return
     if a.rederive:
         conn = connect(a.data)
@@ -591,7 +602,7 @@ def main() -> None:
         conn.close()
         print(f"re-derived {r['events']:,} events from L1 for {r['files']} files")
     else:
-        t = run(a.root.expanduser(), a.data)
+        t = run(a.root.expanduser(), a.data, session=a.session)
         print(f"files {t['files']} ({t['changed']} changed, {t['gone']} newly gone) · new lines {t['lines']:,} "
               f"· records kept {t['records']:,} · events {t['events']:,}")
     if not a.rederive and not t["rolled_up"]:

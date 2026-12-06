@@ -524,3 +524,18 @@ CREATE TABLE IF NOT EXISTS setup_state (
   value TEXT,
   PRIMARY KEY (kind, root, key)
 ) WITHOUT ROWID;
+
+-- Not rebuilt: fixes Parkho offered at the end of a task (hooks/nudge.py), one row per opportunity, ever. The hook
+-- only appends to pending/nudge.jsonl in the data folder; each digest imports those lines here (nudges.py) and
+-- sets the outcome from your decision.
+CREATE TABLE IF NOT EXISTS nudge (
+  opportunity_key TEXT PRIMARY KEY,
+  ts              TEXT NOT NULL,     -- UTC: when the line was shown
+  session_id      TEXT,              -- the session it was shown in
+  event           TEXT,              -- Stop | SessionStart
+  ref             TEXT,              -- the key prefix the line named (/parkho:apply-fix <ref>)
+  signal          TEXT,
+  response        TEXT,              -- applied | dismissed | never (your decision) | ignored (no decision within
+                                     -- 7 days) | NULL (still open)
+  response_ts     TEXT
+);
