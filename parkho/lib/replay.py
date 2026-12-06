@@ -23,6 +23,8 @@ import argparse
 import contextlib
 import json
 import os
+import random
+import re
 import shutil
 import signal
 import subprocess
@@ -54,7 +56,12 @@ DENY = ["Bash(git push:*)", "Bash(git remote:*)", "Bash(gh:*)", "Bash(npm publis
         "Bash(ssh:*)", "Bash(scp:*)", "Bash(rsync:*)", "Bash(sudo:*)", "Bash(rm -rf /*)"]
 NEVER_ALLOWED = NETWORK_PROGRAMS | {"ssh", "scp", "rsync", "sudo", "kubectl", "helm", "aws", "gcloud", "az", "vercel",
                                     "netlify", "fly", "flyctl", "heroku", "rm", "dd", "mkfs", "shutdown", "reboot"}
-KINDS = ("load_check", "no_skill")
+KINDS = ("load_check", "no_skill", "paired")
+PAIRED_CASES = 3                # past requests a paired test replays, each with and without the fix
+JUDGE_TIMEOUT_S = 5 * 60
+SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+# What a replay that edits may use, besides the programs the original run ran (edits only inside its folder).
+ARM_TOOLS = ["Read", "Grep", "Glob", "Edit", "Write", "WebFetch", "WebSearch", "TodoWrite", "Skill"]
 
 
 class Refused(Exception):
@@ -164,26 +171,127 @@ def can_load_check(entry: dict | None) -> str | None:
     return None
 
 
-def plan(conn, ref: str, entry_id: str | None = None) -> dict:
+def paired_cases(conn, runs: list) -> list[dict]:
+    """Up to PAIRED_CASES runs to replay with and without the fix: runs that struggled first (failures become test
+    cases), then runs with a check command, then the newest."""
+    found = [(r, last_check_command(conn, r)) for r in runs]
+    found.sort(key=lambda rc: (not rc[0]["struggle"], not rc[1], -_ts(rc[0]["start_ts"])))
+    return [{"run": r["run_key"], "request": request_text(conn, r)[:300], "repo": r["repo"], "commit": r["start_commit"],
+             "check": check, "may_run": allowed_programs(conn, r), "struggled": bool(r["struggle"])}
+            for r, check in found[:PAIRED_CASES]]
+
+
+def _ts(value) -> float:
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def normalise_fix(fix: dict | None) -> dict | None:
+    """The fix a paired test places in the worktree: a CLAUDE.md line, a skill (name and SKILL.md text), and/or
+    hooks and permission rules for the worktree's .claude/settings.json. Refuses anything else."""
+    if not fix:
+        return None
+    if not isinstance(fix, dict) or set(fix) - {"claude_md", "skill", "settings"}:
+        raise Refused("a fix to test is claude_md (text), skill ({name, text}) and/or settings ({hooks, permissions})")
+    out: dict = {}
+    if fix.get("claude_md"):
+        out["claude_md"] = str(fix["claude_md"]).strip("\n")
+    if fix.get("skill"):
+        sk = fix["skill"]
+        name = normalise_skill(sk.get("name")) if isinstance(sk, dict) else None
+        if not name or not SKILL_NAME.fullmatch(name) or not str(sk.get("text") or "").strip():
+            raise Refused("a skill to test needs a name (letters, digits, - or _) and its SKILL.md text")
+        out["skill"] = {"name": name, "text": str(sk["text"])}
+    if fix.get("settings"):
+        st = fix["settings"]
+        if not isinstance(st, dict) or set(st) - {"hooks", "permissions"} or \
+                not isinstance(st.get("hooks", {}), dict) or not isinstance(st.get("permissions", {}), dict) or \
+                set(st.get("permissions", {})) - {"allow", "deny", "ask"}:
+            raise Refused("settings to test are hooks and permissions (allow, deny, ask) only")
+        out["settings"] = st
+    if not out:
+        raise Refused("the fix to test is empty")
+    return out
+
+
+def _hook_commands(hooks) -> list[str]:
+    found: list[str] = []
+    if isinstance(hooks, dict):
+        if isinstance(hooks.get("command"), str):
+            found.append(hooks["command"])
+        for v in hooks.values():
+            if isinstance(v, (dict, list)):
+                found += _hook_commands(v)
+    elif isinstance(hooks, list):
+        for v in hooks:
+            found += _hook_commands(v)
+    return found
+
+
+def unsafe_settings(settings: dict | None, may_run: list[str]) -> str | None:
+    """Why the fix's hooks or allow rules would let a replay run more than the original run ran, or None."""
+    if not settings:
+        return None
+    for cmd in _hook_commands(settings.get("hooks", {})):
+        progs = programs(cmd)
+        extra = [p for p in progs if p not in may_run or p in NEVER_ALLOWED]
+        if extra or not progs:
+            return f"its hook runs {', '.join(extra) or cmd!r}, which the replayed run never ran"
+    for rule in settings.get("permissions", {}).get("allow", []) or []:
+        m = re.fullmatch(r"Bash\((.*)\)", str(rule))
+        if m:
+            progs = programs(m.group(1).replace(":*", " ").replace("*", " "))
+            if not progs or any(p not in may_run or p in NEVER_ALLOWED for p in progs):
+                return f"its rule {rule} allows more than the replayed run ran"
+        elif str(rule).split("(")[0] not in ARM_TOOLS:
+            return f"its rule {rule} allows a tool a replay never gets"
+    return None
+
+
+def default_kinds(entry: dict | None, fix: dict | None) -> list[str]:
+    if fix:
+        return ["paired"]
+    return ["load_check", "paired"] if entry else ["no_skill"]
+
+
+def plan(conn, ref: str, entry_id: str | None = None, fix: dict | None = None, kinds: list[str] | None = None) -> dict:
     """What a test would do and cost, for the user to agree to before test_start."""
     row = row_of(conn, ref)
     entry = entry_of(conn, entry_id, row)
+    fix = normalise_fix(fix)
     runs = test_runs(conn, row)
     if not runs:
         raise Refused("none of this row's runs opened with a request you typed: nothing to replay")
     why_not = can_load_check(entry)
     loads = [] if why_not else runs[:LOAD_CHECKS]
     limit, used = weekly_limit(conn), used_this_week(conn)
-    sessions = {"load_check": len(loads), "no_skill": 1}
     first = runs[0]
+    cases = paired_cases(conn, runs)
+    judge = not any(c["check"] for c in cases)
+    paired_not = None
+    if fix and entry:
+        paired_not = "test a public skill or a fix of your own, not both at once"
+    elif not fix:
+        paired_not = "no fix to place: pass the drafted fix, or name a text-only public skill" if not entry \
+            else (f"the public skill can't be placed in the worktree: {why_not}" if why_not else None)
+    else:
+        paired_not = next((f"not safe to replay: {u}" for c in cases
+                           for u in [unsafe_settings(fix.get("settings"), c["may_run"])] if u), None)
+    kinds = [k for k in (kinds or default_kinds(entry, fix)) if k in KINDS]
+    per = {"load_check": len(loads), "no_skill": 1, "paired": 2 * len(cases) + 1 + (len(cases) if judge else 0)}
+    sessions = sum(per[k] for k in kinds)
+    left = None if limit is None else max(0, limit - used)
     return {
-        "opportunity_key": row["opportunity_key"], "entry": entry["id"] if entry else None,
+        "opportunity_key": row["opportunity_key"], "entry": entry["id"] if entry else None, "kinds": kinds,
         "load_check": {"runs": [r["run_key"] for r in loads], "sessions": len(loads), "not_possible": why_not},
         "no_skill": {"run": first["run_key"], "sessions": 1, "request": request_text(conn, first)[:300],
                      "repo": first["repo"], "commit": first["start_commit"],
                      "check": last_check_command(conn, first), "may_run": allowed_programs(conn, first)},
-        "sessions": sum(sessions.values()), "weekly_limit": limit, "used_this_week": used,
-        "left_this_week": None if limit is None else max(0, limit - used),
+        "paired": {"cases": cases, "sessions": per["paired"], "judge": judge, "fix": fix, "not_possible": paired_not},
+        "sessions": sessions, "weekly_limit": limit, "used_this_week": used, "left_this_week": left,
+        "fits": left is not None and sessions <= left,
     }
 
 
@@ -194,16 +302,18 @@ def replays_dir(data_dir: Path) -> Path:
     return data_dir / "replays"
 
 
-def start(conn, data_dir: Path, ref: str, entry_id: str | None, kinds: list[str]) -> list[str]:
+def start(conn, data_dir: Path, ref: str, entry_id: str | None, kinds: list[str] | None,
+          fix: dict | None = None) -> list[str]:
     """Records one test_run per kind and starts the detached job. Refuses with no weekly limit set, or past it."""
-    kinds = [k for k in kinds if k in KINDS] or list(KINDS)
-    p = plan(conn, ref, entry_id)
+    p = plan(conn, ref, entry_id, fix, kinds)
+    kinds = list(p["kinds"])
     if p["weekly_limit"] is None:
         raise Refused("no weekly limit of test sessions is set: the user sets one with /parkho:settings first")
-    if "load_check" in kinds and p["load_check"]["not_possible"]:
-        kinds.remove("load_check")
-        if not kinds:
-            raise Refused(f"no load check: {p['load_check']['not_possible']}")
+    for k, why in (("load_check", p["load_check"]["not_possible"]), ("paired", p["paired"]["not_possible"])):
+        if k in kinds and why:
+            kinds.remove(k)
+            if not kinds:
+                raise Refused(f"no {k.replace('_', ' ')} test: {why}")
     need = sum(p[k]["sessions"] for k in kinds)
     if need > p["left_this_week"]:
         raise Refused(f"this test needs {need} sessions; {p['left_this_week']} of the weekly limit of "
@@ -211,12 +321,18 @@ def start(conn, data_dir: Path, ref: str, entry_id: str | None, kinds: list[str]
     ids = []
     for k in kinds:
         tid = f"t{uuid.uuid4().hex[:10]}"
-        details = {"runs": p["load_check"]["runs"]} if k == "load_check" else \
-            {"runs": [p["no_skill"]["run"]], "check": p["no_skill"]["check"], "may_run": p["no_skill"]["may_run"]}
+        if k == "load_check":
+            details = {"runs": p["load_check"]["runs"]}
+        elif k == "no_skill":
+            details = {"runs": [p["no_skill"]["run"]], "check": p["no_skill"]["check"], "may_run": p["no_skill"]["may_run"]}
+        else:
+            details = {"cases": p["paired"]["cases"], "fix": p["paired"]["fix"], "use_judge": p["paired"]["judge"]}
         conn.execute("INSERT INTO test_run (id, opportunity_key, entry_id, kind, started, sessions, result, details) "
                      "VALUES (?, ?, ?, ?, ?, ?, 'running', ?)",
                      (tid, p["opportunity_key"], p["entry"], k, now(), p[k]["sessions"], json.dumps(details)))
         ids.append(tid)
+    if os.environ.get("PSL_REPLAY_NO_SPAWN"):  # tests run the job themselves, with a fake claude
+        return ids
     log = (replays_dir(data_dir) / "replay.log")
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("a") as fh:
@@ -324,13 +440,14 @@ def skill_read(block: dict) -> str | None:
     return None
 
 
-def load_check(conn, run, entry: dict, folder: Path) -> dict:
+def load_check(conn, run, entry: dict, folder: Path, runner=None) -> dict:
     target = folder / ".claude" / "skills" / normalise_skill(entry["name"])
     shutil.copytree(catalog.files_dir(entry), target, dirs_exist_ok=True)
 
     def first_skill(ev: dict) -> bool:
         return any(skill_read(b) for b in tool_uses([ev]))
-    events, ended = stream(claude_args(request_text(conn, run), READ_ONLY), folder, LOAD_TIMEOUT_S, first_skill)
+    events, ended = (runner or stream)(claude_args(request_text(conn, run), READ_ONLY), folder, LOAD_TIMEOUT_S,
+                                       first_skill)
     read = next((s for b in tool_uses(events) for s in [skill_read(b)] if s), None)
     loaded = read == normalise_skill(entry["name"])
     before = json.loads(run["skills"]) if run["skills"] else []
@@ -338,10 +455,10 @@ def load_check(conn, run, entry: dict, folder: Path) -> dict:
             "original_skills": before, "displaced": [s for s in before if loaded and normalise_skill(s) != read]}
 
 
-def no_skill_run(conn, run, folder: Path, check: str | None, may_run: list[str]) -> dict:
+def no_skill_run(conn, run, folder: Path, check: str | None, may_run: list[str], runner=None) -> dict:
     allow = ["Read", "Grep", "Glob", "Edit(./**)", "Write(./**)", "WebFetch", "WebSearch", "TodoWrite"] + \
         [f"Bash({p}:*)" for p in may_run]  # edits only inside the replay's folder
-    events, ended = stream(claude_args(request_text(conn, run), allow), folder, RUN_TIMEOUT_S)
+    events, ended = (runner or stream)(claude_args(request_text(conn, run), allow), folder, RUN_TIMEOUT_S)
     failed = failed_calls(events)
     result = {"run": run["run_key"], "ended": ended, "tool_calls": len(tool_uses(events)), "failed_calls": failed,
               "check": check, "check_ok": None}
@@ -352,13 +469,258 @@ def no_skill_run(conn, run, folder: Path, check: str | None, may_run: list[str])
     return result
 
 
-def run_job(data_dir: Path, ids: list[str]) -> None:
+# ---------------------------------------------------------------- the paired test: with, without, and the noise band
+
+
+def _write_inside(folder: Path, rel: str, text: str) -> None:
+    """Writes folder/rel as a plain file. A symlink on the way (the repository's own) is never followed out."""
+    target = folder / rel
+    for parent in list(target.relative_to(folder).parents)[:-1]:
+        if (folder / parent).is_symlink():
+            raise Refused(f"{parent} is a link in the repository: the fix is not placed through it")
+    if target.is_symlink():
+        target.unlink()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text)
+
+
+def place_fix(folder: Path, fix: dict | None, entry: dict | None) -> None:
+    """Puts the fix in the replay's worktree only: a public skill's or the drafted skill's files in its
+    .claude/skills/, the CLAUDE.md line appended to its CLAUDE.md, hooks and rules merged into its .claude/settings.json."""
+    fix = fix or {}
+    if entry:
+        name = normalise_skill(entry["name"])
+        for f in sorted(catalog.files_dir(entry).rglob("*")):
+            if f.is_file() and not f.is_symlink():
+                _write_inside(folder, str(Path(".claude/skills", name, f.relative_to(catalog.files_dir(entry)))),
+                              f.read_text())
+    if fix.get("claude_md"):
+        md = folder / "CLAUDE.md"
+        old = md.read_text() if md.is_file() and not md.is_symlink() else ""
+        _write_inside(folder, "CLAUDE.md", old + ("\n" if old and not old.endswith("\n") else "") + fix["claude_md"] + "\n")
+    if fix.get("skill"):
+        _write_inside(folder, f".claude/skills/{fix['skill']['name']}/SKILL.md", fix["skill"]["text"])
+    if fix.get("settings"):
+        path = folder / ".claude" / "settings.json"
+        try:
+            current = json.loads(path.read_text()) if path.is_file() and not path.is_symlink() else {}
+        except ValueError:
+            current = {}
+        for event, groups in (fix["settings"].get("hooks") or {}).items():
+            current.setdefault("hooks", {}).setdefault(event, []).extend(groups)
+        for k, rules in (fix["settings"].get("permissions") or {}).items():
+            current.setdefault("permissions", {}).setdefault(k, []).extend(rules)
+        _write_inside(folder, ".claude/settings.json", json.dumps(current, indent=2) + "\n")
+
+
+def _answer(events: list[dict]) -> str:
+    done = next((ev for ev in reversed(events) if ev.get("type") == "result"), None)
+    if done and isinstance(done.get("result"), str):
+        return done["result"]
+    texts = [b.get("text", "") for ev in events if ev.get("type") == "assistant"
+             for b in (ev.get("message") or {}).get("content") or [] if isinstance(b, dict) and b.get("type") == "text"]
+    return texts[-1] if texts else ""
+
+
+def _turns_tokens(events: list[dict]) -> tuple[int, int]:
+    done = next((ev for ev in reversed(events) if ev.get("type") == "result"), None)
+    if done and isinstance(done.get("usage"), dict):
+        u = done["usage"]
+        return int(done.get("num_turns") or 0), int(u.get("input_tokens") or 0) + int(u.get("output_tokens") or 0)
+    msgs = [ev.get("message") or {} for ev in events if ev.get("type") == "assistant"]
+    return len(msgs), sum(int((m.get("usage") or {}).get("input_tokens") or 0)
+                          + int((m.get("usage") or {}).get("output_tokens") or 0) for m in msgs)
+
+
+def _changes(folder: Path) -> str:
+    """What the replay changed in its worktree, the placed fix left out (so a judge can't tell the arms apart)."""
+    try:
+        subprocess.run(["git", "-C", str(folder), "add", "-A", "-N", "."], capture_output=True, timeout=60)
+        out = subprocess.run(["git", "-C", str(folder), "diff", "--", ".", ":(exclude)CLAUDE.md", ":(exclude).claude"],
+                             capture_output=True, text=True, timeout=60)
+        return out.stdout if out.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def arm_run(conn, run, folder: Path, case: dict, runner) -> dict:
+    """One replay of a case's request, graded by code: its check re-run in the folder, failed calls, turns, tokens.
+    `answer` and `changes` are for the judge only, and are dropped before anything is stored."""
+    allow = [t for t in ARM_TOOLS if t not in ("Edit", "Write")] + ["Edit(./**)", "Write(./**)"] + \
+        [f"Bash({p}:*)" for p in case.get("may_run", [])]  # edits only inside the replay's folder
+    events, ended = runner(claude_args(request_text(conn, run), allow), folder, RUN_TIMEOUT_S)
+    turns, tokens = _turns_tokens(events)
+    result = {"ended": ended, "tool_calls": len(tool_uses(events)), "failed_calls": failed_calls(events),
+              "turns": turns, "tokens": tokens, "check_ok": None}
+    if case.get("check"):  # the folder's state is what counts, however the run ended
+        try:
+            out = subprocess.run(case["check"], shell=True, cwd=folder, capture_output=True, text=True,
+                                 timeout=CHECK_TIMEOUT_S)
+            result["check_ok"] = out.returncode == 0
+        except subprocess.TimeoutExpired:
+            result["check_ok"] = False
+    result["answer"], result["changes"] = _answer(events)[:8000], _changes(folder)[:20000]
+    return result
+
+
+def judge_args(prompt: str) -> list[str]:
+    """claude -p for the judge: no tools it may use without asking, so none at all; no saved session."""
+    return [claude_bin(), "-p", prompt, "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+            "--permission-mode", "dontAsk", "--settings", json.dumps({"permissions": {"deny": DENY}})]
+
+
+def judge_prompt(request: str, a: dict, b: dict) -> str:
+    def show(arm: dict) -> str:
+        return f"Final message:\n{arm.get('answer') or '(none)'}\n\nChanges to the files:\n{arm.get('changes') or '(none)'}"
+    return ("Two attempts were made at the same request, each in its own copy of the same repository.\n\n"
+            f"The request:\n<<<\n{request}\n>>>\n\nAttempt A\n{show(a)}\n\nAttempt B\n{show(b)}\n\n"
+            "Which attempt better completes the request? Answer with exactly one letter: A or B.")
+
+
+def judge_case(conn, run, arms: dict, folder: Path, runner, rng) -> dict:
+    """A blind, pairwise judge: the two answers in random order. Records which arm was A and which it preferred."""
+    with_first = rng.random() < 0.5
+    a, b = (arms["with"], arms["without"]) if with_first else (arms["without"], arms["with"])
+    folder.mkdir(parents=True, exist_ok=True)
+    events, ended = runner(judge_args(judge_prompt(request_text(conn, run), a, b)), folder, JUDGE_TIMEOUT_S)
+    m = re.search(r"\b([AB])\b", _answer(events).strip())
+    choice = m.group(1) if m else None
+    preferred = None if not choice else ("with" if (choice == "A") == with_first else "without")
+    return {"run": run["run_key"], "with_was": "A" if with_first else "B", "choice": choice, "preferred": preferred,
+            "ended": ended}
+
+
+# (measure, higher is better, how the noise sentence names a difference of k)
+MEASURES = (("failed_calls", False, lambda k: f"differed by {k:g} failed call{'' if k == 1 else 's'}"),
+            ("check_ok", True, lambda k: "gave the same test result" if k == 0 else "differed in their test result"),
+            ("turns", False, lambda k: f"differed by {k:g} turn{'' if k == 1 else 's'}"),
+            ("tokens", False, lambda k: f"differed by {k:,.0f} tokens"))
+WORDS = {"failed_calls": ("fewer failed calls", "more failed calls"), "check_ok": ("more tests passed", "fewer tests passed"),
+         "turns": ("fewer turns", "more turns"), "tokens": ("fewer tokens", "more tokens")}
+AGREE = 2  # cases whose direction must agree
+
+
+def grade(cases: list[dict]) -> dict:
+    """The verdict, by code. A measure is beyond noise when the mean with-minus-without difference per case is larger
+    than the difference between the two without-runs of the first case, and at least 2 cases move the same way."""
+    measures: dict[str, dict] = {}
+    base = cases[0] if cases and "noise" in cases[0] else None
+    for name, higher, _ in MEASURES:
+        pairs = [(c["with"].get(name), c["without"].get(name)) for c in cases]
+        pairs = [(float(w), float(wo)) for w, wo in pairs if w is not None and wo is not None]
+        if not pairs or base is None or base["without"].get(name) is None or base["noise"].get(name) is None:
+            continue
+        diffs = [w - wo for w, wo in pairs]
+        mean = sum(diffs) / len(diffs)
+        noise = abs(float(base["without"][name]) - float(base["noise"][name]))
+        agree = sum(1 for d in diffs if d and (d > 0) == (mean > 0)) if mean else 0
+        measures[name] = {"with": sum(w for w, _ in pairs), "without": sum(wo for _, wo in pairs), "cases": len(pairs),
+                          "mean_difference": round(mean, 3), "noise": noise, "agree": agree,
+                          "beyond_noise": bool(mean) and abs(mean) > noise and agree >= AGREE,
+                          "better": None if not mean else (mean > 0) == higher}
+    beyond = [n for n, *_ in MEASURES if measures.get(n, {}).get("beyond_noise")]
+    if len(cases) < AGREE:
+        result = "too few cases"
+    elif not beyond:
+        result = "within noise"
+    elif len({measures[n]["better"] for n in beyond}) > 1:
+        result = "mixed"
+    else:
+        result = "helps" if measures[beyond[0]]["better"] else "hurts"
+    return {"result": result, "measures": measures, "deciding": beyond[0] if beyond else
+            next((n for n, *_ in MEASURES if n in measures), None)}
+
+
+def verdict_text(cases: list[dict], g: dict, judge: dict | None) -> str:
+    def total(arm: str, name: str) -> float:
+        return sum(c[arm][name] or 0 for c in cases)
+    checked = [c for c in cases if c["with"]["check_ok"] is not None and c["without"]["check_ok"] is not None]
+
+    def fc(k: float) -> str:
+        return f"{k:g} failed call{'' if k == 1 else 's'}"
+    if checked:
+        w = f"{sum(c['with']['check_ok'] for c in checked)} of {len(checked)} passed your tests, {fc(total('with', 'failed_calls'))}"
+        wo = f"{sum(c['without']['check_ok'] for c in checked)} of {len(checked)}, {fc(total('without', 'failed_calls'))}"
+    else:
+        w, wo = fc(total("with", "failed_calls")), fc(total("without", "failed_calls"))
+    text = f"With the fix: {w}. Without: {wo}."
+    name = g["deciding"]
+    if g["result"] == "too few cases":
+        text += " One case is too few to tell a real effect from noise."
+    elif name:
+        k = g["measures"][name]["noise"]
+        phrase = next(f(k) for n, _, f in MEASURES if n == name)
+        tail = {"helps": "so this is beyond noise.", "within noise": "so this is within noise.",
+                "hurts": "so this is beyond noise, and worse with the fix."}.get(g["result"])
+        if g["result"] == "mixed":
+            better = [WORDS[n][0] for n, m in g["measures"].items() if m["beyond_noise"] and m["better"]]
+            worse = [WORDS[n][1] for n, m in g["measures"].items() if m["beyond_noise"] and not m["better"]]
+            tail = f"so this is beyond noise but mixed: {', '.join(better)}, and {', '.join(worse)}."
+        text += f" The two runs without it {phrase}, {tail}"
+    if judge:
+        k = sum(1 for c in judge["cases"] if c["preferred"] == "with")
+        text += (f" A blind model judge preferred the run with the fix in {k} of {len(judge['cases'])} cases "
+                 "(weaker evidence: no case had a check).")
+    return text
+
+
+def paired_test(conn, t, details: dict, data_dir: Path, runner, rng) -> tuple[str, dict]:
+    """Each case without the fix, then with it; the first case once more without it, for the noise band. Then the
+    judge, only when no case has a check. Returns (result, details to store)."""
+    entry = catalog.by_id(catalog.load(conn)).get(t["entry_id"]) if t["entry_id"] else None
+    cases, judged, error = [], [], None
+    for n, case in enumerate(details.get("cases", [])):
+        run = conn.execute("SELECT * FROM run WHERE run_key = ?", (case["run"],)).fetchone()
+        if not run:
+            error = f"run {case['run']} is no longer in the store"
+            break
+        arms = {}
+        for arm in ("without", "with", "noise") if n == 0 else ("without", "with"):
+            folder, repo = make_folder(run, replays_dir(data_dir) / t["id"] / f"{n}-{arm}")
+            try:
+                if arm == "with":
+                    place_fix(folder, details.get("fix"), entry)
+                arms[arm] = arm_run(conn, run, folder, case, runner)
+            except Exception as e:  # recorded, so test_status can say what went wrong
+                error = f"{type(e).__name__}: {e}"
+            finally:
+                remove_folder(folder, repo)
+            if error:
+                break
+        if error:
+            break
+        if details.get("use_judge"):
+            judged.append(judge_case(conn, run, arms, replays_dir(data_dir) / t["id"] / f"{n}-judge", runner, rng))
+        cases.append({"run": case["run"], **{k: {f: v for f, v in a.items() if f not in ("answer", "changes")}
+                                              for k, a in arms.items()}})
+    out = {**details, "results": cases, "error": error}
+    if error:
+        return "error", out
+    g = grade(cases)
+    judge = {"cases": judged, "evidence": "weaker"} if judged else None
+    out.update(verdict=g, text=verdict_text(cases, g, judge), **({"judge": judge} if judge else {}))
+    return g["result"], out
+
+
+def run_job(data_dir: Path, ids: list[str], runner=None, rng=None) -> None:
+    """Runs the tests test_start recorded. `runner` stands in for stream() (tests pass a fake claude)."""
+    runner, rng = runner or stream, rng or random.Random()
     conn = connect(data_dir)
     for tid in ids:
         t = conn.execute("SELECT * FROM test_run WHERE id = ?", (tid,)).fetchone()
         if not t or t["result"] != "running":
             continue
         details = json.loads(t["details"] or "{}")
+        if t["kind"] == "paired":
+            try:
+                result, stored = paired_test(conn, t, details, data_dir, runner, rng)
+            except Exception as e:
+                result, stored = "error", {**details, "error": f"{type(e).__name__}: {e}"}
+            finally:
+                shutil.rmtree(replays_dir(data_dir) / tid, ignore_errors=True)
+            conn.execute("UPDATE test_run SET ended = ?, result = ?, details = ? WHERE id = ?",
+                         (now(), result, json.dumps(stored), tid))
+            continue
         entry = catalog.by_id(catalog.load(conn)).get(t["entry_id"]) if t["entry_id"] else None
         results, error = [], None
         for n, key in enumerate(details.get("runs", [])):
@@ -366,9 +728,10 @@ def run_job(data_dir: Path, ids: list[str]) -> None:
             folder, repo = make_folder(run, replays_dir(data_dir) / tid / str(n))
             try:
                 if t["kind"] == "load_check":
-                    results.append(load_check(conn, run, entry, folder))
+                    results.append(load_check(conn, run, entry, folder, runner))
                 else:
-                    results.append(no_skill_run(conn, run, folder, details.get("check"), details.get("may_run", [])))
+                    results.append(no_skill_run(conn, run, folder, details.get("check"), details.get("may_run", []),
+                                                runner))
             except Exception as e:  # recorded, so test_status can say what went wrong
                 error = f"{type(e).__name__}: {e}"
             finally:

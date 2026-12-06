@@ -505,35 +505,57 @@ def _replay():
 
 
 def tool_test_plan(args: dict) -> str:
-    """What testing a public skill on the user's past requests would do and cost; starts nothing."""
+    """What testing a fix on the user's past requests would do and cost; starts nothing."""
     r = _replay()
     try:
-        p = r.plan(store(), str(args.get("ref", "")), args.get("entry"))
+        p = r.plan(store(), str(args.get("ref", "")), args.get("entry"), args.get("fix"), args.get("kinds"))
     except r.Refused as e:
         raise ToolError(str(e))
-    lc, ns = p["load_check"], p["no_skill"]
+    lc, ns, pr = p["load_check"], p["no_skill"], p["paired"]
     left = "no limit set: the user sets one with /parkho:settings before any test" if p["weekly_limit"] is None else \
         f"{p['left_this_week']} of {p['weekly_limit']} left this week ({p['used_this_week']} used)"
     lines = [f"test plan for {p['opportunity_key']}" + (f" · public skill {p['entry']}" if p["entry"] else ""),
-             f"sessions: {p['sessions']} · weekly limit: {left}",
-             f"load check: " + (f"{lc['sessions']} session(s), on runs {', '.join(query.short_run(k) for k in lc['runs'])}: "
-                                "stops at the first skill the agent reads" if not lc["not_possible"]
-                                else f"not possible: {lc['not_possible']}"),
-             f"no-skill run: 1 session, on run {query.short_run(ns['run'])} in "
-             f"{ns['repo'] or 'an empty folder'} at {(ns['commit'] or 'HEAD')[:10]}",
-             f"  request: {redact(ns['request'])}",
-             f"  it may run: {', '.join(ns['may_run']) or 'no shell commands'}; never push, publish, deploy or "
-             "network clients; edits only inside the replay's own worktree, removed afterwards",
-             f"  then Parkho re-runs the run's last check: {redact(ns['check']) if ns['check'] else '(the run had none)'}"]
+             f"sessions: {p['sessions']} ({', '.join(p['kinds'])}) · weekly limit: {left}"]
+    if p["weekly_limit"] is not None and not p["fits"]:
+        lines.append(f"over the weekly limit: this test needs {p['sessions']} sessions and "
+                     f"{p['left_this_week']} are left, so test_start will refuse")
+    if "load_check" in p["kinds"]:
+        lines.append("load check: " + (
+            f"{lc['sessions']} session(s), on runs {', '.join(query.short_run(k) for k in lc['runs'])}: "
+            "stops at the first skill the agent reads" if not lc["not_possible"] else f"not possible: {lc['not_possible']}"))
+    if "no_skill" in p["kinds"]:
+        lines += [f"no-skill run: 1 session, on run {query.short_run(ns['run'])} in "
+                  f"{ns['repo'] or 'an empty folder'} at {(ns['commit'] or 'HEAD')[:10]}",
+                  f"  request: {redact(ns['request'])}",
+                  f"  it may run: {', '.join(ns['may_run']) or 'no shell commands'}; never push, publish, deploy or "
+                  "network clients; edits only inside the replay's own worktree, removed afterwards",
+                  f"  then Parkho re-runs the run's last check: {redact(ns['check']) if ns['check'] else '(the run had none)'}"]
+    if "paired" in p["kinds"]:
+        n = len(pr["cases"])
+        if pr["not_possible"]:
+            lines.append(f"paired test: not possible: {pr['not_possible']}")
+        else:
+            lines.append(f"paired test: {pr['sessions']} sessions: {n} past request(s) each with and without the fix, "
+                         "plus one more run without it on the first, to measure run-to-run noise"
+                         + (f", plus {n} blind judge run(s) (no case has a check: weaker evidence)" if pr["judge"] else ""))
+            lines.append(f"  short line: Test it on {n} of your past requests ({pr['sessions']} sessions, from your weekly limit)")
+            for c in pr["cases"]:
+                lines.append(f"  case {query.short_run(c['run'])}" + (" (struggled)" if c["struggled"] else "")
+                             + f" in {c['repo'] or 'an empty folder'} at {(c['commit'] or 'HEAD')[:10]}: "
+                             f"{redact(c['request'])}")
+                lines.append(f"    check: {redact(c['check']) if c['check'] else '(none)'} · it may run: "
+                             f"{', '.join(c['may_run']) or 'no shell commands'}")
+            lines.append("  the fix goes only into each throwaway worktree (never your checkout); never push, publish, "
+                         "deploy or network clients; worktrees removed afterwards")
     return "\n".join(lines)
 
 
 def tool_test_start(args: dict) -> str:
     """Starts a test the user agreed to after seeing test_plan. Refuses with no weekly limit, or past it."""
     r = _replay()
-    kinds = args.get("kinds") or list(r.KINDS)
     try:
-        ids = r.start(store(), STATE["data"], str(args.get("ref", "")), args.get("entry"), list(kinds))
+        ids = r.start(store(), STATE["data"], str(args.get("ref", "")), args.get("entry"), args.get("kinds"),
+                      args.get("fix"))
     except r.Refused as e:
         raise ToolError(str(e))
     return f"started: {', '.join(ids)} · check with test_status (a load check takes a minute or two; a run, longer)"
@@ -651,6 +673,15 @@ def _schema(props: dict | None = None, required: list | None = None) -> dict:
 
 REF = {"type": "string"}
 REPO = {"type": "string", "description": "a repository path, or its folder name (e.g. parkho)"}
+FIX = {"type": "object", "additionalProperties": False,
+       "description": "the drafted fix, placed only in the replay's worktree",
+       "properties": {"claude_md": {"type": "string", "description": "line(s) appended to the worktree's CLAUDE.md"},
+                      "skill": {"type": "object", "properties": {"name": {"type": "string"}, "text": {
+                          "type": "string", "description": "the whole SKILL.md"}}, "required": ["name", "text"]},
+                      "settings": {"type": "object", "description": "hooks and/or permissions for the worktree's "
+                                   ".claude/settings.json"}}}
+KINDS_SCHEMA = {"type": "array", "items": {"type": "string", "enum": ["load_check", "no_skill", "paired"]}}
+
 TOOLS = {
     "opportunities": ("Every fix code found (script, slash command, hook, CLAUDE.md line, permission rule, MCP server, "
                       "subagent, skill, skill edit, use what you have, public skill, archive), numbered, with status and key. "
@@ -739,15 +770,16 @@ TOOLS = {
                  _schema({"internet": {"type": "string", "enum": ["on", "off"]},
                           "weekly_test_sessions": {"type": "integer", "minimum": 0, "maximum": 200},
                           "proactive_help": {"type": "string", "enum": ["on", "off"]}}), tool_settings),
-    "test_plan": ("What testing a public skill on the user's own past requests would do and cost: which runs, how many "
-                  "Claude Code sessions, what the replay may run, and the weekly limit left. Starts nothing.",
-                  _schema({"ref": REF, "entry": {"type": "string", "description": "the public skill's catalog id"}},
-                          ["ref"]), tool_test_plan),
-    "test_start": ("Start the test test_plan showed, only after the user agreed to its cost. Runs in the background; "
-                   "refuses when no weekly limit is set or the test would pass it.",
-                   _schema({"ref": REF, "entry": {"type": "string"},
-                            "kinds": {"type": "array", "items": {"type": "string", "enum": ["load_check", "no_skill"]}}},
-                           ["ref"]), tool_test_start),
+    "test_plan": ("What testing a fix on the user's own past requests would do and cost: which runs, how many "
+                  "Claude Code sessions, what the replay may run, and the weekly limit left. Starts nothing. A paired "
+                  "test runs each past request with and without the fix (a public skill's entry, or the drafted fix), "
+                  "plus a second run without it for the noise band.",
+                  _schema({"ref": REF, "entry": {"type": "string", "description": "the public skill's catalog id"},
+                           "fix": FIX, "kinds": KINDS_SCHEMA}, ["ref"]), tool_test_plan),
+    "test_start": ("Start the test test_plan showed, with the same arguments, only after the user agreed to its cost. "
+                   "Runs in the background; refuses when no weekly limit is set or the test would pass it.",
+                   _schema({"ref": REF, "entry": {"type": "string"}, "fix": FIX, "kinds": KINDS_SCHEMA}, ["ref"]),
+                   tool_test_start),
     "test_status": ("Tests started with test_start: running or finished, and what each replay showed.",
                     _schema({"ref": {"type": "string", "description": "a test id or opportunity key"}}), tool_test_status),
     "public_skill": ("One public skill from the catalog: publisher, what it covers, how it installs, your decisions "
