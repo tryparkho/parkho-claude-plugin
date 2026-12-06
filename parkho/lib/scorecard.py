@@ -170,25 +170,27 @@ def compare(before: list[float], after: list[float], kind: str, seed: int) -> tu
     return b, a, round(low, 4), round(high, 4)
 
 
-def _direction(measure: str, low, high) -> int:
+def _direction(measure: str, low, high, measures: dict = MEASURES) -> int:
     """+1 better, -1 worse, 0 when the interval holds 0 (or there is none)."""
     if low is None:
         return 0
-    better = MEASURES[measure][2]
+    better = measures[measure][2]
     if low > 0 or high < 0:
         return better if low > 0 else -better
     return 0
 
 
-def verdict(n_before: int, n_after: int, results: dict[str, tuple], prim: tuple, guards: tuple) -> tuple[str, str | None]:
-    """(verdict, the measure that decided it)."""
+def verdict(n_before: int, n_after: int, results: dict[str, tuple], prim: tuple, guards: tuple,
+            measures: dict = MEASURES) -> tuple[str, str | None]:
+    """(verdict, the measure that decided it). `measures` gives each measure's direction (MEASURES' shape); Eval 4
+    (holdout.py) passes its own, with "without" as before and "with" as after."""
     if n_before < MIN_RUNS or n_after < MIN_RUNS:
         return NOT_ENOUGH, None
     for m in tuple(prim) + tuple(guards):
-        if _direction(m, *results[m][2:]) < 0:
+        if _direction(m, *results[m][2:], measures) < 0:
             return HURTS, m
     for m in prim:
-        if _direction(m, *results[m][2:]) > 0:
+        if _direction(m, *results[m][2:], measures) > 0:
             return HELPS, m
     if n_after >= NO_EFFECT_RUNS and all(_within(*results[m]) for m in prim):
         return NO_EFFECT, prim[0]

@@ -154,7 +154,7 @@ def score(conn, runs: list[dict], steps: dict, commands: dict[int, str], errors:
                 results[m] = sc.compare(vo, vw, MEASURES[m][1], sc._seed(f"help\0{kind}\0{m}"))
             else:
                 results[m] = (_stat(vo, m), _stat(vw, m), None, None)
-        verdict, decided = _verdict(len(without), len(with_), results, prim, guards)
+        verdict, decided = sc.verdict(len(without), len(with_), results, prim, guards, MEASURES)
         for m in ORDER[kind]:
             b, a, low, high = results[m]
             conn.execute("INSERT INTO help_score (kind, measure, role, n_with, n_without, with_value, without_value, "
@@ -164,8 +164,7 @@ def score(conn, runs: list[dict], steps: dict, commands: dict[int, str], errors:
         if verdict == sc.HURTS:
             hurts.append((kind, decided, results[decided], len(with_), len(without),
                           [k for k, _ in with_ + without]))
-    off = conn.execute("SELECT value FROM setting WHERE key = 'proactive_help'").fetchone()
-    return [] if off and off[0] == "off" else _proposals(hurts, runs)
+    return _proposals(hurts, runs) if hook_io.help_on(conn) else []
 
 
 def _stat(xs: list[float], m: str):
@@ -176,28 +175,6 @@ def _stat(xs: list[float], m: str):
 
 def _round(x):
     return None if x is None else round(x, 4)
-
-
-def _direction(m: str, low, high) -> int:
-    if low is None or not (low > 0 or high < 0):
-        return 0
-    better = MEASURES[m][2]
-    return better if low > 0 else -better
-
-
-def _verdict(n_without: int, n_with: int, results: dict, prim: tuple, guards: tuple) -> tuple[str, str | None]:
-    """The scorecard's verdict rules, on these measures: without = before, with = after."""
-    if n_without < sc.MIN_RUNS or n_with < sc.MIN_RUNS:
-        return sc.NOT_ENOUGH, None
-    for m in prim + guards:
-        if _direction(m, *results[m][2:]) < 0:
-            return sc.HURTS, m
-    for m in prim:
-        if _direction(m, *results[m][2:]) > 0:
-            return sc.HELPS, m
-    if n_with >= sc.NO_EFFECT_RUNS and all(sc._within(*results[m]) for m in prim):
-        return sc.NO_EFFECT, prim[0]
-    return sc.NOT_ENOUGH, None
 
 
 def _proposals(hurts: list, runs: list[dict]) -> list[dict]:
