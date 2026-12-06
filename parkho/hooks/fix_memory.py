@@ -3,7 +3,10 @@
 Claude the past fix Parkho found in your runs (lib/lessons.py), once per session per lesson.
 
 It reads the store only and records the delivery as a pending line (lib/hook_io.py) that the next digest imports
-into help_delivery. With the proactive_help setting off, or on any error, it prints nothing and exits 0.
+into help_delivery. With the holdout setting on (the default), 1 in 10 deliveries, chosen by a stable hash of the
+session and the lesson, is held back (Eval 4, #8): recorded with held_back = 1 and not shown, so the scorecard can
+compare runs with and without it. With the proactive_help setting off, or on any error, it prints nothing and
+exits 0.
 """
 from __future__ import annotations
 
@@ -39,12 +42,13 @@ def main(p: dict) -> dict | None:
         if not row or hook_io.seen(conn, data, "help_delivery", session_id=session, kind=KIND, key=key):
             return None
         text = lessons.note(row)
+        held = hook_io.setting(conn, "holdout", "on") == "on" and hook_io.held_back(session, KIND, key)
     finally:
         conn.close()
     record = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"), "session_id": session, "kind": KIND,
-              "key": key, "held_back": 0, "text_hash": hashlib.sha1(text.encode()).hexdigest()[:16]}
-    if not hook_io.append_pending(data, "help_delivery", record):
-        return None  # not recorded: say nothing rather than help that is never counted
+              "key": key, "held_back": int(held), "text_hash": hashlib.sha1(text.encode()).hexdigest()[:16]}
+    if not hook_io.append_pending(data, "help_delivery", record) or held:
+        return None  # not recorded: say nothing rather than help that is never counted; held back: say nothing
     return {"systemMessage": NOTICE,
             "hookSpecificOutput": {"hookEventName": "PostToolUseFailure", "additionalContext": text}}
 

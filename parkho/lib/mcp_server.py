@@ -467,8 +467,11 @@ SETTINGS = {
                              "on this branch stands (past 7 days); and when Claude finishes a task that is a "
                              "qualifying opportunity, you see one line offering its fix (at most one a day). "
                              "Off: none of these."),
+    "holdout": ("on", "on | off. On (the default): 1 in 10 of those past fixes and session-start notes, chosen at "
+                      "random, is held back and only recorded, so the scorecard can compare your runs with and "
+                      "without them. Off: every one is given."),
 }
-ON_OFF = ("internet", "proactive_help")  # settings that are on or off
+ON_OFF = ("internet", "proactive_help", "holdout")  # settings that are on or off
 
 
 def tool_settings(args: dict) -> str:
@@ -734,11 +737,13 @@ TOOLS = {
                _schema({"project": {"type": "string"}}), tool_memory),
     "settings": ("Parkho's settings: internet access for the catalog download (off by default), the weekly limit "
                  "of test sessions (not set by default: no tests), and proactive help, past fixes given to Claude "
-                 "after a failed command and a fix offered at the end of a task (on by default). Without arguments it only shows them; change one only "
+                 "after a failed command and a fix offered at the end of a task (on by default), and holdout, 1 in 10 of "
+                 "that help held back at random to measure it (on by default). Without arguments it only shows them; change one only "
                  "after the user said so.",
                  _schema({"internet": {"type": "string", "enum": ["on", "off"]},
                           "weekly_test_sessions": {"type": "integer", "minimum": 0, "maximum": 200},
-                          "proactive_help": {"type": "string", "enum": ["on", "off"]}}), tool_settings),
+                          "proactive_help": {"type": "string", "enum": ["on", "off"]},
+                          "holdout": {"type": "string", "enum": ["on", "off"]}}), tool_settings),
     "test_plan": ("What testing a public skill on the user's own past requests would do and cost: which runs, how many "
                   "Claude Code sessions, what the replay may run, and the weekly limit left. Starts nothing.",
                   _schema({"ref": REF, "entry": {"type": "string", "description": "the public skill's catalog id"}},

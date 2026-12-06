@@ -11,6 +11,7 @@ Import cost matters here: this module imports only the standard library.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import sqlite3
@@ -59,6 +60,16 @@ def setting(conn: sqlite3.Connection, key: str, default: str) -> str:
     """A Parkho setting (/parkho:settings); no row means the default."""
     row = conn.execute("SELECT value FROM setting WHERE key = ?", (key,)).fetchone()
     return str(row[0]) if row and row[0] is not None else default
+
+
+HOLD_BACK = 0.1             # Eval 4 (#8): the share of Parkho's own help held back to measure it
+
+
+def held_back(session_id: str, kind: str, key: str) -> bool:
+    """Whether this delivery is held back for the comparison (the holdout setting on): a stable hash of the session,
+    the kind of help and its key, so the same session gets the same answer every time it asks."""
+    h = hashlib.sha1(f"{session_id}\0{kind}\0{key}".encode()).digest()
+    return int.from_bytes(h[:8], "big") / 2 ** 64 < HOLD_BACK
 
 
 def pending_path(data: Path, name: str) -> Path:
