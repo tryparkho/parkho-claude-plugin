@@ -294,7 +294,8 @@ def score(conn, runs: list[dict], steps: dict[str, list[dict]], commands: dict[i
                          "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                          (c["id"], m, row["role"], result["n_before"], result["n_after"], row["before"], row["after"],
                           row["low"], row["high"], result["verdict"], int(broad), result["model"], result["note"],
-                          result["recent_after"], stamp))
+                          len(result["recent_keys"]), stamp))
+    conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('receipt', ?)", (json.dumps(_saved(found)),))
     return _proposals(found, changes, by_key)
 
 
@@ -329,7 +330,23 @@ def _score_runs(before, after, prim, guards, seed_key, one_model, ctx, steps, re
     v, decided = verdict(len(before), len(after), results, tuple(prim), tuple(guards))
     return {"rows": rows, "verdict": v, "decided_by": decided, "n_before": len(before), "n_after": len(after),
             "model": model, "note": note, "after_keys": [r["run_key"] for r in after],
-            "recent_after": sum(1 for r in after if recent and r["_t"] >= recent)}
+            "recent_keys": [r["run_key"] for r in after if recent and r["_t"] >= recent]}
+
+
+def _saved(found: list[tuple[dict, dict]]) -> dict:
+    """The receipt's numbers: over your fixes (scored on their matching runs, never broad) whose verdict is Helps,
+    (before - after median time) x their runs after in the last 30 days. Each run counts once, for the first fix
+    it came after, so two fixes over the same runs (or one edit's lines) do not count them twice."""
+    counted: set[str] = set()
+    saved = 0.0
+    for c, res in found:
+        time = res["rows"]["time"]
+        if res["verdict"] != HELPS or time["before"] is None or time["after"] is None:
+            continue
+        new = [k for k in res["recent_keys"] if k not in counted]
+        counted.update(new)
+        saved += (time["before"] - time["after"]) * len(new)
+    return {"seconds": round(saved, 1), "runs": len(counted)}
 
 
 # ---------------------------------------------------------------- Archive and Roll back proposals
@@ -388,18 +405,11 @@ def _proposals(found: list[tuple[dict, dict]], changes: list[dict], by_key: dict
 
 
 def receipt(conn) -> str | None:
-    """"Your fixes saved about 2 hours over 40 runs this month": (before - after median time) x runs after in the last
-    30 days, over changes whose verdict is Helps (not a new model or Claude Code version). None unless above 0."""
-    seen, saved, runs = set(), 0.0, 0
-    for r in conn.execute("SELECT c.opportunity_key, c.ts, c.scope, s.before, s.after, s.recent_after FROM change_score s "
-                          "JOIN setup_change c ON c.id = s.change_id WHERE s.measure = 'time' AND s.verdict = ? "
-                          "AND c.source != 'outside' ORDER BY c.ts, c.id", (HELPS,)):
-        group = r["opportunity_key"] or f"{r['ts']}|{r['scope']}"  # one fix, or one edit's lines, counted once
-        if group in seen or r["before"] is None or r["after"] is None:
-            continue
-        seen.add(group)
-        saved += (r["before"] - r["after"]) * r["recent_after"]
-        runs += r["recent_after"]
+    """"Your fixes saved about 2 hours over 40 runs this month", from the last rollup's numbers (_saved). None unless
+    above 0."""
+    row = conn.execute("SELECT value FROM meta WHERE key = 'receipt'").fetchone()
+    numbers = json.loads(row[0]) if row and row[0] else {}
+    saved, runs = numbers.get("seconds", 0), numbers.get("runs", 0)
     if saved <= 0:
         return None
     minutes = saved / 60

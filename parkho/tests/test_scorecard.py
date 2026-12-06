@@ -170,6 +170,48 @@ class ScorecardTest(StoreTestCase):
         self.assertIn("Your fixes saved about 4 minutes over 6 runs this month", first)
         self.assertNotIn("Your fixes saved", self.mcp().tool_opportunities({}))  # at most once a month
 
+    def test_the_receipt_leaves_out_changes_that_were_not_your_fixes(self):
+        """Rule 6: "Your fixes saved" counts only fixes applied through Parkho, scored on their matching runs; a
+        CLAUDE.md line you added yourself is scored broad (every run in the repository) and is not a fix."""
+        repo = self.repo("api")
+        md = self.write(repo / "CLAUDE.md", "# API\n")
+        self.runs(repo, 5, -20, call_at=45)
+        self.digest()
+        md.write_text("# API\nRun the tests with `npm test`.\n")
+        self.digest()
+        self.runs(repo, 6, 1, call_at=5)  # each run 40 seconds shorter
+        self.digest()
+        self.assertEqual({r["verdict"] for r in self.rows(
+            "SELECT s.verdict FROM change_score s JOIN setup_change c ON c.id = s.change_id "
+            "WHERE c.source = 'you' AND s.measure = 'time'")}, {"Helps"})
+        self.assertNotIn("Your fixes saved", self.mcp().tool_opportunities({}))
+
+    def test_the_receipt_counts_each_run_once_across_fixes(self):
+        """Two fixes whose runs after are the same 6 runs: 6 runs, not 12."""
+        repo = self.repo("api")
+        md = self.write(repo / "CLAUDE.md", "# API\n")
+        lint_error = "Error: No ESLint configuration found in /src"
+        slow = [("Bash", "npm test", ERROR), ("Bash", "npm run lint", lint_error)] + [("Read", "README.md")] * 8
+        for i in range(5):
+            self.session_of_runs(repo, [(f"run the api tests and lint please, attempt {i}", slow)], ts=at(-20 + i / 8))
+        self.digest()
+        keys = {r["signal_subject"]: r["opportunity_key"] for r in self.rows(
+            "SELECT opportunity_key, subject AS signal_subject FROM opportunity WHERE signal = 'recurring_error'")}
+        self.assertEqual(len(keys), 2, keys)
+        for n, key in enumerate(sorted(keys.values())):
+            md.write_text(md.read_text() + f"Fix number {n}: start the services first.\n")
+            self.mcp().tool_decide({"ref": key, "decision": "applied", "fix_type": "claude_md", "target": str(md)})
+            self.digest()
+        fast = [("Bash", "npm test", None), ("Bash", "npm run lint", None)]
+        for i in range(6):
+            self.session_of_runs(repo, [(f"run the api tests and lint please, again {i}", fast)], ts=at(1 + i / 8))
+        self.digest()
+        helps = self.rows("SELECT c.opportunity_key FROM change_score s JOIN setup_change c ON c.id = s.change_id "
+                          "WHERE c.source = 'parkho_fix' AND s.measure = 'time' AND s.verdict = 'Helps' "
+                          "AND s.recent_after = 6")
+        self.assertEqual(len({r["opportunity_key"] for r in helps}), 2, helps)
+        self.assertIn("over 6 runs this month", self.mcp().tool_opportunities({}))
+
     def test_the_fix_is_snapshotted_when_you_decide(self):
         repo, key, change = self.fix_recurring_error()
         d = self.rows("SELECT opportunity FROM decision WHERE opportunity_key = ?", key)[0]
