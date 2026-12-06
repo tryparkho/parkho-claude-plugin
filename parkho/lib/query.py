@@ -204,6 +204,52 @@ def cmd_changes(conn, a) -> None:
               f"{one_line(what + fix, max(a.width - 72, 40))}")
 
 
+def cmd_scorecard(conn, a) -> None:
+    """Each change to your setup with its verdict (change_score), newest first. A fix's changes, or the lines of one
+    edit, are one entry."""
+    import scorecard
+    changes = [dict(r) for r in conn.execute("SELECT * FROM setup_change ORDER BY ts DESC, id")]
+    if a.change:
+        changes = [c for c in changes if c["id"].startswith(a.change) or (c["opportunity_key"] or "").find(a.change) >= 0]
+    groups: dict[str, list[dict]] = {}
+    for c in changes:
+        groups.setdefault(c["opportunity_key"] or f"{c['ts']}|{c['scope']}|{c['kind']}", []).append(c)
+    if not groups:
+        print("no setup changes" + (" match" if a.change else " recorded yet: Parkho records them from the first digest on"))
+        return
+    print("Your changes, each scored on your runs before and after it (newest first)")
+    for i, (_, cs) in enumerate(groups.items()):
+        if i >= a.limit:
+            print(f"… {len(groups) - a.limit} older changes (scorecard with limit, or change <id>)")
+            break
+        c = cs[0]
+        rows = {r["measure"]: dict(r) for r in conn.execute("SELECT * FROM change_score WHERE change_id = ?", (c["id"],))}
+        detail = json.loads(c["detail"] or "{}")
+        name = f"\"{detail['text']}\"" if detail.get("text") else c["name"]
+        if c["kind"] in ("model", "claude_code_version") and detail.get("before"):
+            name = f"{detail['before']} → {c['name']}"
+        kind = scorecard.KIND_WORDS.get(c["kind"], c["kind"].replace("_", " "))
+        head = f"{len(cs)} {kind}s {c['action']}" if len(cs) > 1 else f"{kind} {c['action']} {name}"
+        by = f"Parkho fix {c['opportunity_key']}" if c["opportunity_key"] else {"you": "you", "outside": "outside"}.get(
+            c["source"], c["source"])
+        print(f"{local(c['ts'], '%Y-%m-%d')} · {one_line(head, 90)} · {c['scope']} · by {by} · change {c['id'][:8]}")
+        if not rows:
+            print("    not scored yet (scored at the next refresh)")
+            continue
+        any_row = next(iter(rows.values()))
+        nb, na = any_row["n_before"], any_row["n_after"]
+        verdict = any_row["verdict"]
+        broad = " · broad: every run in " + (c["scope"] if c["scope"] != "global" else "every repository") + \
+            ", not only runs like the fix's" if any_row["broad"] else ""
+        print(f"    {verdict} ({nb} before, {na} after){broad}")
+        if any_row["note"]:
+            print(f"    note: {any_row['note']}")
+        for m, r in sorted(rows.items(), key=lambda kv: (kv[1]["role"] != "primary", kv[1]["role"] != "guard")):
+            if r["role"] in ("primary", "guard") and (verdict != scorecard.NOT_ENOUGH or r["before"] is not None):
+                label = "guard" if r["role"] == "guard" else "measure"
+                print(f"    {label:<8} {scorecard.numbers(m, r, nb, na)}")
+
+
 # ---------------------------------------------------------------- L5 and L6
 
 
@@ -594,6 +640,7 @@ def main() -> None:
     p = sub.add_parser("raw"); p.add_argument("ref"); p.add_argument("--original", action="store_true")
     p = sub.add_parser("errors"); p.add_argument("--min-sessions", type=int, default=1); p.add_argument("--limit", type=int, default=30)
     p = sub.add_parser("changes"); p.add_argument("--since"); p.add_argument("--kind"); p.add_argument("--scope")
+    p = sub.add_parser("scorecard"); p.add_argument("--change"); p.add_argument("--limit", type=int, default=20)
     p = sub.add_parser("find")
     for flag in ("--tool", "--status", "--skill", "--command", "--session"):
         p.add_argument(flag)

@@ -23,6 +23,7 @@ from extract import KEEP_TYPES, LIMIT_TOOL_RESULT, SECRET_PATTERNS, _result_text
 from opportunities import RULES  # noqa: E402
 from rollup import UNPROVEN_GROUP  # noqa: E402
 from ingest import connect, default_data_dir, head_hash  # noqa: E402
+import scorecard  # noqa: E402
 import setup_changes  # noqa: E402
 
 FAILED_STATUSES = {"error", "blocked", "rejected_by_you", "interrupted"}
@@ -239,6 +240,32 @@ def verify_rollup(conn, c: Checks) -> None:
                 bool(o["qualifies"]) == meets and o["status"] == ("Qualifies" if meets else "Too early to tell"),
                 o["opportunity_key"])
     verify_setup_changes(conn, c)
+    verify_scorecard(conn, c)
+
+
+def verify_scorecard(conn, c: Checks) -> None:
+    """change_score: one verdict per change from known values, honest intervals, and proposals only from fixes."""
+    for r in conn.execute("SELECT * FROM change_score"):
+        ref = f"{r['change_id']} {r['measure']}"
+        c.check("change_score rows belong to a setup change",
+                bool(conn.execute("SELECT 1 FROM setup_change WHERE id = ?", (r["change_id"],)).fetchone()), ref)
+        c.check("change_score measure, role and verdict are known values",
+                r["measure"] in scorecard.MEASURES and r["role"] in ("primary", "guard", "measure")
+                and r["verdict"] in scorecard.VERDICTS, ref)
+        c.check("change_score n before and after are 0 or more", r["n_before"] >= 0 and r["n_after"] >= 0, ref)
+        c.check("change_score interval is low <= high, and none below the minimum sample",
+                (r["low"] is None) == (r["high"] is None) and (r["low"] is None or r["low"] <= r["high"])
+                and (r["low"] is None or min(r["n_before"], r["n_after"]) >= scorecard.MIN_RUNS), ref)
+        c.check("change_score gives a verdict only with enough runs",
+                r["verdict"] == scorecard.NOT_ENOUGH or min(r["n_before"], r["n_after"]) >= scorecard.MIN_RUNS, ref)
+    split = conn.execute("SELECT change_id FROM change_score GROUP BY change_id HAVING count(DISTINCT verdict) > 1").fetchall()
+    c.check("change_score has one verdict per change", not split, f"{len(split)} changes")
+    for o in conn.execute("SELECT * FROM opportunity WHERE signal IN ('no_effect', 'hurts')"):
+        fix = o["subject"].removeprefix("score:")
+        ok = conn.execute("SELECT 1 FROM setup_change c JOIN change_score s ON s.change_id = c.id WHERE c.opportunity_key = ? "
+                          "AND s.broad = 0 AND s.verdict = ?",
+                          (fix, scorecard.NO_EFFECT if o["signal"] == "no_effect" else scorecard.HURTS)).fetchone()
+        c.check("Archive and Roll back rows come from a fix's own (not broad) score", bool(ok), o["opportunity_key"])
 
 
 def verify_setup_changes(conn, c: Checks) -> None:

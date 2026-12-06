@@ -32,6 +32,8 @@ paths, error templates, fingerprints, permission decisions) and L5 runs.
 | archive       | unused_public_skill  | a public skill you added and have not used in UNUSED_DAYS                    |
 | public_skill  | model_changed        | the main model changed since a public skill was added: test it again        |
 | public_skill  | public_update        | a newer reviewed version of a public skill you copied                       |
+| archive       | no_effect            | a fix you applied made no difference over 15+ runs (scorecard.py)           |
+| rollback      | hurts                | a fix you applied made its runs worse (scorecard.py)                        |
 
 A blocked call never becomes a proposal to loosen the rule that blocked it; it becomes a CLAUDE.md line that
 tells the agent the allowed way. Blocked calls are grouped by the deny rule that blocked them (read from the
@@ -83,6 +85,8 @@ RULES = {
     "unused_public_skill": (1, 1, 1, 0),  # it waited UNUSED_DAYS: time, not runs, qualifies it
     "model_changed": (1, 1, 1, 0),
     "public_update": (1, 1, 1, 0),
+    "no_effect": (1, 1, 1, 0),  # the scorecard (scorecard.py) found a fix made no difference: it waited for runs
+    "hurts": (1, 1, 1, 0),      # the scorecard found a fix made things worse
 }
 ERROR_FAMILY_WORDS = 8    # errors whose first 8 words match are one family (one guard, several wordings)
 FIX_FOR = {
@@ -97,6 +101,7 @@ FIX_FOR = {
     "skill_edit": "an edit to the existing skill",
     "public_skill": "a public skill",
     "archive": "an Archive: switch it off and set it aside (restorable)",
+    "rollback": "a Roll back: undo the change (keep a copy to restore)",
 }
 MAX_CANDIDATES = 3  # public skills shown per row
 SAME_REQUEST = 0.8        # requests this similar are "the same request"
@@ -934,6 +939,141 @@ def merge_shared_causes(b: Builder) -> None:
                         f"{e['summary'][:1].lower()}{e['summary'][1:]}")[:400]
         e["also"] = json.dumps(json.loads(e["also"] or "[]") + [{"key": wkey, "summary": w["summary"]}])
         del b.rows[wkey]
+
+
+# ---------------------------------------------------------------- matchers: runs a fix should affect (Eval 2)
+#
+# After a fix, the rows' own evidence often stops (the error no longer happens), so a matcher finds the runs where
+# the problem *could* happen: the same commands, the same request, the same calls in the same repository. Each
+# matcher is `MATCHERS[signal](run, run_steps, ctx) -> bool`, with ctx built once per fix by `match_context` from
+# the opportunity's subject and the runs it was seen in. Signals with no matcher (the catalog's public tool rows,
+# after-install rows, the scorecard's own rows) are compared broadly, on every run in the scope.
+
+
+def _calls(es: list[dict]) -> set[tuple[str, str]]:
+    return {(e["tool"] or "", e["command_class"] or "") for e in es}
+
+
+def _is_family(e: dict, family: str, errors: dict[int, str]) -> bool:
+    return e["status"] == "error" and not e["soft_error"] and bool(e["error_template_id"]) \
+        and error_family(errors.get(e["error_template_id"], "")) == family
+
+
+def match_context(signal: str, subject: str, repo: str | None, run_keys: list[str], runs_by_key: dict[str, dict],
+                  steps: dict[str, list[dict]], commands: dict[int, str], errors: dict[int, str]) -> dict | None:
+    """What a signal's matcher needs, from the opportunity's subject and the runs it was seen in. None when the
+    signal has no matcher."""
+    if signal not in MATCHERS:
+        return None
+    seen = [runs_by_key[k] for k in run_keys if k in runs_by_key]
+    ctx: dict = {"signal": signal, "subject": subject, "errors": errors,
+                 "repos": {r["repo"] for r in seen} | ({repo} if repo else set()),
+                 "fingerprints": [r["fingerprint"] for r in seen if r["fingerprint"]]}
+    evs = [e for r in seen for e in steps.get(r["run_key"], [])]
+    if signal == "recurring_error":
+        ctx["family"] = subject
+        ctx["calls"] = _calls(e for e in evs if _is_family(e, subject, errors))
+    elif signal == "blocked_repeatedly":
+        ctx["calls"] = _calls(e for e in evs if e["status"] == "blocked")
+    elif signal == "same_commands":
+        ids = {t: i for i, t in commands.items()}
+        ctx["templates"] = {ids[t] for t in subject.split(" → ") if t in ids}
+    elif signal in ("after_edit", "early_read", "pasted_content"):
+        head = subject.removeprefix("pasted|").split("|", 1)[0]
+        ctx["repos"] = {None if head == "?" else head}
+    elif signal in ("repeated_instruction", "same_delegation"):
+        ref = subject.split(":", 1)[1]
+        root = next((e for e in evs if _ref(e) == ref), None)
+        ctx["said"] = [root["fingerprint"]] if root and root["fingerprint"] else []
+        ctx["subagent_type"] = root["subagent_type"] if root else None
+    elif signal == "you_approved":
+        tool, _, cls = subject.partition(" ")
+        ctx["calls"] = {(tool, cls)}
+    elif signal == "external_host":
+        ctx["host"], ctx["service"] = subject, service_of(subject)
+    elif signal == "help_chain":
+        ctx["program"] = subject.removeprefix("help|")
+    elif signal in ("struggle", "repeated_work", "skill_struggles"):
+        ctx["skill"] = subject[len("skill:"):] if subject.startswith("skill:") else None
+    return ctx
+
+
+def _similar(fp: str | None, fps: list[str], at: float) -> bool:
+    return bool(fp) and any(similarity(fp, f) >= at for f in fps)
+
+
+def _in_repos(run: dict, ctx: dict) -> bool:
+    return run["repo"] in ctx["repos"]
+
+
+def _match_repo(run, es, ctx) -> bool:
+    return _in_repos(run, ctx)
+
+
+def _match_calls(run, es, ctx) -> bool:
+    return _in_repos(run, ctx) and bool(_calls(es) & ctx["calls"])
+
+
+def _match_error(run, es, ctx) -> bool:
+    return _in_repos(run, ctx) and (bool(_calls(es) & ctx["calls"])
+                                    or any(_is_family(e, ctx["family"], ctx["errors"]) for e in es))
+
+
+def _match_commands(run, es, ctx) -> bool:
+    return any(e["tool"] == "Bash" and e["command_template_id"] in ctx["templates"] for e in es)
+
+
+def _match_request(run, es, ctx) -> bool:
+    return _similar(run["fingerprint"], ctx["fingerprints"], SAME_REQUEST)
+
+
+def _match_edit(run, es, ctx) -> bool:
+    return _in_repos(run, ctx) and any(e["tool"] in EDIT_TOOLS for e in es)
+
+
+def _match_approved(run, es, ctx) -> bool:
+    return bool(_calls(es) & ctx["calls"])
+
+
+def _match_host(run, es, ctx) -> bool:
+    return any(ctx["host"] in (json.loads(e["hosts"]) if e["hosts"] else []) for e in es) \
+        or any(str(e["tool"] or "").startswith("mcp__") and serves(server_name(e["tool"].split("__")[1]), ctx["service"])
+               for e in es)
+
+
+def _match_delegation(run, es, ctx) -> bool:
+    return any(e["tool"] in ("Agent", "Task") and e["subagent_type"] == ctx["subagent_type"]
+               and _similar(e["fingerprint"], ctx["said"], SAME_DELEGATION) for e in es)
+
+
+def _match_help(run, es, ctx) -> bool:
+    return any(e["tool"] == "Bash" and (e["command_class"] or "").split(" ")[0] == ctx["program"] for e in es)
+
+
+def _match_workflow(run, es, ctx) -> bool:
+    skill = ctx.get("skill")
+    return run.get("workflow_key") == ctx["subject"] \
+        or bool(skill) and (run["entry_skill"] == skill or skill in json.loads(run["skills"] or "[]")) \
+        or _similar(run["fingerprint"], ctx["fingerprints"], SAME_REQUEST)
+
+
+MATCHERS = {
+    "recurring_error": _match_error,       # ran the calls that hit the error, in its repositories
+    "blocked_repeatedly": _match_calls,    # tried the calls that were blocked, in its repositories
+    "same_commands": _match_commands,      # ran any of the commands
+    "same_request": _match_request,        # the same request
+    "after_edit": _match_edit,             # edited files in the repository
+    "early_read": _match_repo,             # worked in the repository
+    "pasted_content": _match_repo,
+    "repeated_instruction": _match_repo,
+    "you_approved": _match_approved,       # made the same kind of call
+    "external_host": _match_host,          # reached the host, or used an MCP server for its service
+    "same_delegation": _match_delegation,  # handed the same task to the same kind of subagent
+    "help_chain": _match_help,             # ran the program
+    "struggle": _match_workflow,           # the workflow: its skill, or its request
+    "repeated_work": _match_workflow,
+    "skill_struggles": _match_workflow,
+}
 
 
 def detect(runs: list[dict], steps: dict[str, list[dict]], commands: dict[int, str], errors: dict[int, str],

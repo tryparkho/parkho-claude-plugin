@@ -3,7 +3,7 @@
 Read-only for your files: only refresh and decide write, and only to the store.
 
 Store tools  opportunities · opportunity · workflows · workflow · runs · run · turns · turn · event · raw ·
-             errors · find · sessions · tasks · changes · sql · schema · brief · git_outcome
+             errors · find · sessions · tasks · changes · scorecard · sql · schema · brief · git_outcome
 Setup tools  claude_md · permissions · hooks · skills · skill · commands · agents · mcp_servers · memory
 Prompts      investigate <ref> · create_fix <ref>
 
@@ -132,13 +132,18 @@ def tool_decide(args: dict) -> str:
         raise ToolError(f"decision must be one of {', '.join(DECISIONS)}")
     conn = store()
     ref = str(args.get("ref", "")).strip()
-    rows = conn.execute("SELECT opportunity_key, fix_type FROM opportunity WHERE opportunity_key LIKE ? OR opportunity_key LIKE ?",
-                        (ref + "%", "%" + ref + "%")).fetchall()
+    rows = conn.execute("SELECT opportunity_key, fix_type, signal, subject, repo, run_keys FROM opportunity "
+                        "WHERE opportunity_key LIKE ? OR opportunity_key LIKE ?", (ref + "%", "%" + ref + "%")).fetchall()
     if len(rows) != 1:
         raise ToolError(f"{ref!r} matches {len(rows)} opportunities" + (": " + ", ".join(r[0] for r in rows[:8]) if rows else ""))
     key = rows[0]["opportunity_key"]
-    conn.execute("INSERT OR REPLACE INTO decision (opportunity_key, decision, fix_type, target, note, ts) VALUES (?, ?, ?, ?, ?, ?)",
-                 (key, decision, args.get("fix_type") or rows[0]["fix_type"], args.get("target"), args.get("note"), now()))
+    # What the scorecard needs to find runs like these after the fix, when the row itself is long gone
+    snapshot = json.dumps({"signal": rows[0]["signal"], "subject": rows[0]["subject"], "repo": rows[0]["repo"],
+                           "run_keys": json.loads(rows[0]["run_keys"])}) if decision == "applied" else None
+    conn.execute("INSERT OR REPLACE INTO decision (opportunity_key, decision, fix_type, target, note, ts, opportunity) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                 (key, decision, args.get("fix_type") or rows[0]["fix_type"], args.get("target"), args.get("note"), now(),
+                  snapshot))
     extra = ""
     if decision == "never" and rows[0]["fix_type"] == "public_skill":
         # Never on a public skill applies to it everywhere: the one named, else every one the row showed
@@ -155,8 +160,24 @@ def tool_decide(args: dict) -> str:
     return f"recorded: {key} → {decision}" + (f" ({args.get('target')})" if args.get("target") else "") + extra
 
 
+RECEIPT_EVERY = timedelta(days=30)  # the receipt line tops the list at most once a month
+
+
+def receipt_line() -> str:
+    """The scorecard's receipt, when there is one and it was not shown in the last month; showing it stamps meta."""
+    import scorecard
+    conn = store()
+    line = scorecard.receipt(conn)
+    shown = conn.execute("SELECT value FROM meta WHERE key = 'receipt_shown'").fetchone()
+    last = parse_ts(shown[0]) if shown else None
+    if not line or (last and parse_ts(now()) - last < RECEIPT_EVERY):
+        return ""
+    conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('receipt_shown', ?)", (now(),))
+    return f"receipt: {line}\n"
+
+
 def tool_opportunities(args: dict) -> str:
-    text = via_query("opportunities", type=None, qualifying=False, include_decided=False)(args)
+    text = receipt_line() + via_query("opportunities", type=None, qualifying=False, include_decided=False)(args)
     try:
         (STATE["data"] / CHECKED).touch()  # the user has seen the list: the plugin's welcome line stops
     except OSError:
@@ -672,6 +693,13 @@ TOOLS = {
                                   "no change showed, such as a script, has its fix type)"},
                          "scope": {"type": "string", "description": "global, or a repository's folder name"}}),
                 via_query("changes", since=None, kind=None, scope=None)),
+    "scorecard": ("Each change to the user's setup with its verdict from their own runs, newest first: Helps, Not "
+                  "enough runs yet, No effect or Hurts, with runs before and after, the measure, before and after "
+                  "values and the 90% interval. Broad means every run in the change's scope was compared, not only "
+                  "runs like a fix's.",
+                  _schema({"change": {"type": "string", "description": "a change id prefix or an opportunity key"},
+                           "limit": {"type": "integer"}}),
+                  via_query("scorecard", change=None, limit=20)),
     "sessions": ("Sessions, newest first.", _schema({"limit": {"type": "integer"}}), via_query("sessions", limit=25)),
     "tasks": ("Repositories and branches with their sessions and runs.", _schema(), via_query("tasks")),
     "sql": ("Read-only SQL over the store (index tables; evidence as ev.record, payload is compressed). "

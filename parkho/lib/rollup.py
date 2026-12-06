@@ -449,7 +449,7 @@ def _insert(conn, table: str, row: dict) -> None:
 
 def rebuild(conn) -> dict:
     """Rebuilds L4 to L6 from the stored L0 to L3. Call inside a transaction."""
-    for table in ("opportunity_candidate", "opportunity", "profile", "manifest_dep", "workflow_run", "workflow",
+    for table in ("change_score", "opportunity_candidate", "opportunity", "profile", "manifest_dep", "workflow_run", "workflow",
                   "run_turn", "run", "task", "session"):
         conn.execute(f"DELETE FROM {table}")
     files = {r["file_key"]: dict(r) for r in conn.execute("SELECT * FROM source_file")}
@@ -653,6 +653,14 @@ def rebuild(conn) -> dict:
     # Kept: what changed in your setup since the last rollup (setup_changes.py), now that everything above is current
     import setup_changes
     changes = setup_changes.record(conn, [t["repo"] for t in tasks.values()], stamp)
+
+    # L6: the live scorecard (scorecard.py): each change scored on your runs before and after it; a fix with no
+    # effect or that hurts becomes an Archive or Roll back opportunity
+    import scorecard
+    proposals = scorecard.score(conn, own, steps, commands, error_texts, stamp)
+    for o in proposals:
+        _insert(conn, "opportunity", o)
+    found = found + proposals
     return {"sessions": sum(1 for f in files.values() if f["agent_id"] is None), "tasks": len(tasks),
             "runs": len(runs), "workflows": len(workflows), "usual_errors": usual_errors,
             "opportunities": len(found), "qualifying": sum(o["qualifies"] for o in found), "setup_changes": changes}

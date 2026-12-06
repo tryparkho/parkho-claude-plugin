@@ -38,7 +38,10 @@ FIX_KINDS = {
     "claude_md": ("claude_md_line",), "use_what_you_have": ("claude_md_line",), "script": ("claude_md_line",),
     "hook": ("hook",), "permission": ("permission",), "mcp_server": ("mcp_server",), "subagent": ("agent",),
     "skill": ("skill",), "slash_command": ("skill", "command"), "skill_edit": ("skill",),
-    "public_skill": ("skill", "plugin", "mcp_server"), "archive": ("skill", "plugin", "mcp_server", "agent", "command"),
+    "public_skill": ("skill", "plugin", "mcp_server"),
+    # an Archive or a Roll back from the scorecard takes a fix out again, whatever it was
+    "archive": ("skill", "plugin", "mcp_server", "agent", "command", "claude_md_line", "hook", "permission"),
+    "rollback": ("skill", "plugin", "mcp_server", "agent", "command", "claude_md_line", "hook", "permission"),
 }
 
 
@@ -317,15 +320,15 @@ def _link_fixes(conn, repos: list[str]) -> list[dict]:
             f"SELECT * FROM setup_change WHERE source = 'you' AND kind IN ({','.join('?' * len(kinds))})", kinds)
             if when and _when(r["ts"]) and abs(_when(r["ts"]) - when) <= MATCH_WINDOW] if kinds else []
         matched = [r for r in near if _targets(d["target"], r)]
-        opp = _opportunity(conn, d["opportunity_key"])
+        opp = json.loads(d["opportunity"]) if d["opportunity"] else _opportunity(conn, d["opportunity_key"])
         for r in matched:
             detail = json.loads(r["detail"] or "{}")
             detail["opportunity"] = opp
             conn.execute("UPDATE setup_change SET source = 'parkho_fix', opportunity_key = ?, detail = ? WHERE id = ?",
                          (d["opportunity_key"], json.dumps(detail, sort_keys=True), r["id"]))
         if not matched:
-            kind = kinds[0] if kinds and d["fix_type"] not in ("script", "skill_edit", "archive") else d["fix_type"] or "fix"
-            action = "removed" if d["fix_type"] == "archive" else "changed" if d["fix_type"] == "skill_edit" else "added"
+            kind = kinds[0] if kinds and d["fix_type"] not in ("script", "skill_edit", "archive", "rollback") else d["fix_type"] or "fix"
+            action = "removed" if d["fix_type"] in ("archive", "rollback") else "changed" if d["fix_type"] == "skill_edit" else "added"
             c = change(_ts(d["ts"]) or d["ts"], kind, d["target"] or d["opportunity_key"], action,
                        _scope_of_target(d["target"], repos), {"target": d["target"], "opportunity": opp},
                        source="parkho_fix")

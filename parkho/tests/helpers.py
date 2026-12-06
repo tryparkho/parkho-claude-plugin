@@ -45,19 +45,20 @@ def record(kind: str, session: str, ts: str, content, cwd: Path, parent: str | N
 
 def session_lines(sid: str, cwd: Path, ts: str = "2026-12-01T10:00:00Z", prompt: str = "please run the tests",
                   command: str | None = "npm test", error: str | None = None, model: str = "claude-opus-5",
-                  version: str = "2.1.300") -> list[dict]:
-    """A one-run session: a prompt, then (optionally) one Bash call and its result. Times step by seconds from ts."""
+                  version: str = "2.1.300", call_at: int = 5) -> list[dict]:
+    """A one-run session: a prompt, then (optionally) one Bash call `call_at` seconds in (the run's active time;
+    under 55) and its result 5 seconds later. Times step by seconds from ts."""
     base = ts[:-3]  # "2026-12-01T10:00:" ; seconds are appended below
     at = lambda s: f"{base}{s:02d}Z"  # noqa: E731
     p = record("user", sid, at(0), prompt, cwd, version=version)
     lines = [p]
-    a = record("assistant", sid, at(5), [{"type": "text", "text": "ok"}] if not command else
+    a = record("assistant", sid, at(call_at), [{"type": "text", "text": "ok"}] if not command else
                [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": command}}],
                cwd, p["uuid"], version=version, requestId=f"req-{sid[:8]}")
     a["message"].update({"model": model, "usage": {"input_tokens": 10, "output_tokens": 5}})
     lines.append(a)
     if command:
-        lines.append(record("user", sid, at(10), [{"type": "tool_result", "tool_use_id": "t1", "is_error": bool(error),
+        lines.append(record("user", sid, at(call_at + 5), [{"type": "tool_result", "tool_use_id": "t1", "is_error": bool(error),
                                                     "content": f"Exit code 1\n{error}" if error else "ok"}],
                             cwd, a["uuid"], version=version))
     return lines

@@ -396,6 +396,27 @@ CREATE TABLE IF NOT EXISTS manifest_dep (
   PRIMARY KEY (repo, ecosystem, package)
 ) WITHOUT ROWID;
 
+-- L6: the live scorecard (scorecard.py): for each setup change, each measure on the runs before and after it.
+-- One row per change and measure; every row of a change carries the change's verdict.
+CREATE TABLE IF NOT EXISTS change_score (
+  change_id    TEXT NOT NULL,      -- setup_change.id
+  measure      TEXT NOT NULL,      -- done_right | corrections | struggle | time | cost | error_family | ...
+  role         TEXT NOT NULL,      -- primary (decides the verdict) | guard (can stop a Helps) | measure (shown)
+  n_before     INTEGER NOT NULL,   -- matching runs before the change (on the one model compared)
+  n_after      INTEGER NOT NULL,   -- matching runs after it
+  before       REAL,               -- median before (the share, for done_right); NULL with no runs to measure
+  after        REAL,
+  low          REAL,               -- 90% bootstrap interval of after - before; NULL below the minimum sample
+  high         REAL,
+  verdict      TEXT NOT NULL,      -- Helps | Not enough runs yet | No effect | Hurts
+  broad        INTEGER NOT NULL,   -- 1: all runs in the change's scope, not runs matching a fix's opportunity
+  model        TEXT,               -- the model the runs compared were on
+  note         TEXT,               -- e.g. the model changed inside the window
+  recent_after INTEGER NOT NULL,   -- runs after the change in the 30 days before this rollup (the receipt)
+  computed_ts  TEXT NOT NULL,
+  PRIMARY KEY (change_id, measure)
+) WITHOUT ROWID;
+
 -- Not rebuilt: the commit each run most likely started from, found once with git (rollup.start_commit).
 CREATE TABLE IF NOT EXISTS git_cache (
   key        TEXT PRIMARY KEY,   -- "<repo>|<branch>|<run start time>"
@@ -411,7 +432,9 @@ CREATE TABLE IF NOT EXISTS decision (
   fix_type        TEXT,            -- what was applied: skill, claude_md, script, hook, ...
   target          TEXT,            -- where: a file path, a settings file, an MCP server name
   note            TEXT,
-  ts              TEXT NOT NULL
+  ts              TEXT NOT NULL,
+  opportunity     TEXT             -- JSON: the row's signal, subject, repo and runs when applied (the row is
+                                   -- rebuilt and goes away; the scorecard finds runs like these after the fix)
 );
 
 -- Not rebuilt: what your Claude Code setup has, seen at each rollup (profile.installed_snapshot), so a skill you
