@@ -1,0 +1,39 @@
+# Parkho tests
+
+Standard library `unittest`. Each test builds its own store from synthetic transcripts in a temp folder.
+
+## Run
+
+From the repository root:
+
+```
+python3 -m unittest discover -s parkho/tests -t parkho        # all
+python3 -m unittest discover -s parkho/tests -t parkho -v     # with names
+python3 -m unittest discover -s parkho/tests -t parkho -p 'test_setup_change.py'
+```
+
+Or from `parkho/`: `python3 -m unittest discover -s tests -t .`
+
+`-t parkho` matters: the tests import `tests.helpers`, so the top-level folder is `parkho/`, not the repository root.
+
+## Helpers (`helpers.py`)
+
+`StoreTestCase` gives each test a temp folder with:
+
+- `self.home`: a home folder with `.claude/` (`PSL_HOME`), so setup files are read from here, not `~/.claude`;
+- `self.root`: the transcripts root (`PSL_ROOT`); `self.data`: the store (`PSL_DATA`); `PSL_CATALOG_DIR` points into the temp folder and `CLAUDE_PLUGIN_DATA` is unset. The environment is restored after each test.
+
+Building:
+
+- `self.repo("api")`: a real `git init` repository (runs need a git root).
+- `self.session(repo, ts=..., prompt=..., command="npm test", error="Error: ...", model=..., version=...)`: writes one session transcript (a prompt, one Bash call and its result) where Claude Code would. Returns the session id. For other shapes, write lines from `helpers.record(...)` yourself.
+- `self.write(path, text)`, `self.write_json(path, data)`: setup files (CLAUDE.md, settings, skills).
+
+Running and reading:
+
+- `self.digest()`: what the hooks run (`ingest.run`): reads new lines, rolls up when anything or the setup changed.
+- `self.rows(sql, *params)`: rows as dicts; `self.conn()`: an open store connection (closed after the test).
+- `self.mcp()`: the MCP server module pointed at this store; call `server.tool_decide({...})` or `server.TOOLS[name][2]({...})`.
+- `self.verify()`: runs `lib/verify.py` on the store; assert `returncode == 0`.
+
+Hooks: run them with `subprocess.run([sys.executable, "parkho/hooks/<hook>.py"], input=json.dumps(payload), env=dict(os.environ), capture_output=True, timeout=5)` inside a test, so they see the temp store.
