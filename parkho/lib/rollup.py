@@ -437,7 +437,7 @@ def _insert(conn, table: str, row: dict) -> None:
 
 def rebuild(conn) -> dict:
     """Rebuilds L4 to L6 from the stored L0 to L3. Call inside a transaction."""
-    for table in ("lesson", "change_score", "opportunity_candidate", "opportunity", "profile", "manifest_dep", "workflow_run", "workflow",
+    for table in ("help_score", "lesson", "change_score", "opportunity_candidate", "opportunity", "profile", "manifest_dep", "workflow_run", "workflow",
                   "run_turn", "run", "task", "session"):
         conn.execute(f"DELETE FROM {table}")
     files = {r["file_key"]: dict(r) for r in conn.execute("SELECT * FROM source_file")}
@@ -651,6 +651,9 @@ def rebuild(conn) -> dict:
     # effect or that hurts becomes an Archive or Roll back opportunity
     import scorecard
     proposals = scorecard.score(conn, own, steps, commands, error_texts, stamp)
+    # L6: Parkho's own help, with it and held back at random (holdout.py); help that hurts becomes a row
+    import holdout
+    proposals += holdout.score(conn, runs, steps, commands, error_texts, stamp)
     for o in proposals:
         _insert(conn, "opportunity", o)
     found = found + proposals

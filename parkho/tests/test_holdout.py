@@ -127,5 +127,94 @@ class HeldBackDeliveryTest(StoreTestCase):
             self.assertIn("additionalContext", self.started(s))
 
 
+SLOW = [FAIL, ("Bash", "npm ci", None), FAIL, ("Bash", "npm run lint", None), FIX, PASS]  # 5 steps, the error again
+QUICK = [FAIL, FIX, PASS]                                                                  # 2 steps
+
+
+class HelpComparisonTest(StoreTestCase):
+    """The scorecard puts runs with Parkho's help beside runs where it was held back."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.api = self.repo("api")
+        self.n = 0
+
+    def deliveries(self, kind: str, calls: list, count: int, held: bool, prompt="run the api tests for me now",
+                   at_start: bool = False) -> None:
+        """`count` sessions of one run each, every one with a delivery of `kind` (held back or not) recorded the way
+        the hooks record it: at the first failure's result (fix_memory) or at session start (session_note)."""
+        key = lessons.failure_key(str(self.api), "npm test", f"Exit code 1\n{ERROR}")
+        self.data.mkdir(parents=True, exist_ok=True)
+        for _ in range(count):
+            self.n += 1
+            day, hour = 1 + self.n // 10, 8 + self.n % 10
+            ts = f"2026-11-{day:02d}T{hour:02d}:00:00Z"
+            sid = self.session_of_runs(self.api, [(prompt, calls)], ts=ts)
+            hook_io.append_pending(self.data, "help_delivery", {
+                "ts": ts if at_start else f"2026-11-{day:02d}T{hour:02d}:00:10+00:00", "session_id": sid,
+                "kind": kind, "key": "where:startup" if at_start else key, "held_back": int(held), "text_hash": "x"})
+
+    def scorecard(self) -> str:
+        self.digest()
+        return self.mcp().TOOLS["scorecard"][2]({})
+
+    def test_fewer_than_5_held_back_shows_both_arms_and_not_enough_runs_yet(self):
+        self.deliveries("fix_memory", QUICK, 10, held=False)
+        self.deliveries("fix_memory", SLOW, 4, held=True)
+        out = self.scorecard()
+        self.assertIn("Past-fix notes: Not enough runs yet (with the note n=10; held back n=4, needs 5)", out)
+        self.assertEqual(self.rows("SELECT * FROM opportunity WHERE signal = 'help_hurts'"), [])
+
+    def test_with_enough_held_back_the_scorecard_compares_the_two_arms(self):
+        self.deliveries("fix_memory", QUICK, 10, held=False)
+        self.deliveries("fix_memory", SLOW, 6, held=True)
+        out = self.scorecard()
+        self.assertIn("Past-fix notes: Helps · with the note, the same error was solved in a median of 2 steps "
+                      "(n=10); without it (held back, n=6), 5 steps.", out)
+        self.assertIn("same error again: with 0, without 1", out)
+        self.assertEqual(self.rows("SELECT * FROM opportunity WHERE signal = 'help_hurts'"), [])
+        self.assertEqual(self.verify().returncode, 0, self.verify().stdout)
+
+    def test_help_that_makes_runs_worse_becomes_a_row_and_is_never_switched_off(self):
+        self.deliveries("fix_memory", SLOW, 10, held=False)
+        self.deliveries("fix_memory", QUICK, 6, held=True)
+        out = self.scorecard()
+        self.assertIn("Past-fix notes: Hurts", out)
+        rows = self.rows("SELECT * FROM opportunity WHERE signal = 'help_hurts'")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["fix_type"], rows[0]["status"]), ("setting", "Qualifies"))
+        self.assertIn("past-fix notes", rows[0]["summary"])
+        self.assertIn("proactive_help off", rows[0]["fix"])
+        self.assertIn("proactive_help: on (default)", self.mcp().tool_settings({}))  # proposed, not done
+        self.assertIn("help_hurts", self.mcp().TOOLS["opportunities"][2]({}))
+        verified = self.verify()
+        self.assertEqual(verified.returncode, 0, verified.stdout)
+
+    def test_session_notes_compare_steps_before_the_first_edit(self):
+        explore = [("Read", "a.py"), ("Read", "b.py"), ("Read", "c.py"), ("Edit", "a.py")]
+        self.deliveries("session_note", [("Edit", "a.py")], 7, held=False, at_start=True)
+        self.deliveries("session_note", explore, 5, held=True, at_start=True)
+        out = self.scorecard()
+        self.assertIn("Session-start notes: Helps · with the note, Claude took a median of 0 steps before its first "
+                      "edit (n=7); without it (held back, n=5), 3 steps.", out)
+
+    def test_upgrading_a_schema_14_store_keeps_deliveries_and_scores_them(self):
+        self.deliveries("fix_memory", QUICK, 10, held=False)
+        self.deliveries("fix_memory", SLOW, 6, held=True)
+        self.digest()
+        c = self.conn()  # make it a schema 14 store: no help_score
+        c.execute("DROP TABLE help_score")
+        c.execute("UPDATE meta SET value = '14' WHERE key = 'schema_version'")
+        c.close()
+        self._conns.remove(c)
+        self.assertIn("Past-fix notes: Helps", self.scorecard())
+        self.assertEqual(self.rows("SELECT count(*) n FROM help_delivery")[0]["n"], 16)
+        self.assertEqual(self.verify().returncode, 0)
+
+    def test_no_deliveries_no_section(self):
+        self.session_of_runs(self.api, [("run the api tests for me now", QUICK)], ts="2026-11-01T08:00:00Z")
+        self.assertNotIn("Past-fix notes", self.scorecard())
+
+
 if __name__ == "__main__":
     unittest.main()

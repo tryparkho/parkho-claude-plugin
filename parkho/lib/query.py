@@ -206,7 +206,16 @@ def cmd_changes(conn, a) -> None:
 
 def cmd_scorecard(conn, a) -> None:
     """Each change to your setup with its verdict (change_score), newest first. A fix's changes, or the lines of one
-    edit, are one entry."""
+    edit, are one entry. Then Parkho's own help, with it and held back at random (help_score, holdout.py)."""
+    _changes_scored(conn, a)
+    if not a.change:
+        import holdout
+        help_lines = holdout.report(conn)
+        if help_lines:
+            print("\n" + "\n".join(help_lines))
+
+
+def _changes_scored(conn, a) -> None:
     import scorecard
     changes = [dict(r) for r in conn.execute("SELECT * FROM setup_change ORDER BY ts DESC, id")]
     if a.change:
