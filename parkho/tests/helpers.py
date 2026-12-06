@@ -45,27 +45,27 @@ def record(kind: str, session: str, ts: str, content, cwd: Path, parent: str | N
 
 def session_lines(sid: str, cwd: Path, ts: str = "2026-12-01T10:00:00Z", prompt: str = "please run the tests",
                   command: str | None = "npm test", error: str | None = None, model: str = "claude-opus-5",
-                  version: str = "2.1.300", call_at: int = 5) -> list[dict]:
+                  version: str = "2.1.300", call_at: int = 5, branch: str = "main") -> list[dict]:
     """A one-run session: a prompt, then (optionally) one Bash call `call_at` seconds in (the run's active time;
     under 55) and its result 5 seconds later. Times step by seconds from ts."""
     base = ts[:-3]  # "2026-12-01T10:00:" ; seconds are appended below
     at = lambda s: f"{base}{s:02d}Z"  # noqa: E731
-    p = record("user", sid, at(0), prompt, cwd, version=version)
+    p = record("user", sid, at(0), prompt, cwd, version=version, branch=branch)
     lines = [p]
     a = record("assistant", sid, at(call_at), [{"type": "text", "text": "ok"}] if not command else
                [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": command}}],
-               cwd, p["uuid"], version=version, requestId=f"req-{sid[:8]}")
+               cwd, p["uuid"], version=version, branch=branch, requestId=f"req-{sid[:8]}")
     a["message"].update({"model": model, "usage": {"input_tokens": 10, "output_tokens": 5}})
     lines.append(a)
     if command:
         lines.append(record("user", sid, at(call_at + 5), [{"type": "tool_result", "tool_use_id": "t1", "is_error": bool(error),
                                                     "content": f"Exit code 1\n{error}" if error else "ok"}],
-                            cwd, a["uuid"], version=version))
+                            cwd, a["uuid"], version=version, branch=branch))
     return lines
 
 
 def runs_lines(sid: str, cwd: Path, runs: list[tuple[str, list]], ts: str = "2026-12-01T10:00:00Z",
-               model: str = "claude-opus-5", version: str = "2.1.300") -> list[dict]:
+               model: str = "claude-opus-5", version: str = "2.1.300", branch: str = "main") -> list[dict]:
     """A session of several runs: each (prompt, calls), the prompt over 5 words so it starts a run. A call is
     ("Bash", command, error or None) or (tool, file_path) for Edit/Write/Read. Records are 5 seconds apart."""
     from datetime import datetime, timedelta
@@ -74,7 +74,7 @@ def runs_lines(sid: str, cwd: Path, runs: list[tuple[str, list]], ts: str = "202
     at = lambda: (t0 + timedelta(seconds=next(clock))).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
     lines, parent, n = [], None, 0
     for prompt, calls in runs:
-        p = record("user", sid, at(), prompt, cwd, parent, version=version)
+        p = record("user", sid, at(), prompt, cwd, parent, version=version, branch=branch)
         lines.append(p)
         parent = p["uuid"]
         for call in calls:
@@ -85,11 +85,11 @@ def runs_lines(sid: str, cwd: Path, runs: list[tuple[str, list]], ts: str = "202
             else:
                 inp, error = {"file_path": str(cwd / call[1])}, None
             a = record("assistant", sid, at(), [{"type": "tool_use", "id": tid, "name": call[0], "input": inp}],
-                       cwd, parent, version=version, requestId=f"req-{sid[:8]}-{n}")
+                       cwd, parent, version=version, branch=branch, requestId=f"req-{sid[:8]}-{n}")
             a["message"].update({"model": model, "usage": {"input_tokens": 10, "output_tokens": 5}})
             r = record("user", sid, at(), [{"type": "tool_result", "tool_use_id": tid, "is_error": bool(error),
                                              "content": f"Exit code 1\n{error}" if error else "ok"}],
-                       cwd, a["uuid"], version=version)
+                       cwd, a["uuid"], version=version, branch=branch)
             lines += [a, r]
             parent = r["uuid"]
     return lines

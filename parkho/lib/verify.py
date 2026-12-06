@@ -246,7 +246,7 @@ def verify_rollup(conn, c: Checks) -> None:
     verify_lessons(conn, c)
 
 
-HELP_KINDS = {"fix_memory"}
+HELP_KINDS = {"fix_memory", "session_note"}
 
 
 def verify_lessons(conn, c: Checks) -> None:

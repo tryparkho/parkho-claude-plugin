@@ -548,8 +548,8 @@ CREATE TABLE IF NOT EXISTS setup_state (
 CREATE TABLE IF NOT EXISTS help_delivery (
   ts         TEXT NOT NULL,              -- UTC, when the hook gave it
   session_id TEXT NOT NULL,
-  kind       TEXT NOT NULL,              -- fix_memory (a past fix after a failed command)
-  key        TEXT NOT NULL,              -- what was given: for fix_memory, the lesson_key
+  kind       TEXT NOT NULL,              -- fix_memory (a past fix after a failed command) | session_note (#5)
+  key        TEXT NOT NULL,              -- for fix_memory, the lesson_key; for session_note, sha1(repo, branch):source
   held_back  INTEGER NOT NULL DEFAULT 0, -- 1: chosen for the comparison and not shown to Claude (#8)
   text_hash  TEXT,                       -- sha1 of the text given, first 16 hex
   PRIMARY KEY (session_id, kind, key, ts)
