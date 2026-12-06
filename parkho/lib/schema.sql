@@ -471,3 +471,33 @@ CREATE TABLE IF NOT EXISTS setting (
   key   TEXT PRIMARY KEY,   -- internet (on | off) | weekly_test_sessions (a number)
   value TEXT
 );
+
+-- Not rebuilt: every change to your setup Parkho noticed, one row per change (setup_changes.py, at each rollup).
+-- What was there on the first look is the baseline and has no rows, except what has a known date (a plugin's
+-- install date, a fix you applied, a public skill Parkho copied).
+CREATE TABLE IF NOT EXISTS setup_change (
+  id              TEXT PRIMARY KEY,  -- hash of kind, name, action, scope and ts
+  ts              TEXT NOT NULL,     -- UTC: when it changed, or when Parkho first saw it changed
+  kind            TEXT NOT NULL,     -- skill | plugin | mcp_server | agent | command | claude_md_line | hook
+                                     -- | permission | model | claude_code_version; for an applied fix no change
+                                     -- shows (a script, a skill edit): its fix type
+  name            TEXT NOT NULL,     -- skill/server/agent/command name | plugin@marketplace | <file>:<line hash>
+                                     -- | <event> <hash of the hook> | <allow|deny|ask> <rule> | model id | version
+  action          TEXT NOT NULL,     -- added | changed | removed
+  source          TEXT NOT NULL,     -- parkho_fix (applied through apply-fix) | you | outside (model, version)
+  opportunity_key TEXT,              -- the fix's opportunity, when source is parkho_fix
+  scope           TEXT NOT NULL,     -- global | repo <name>
+  detail          TEXT               -- JSON: hashes before and after, the file; a CLAUDE.md line's text (redacted);
+                                     -- for a fix, its opportunity's signal, subject, repo and runs
+);
+CREATE INDEX IF NOT EXISTS setup_change_ts ON setup_change(ts);
+
+-- Not rebuilt: what the last rollup saw of your setup, to compare with the next (setup_changes.py). Hashes, rule
+-- text and CLAUDE.md lines (redacted) only, never settings values. Key '' marks a place already looked at.
+CREATE TABLE IF NOT EXISTS setup_state (
+  kind  TEXT NOT NULL,   -- claude_md_line | hook | permission | installed | lock | model | claude_code_version
+  root  TEXT NOT NULL,   -- global, or a repository's path
+  key   TEXT NOT NULL,
+  value TEXT,
+  PRIMARY KEY (kind, root, key)
+) WITHOUT ROWID;

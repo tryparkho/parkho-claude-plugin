@@ -36,7 +36,7 @@ from extract import INVESTIGATION_MARKER, redact  # noqa: E402
 from ingest import (CHECKED, SCHEMA_VERSION, NewerStore, StoreNeedsUpgrade, connect,  # noqa: E402
                     default_data_dir, now)
 import claude_setup as setup  # noqa: E402
-from claude_setup import frontmatter, home, walk_files  # noqa: E402
+from claude_setup import frontmatter, home  # noqa: E402
 from turns import parse_ts  # noqa: E402
 
 NAME = "transcript-store"
@@ -317,19 +317,14 @@ def numbered(path: Path, max_lines: int = 400) -> str:
 
 def tool_claude_md(args: dict) -> str:
     repo = resolve_repo(args.get("repo"))
-    files = [home() / ".claude" / "CLAUDE.md"]
-    if repo:
-        files += [repo / "CLAUDE.md", repo / "AGENTS.md", repo / "CLAUDE.local.md", repo / ".claude" / "CLAUDE.md"]
-        files += [f for f in walk_files(repo, "CLAUDE.md") if f.parent != repo]
-    found = [numbered(f) for f in dict.fromkeys(files) if f.is_file()]
+    files = setup.claude_md_files() + (setup.claude_md_files(repo) if repo else [])
+    found = [numbered(f) for f in files]
     missing = "" if repo else "\n(no repo given: only your global CLAUDE.md; pass repo to see a project's)"
     return ("\n\n".join(found) or "no CLAUDE.md or AGENTS.md found") + missing
 
 
 def settings_files(repo: Path | None) -> list[Path]:
-    files = [home() / ".claude" / "settings.json", home() / ".claude" / "settings.local.json"]
-    if repo:
-        files += [repo / ".claude" / "settings.json", repo / ".claude" / "settings.local.json"]
+    files = setup.settings_files() + (setup.settings_files(repo) if repo else [])
     return [f for f in files if f.is_file()]
 
 

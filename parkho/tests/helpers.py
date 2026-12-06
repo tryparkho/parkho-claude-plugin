@@ -1,0 +1,130 @@
+"""Shared test helpers: a temporary store, home folder and transcripts root, and synthetic transcripts.
+
+    from tests.helpers import StoreTestCase
+
+    class MyTest(StoreTestCase):
+        def test_x(self):
+            repo = self.repo("api")
+            self.session(repo, prompt="run the tests", command="npm test", error="Error: boom")
+            self.digest()
+            rows = self.conn().execute("SELECT * FROM run").fetchall()
+
+Every test gets its own temp folder with PSL_HOME, PSL_DATA, PSL_CATALOG_DIR set to it (CLAUDE_PLUGIN_DATA unset),
+so nothing reads or writes the real store or ~/.claude. The environment is restored after each test.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+
+LIB = Path(__file__).resolve().parent.parent / "lib"
+if str(LIB) not in sys.path:
+    sys.path.insert(0, str(LIB))
+
+import ingest  # noqa: E402
+
+ENV_KEYS = ("PSL_HOME", "PSL_DATA", "PSL_ROOT", "PSL_CATALOG_DIR", "PSL_CLAUDE_BIN", "CLAUDE_PLUGIN_DATA")
+
+
+def record(kind: str, session: str, ts: str, content, cwd: Path, parent: str | None = None,
+           version: str = "2.1.300", branch: str = "main", **extra) -> dict:
+    """One transcript line: a user or assistant record as Claude Code writes it."""
+    r = {"type": kind, "uuid": str(uuid.uuid4()), "parentUuid": parent, "sessionId": session, "timestamp": ts,
+         "cwd": str(cwd), "gitBranch": branch, "version": version, "entrypoint": "cli",
+         "message": {"role": kind, "content": content}}
+    r.update(extra)
+    return r
+
+
+def session_lines(sid: str, cwd: Path, ts: str = "2026-12-01T10:00:00Z", prompt: str = "please run the tests",
+                  command: str | None = "npm test", error: str | None = None, model: str = "claude-opus-5",
+                  version: str = "2.1.300") -> list[dict]:
+    """A one-run session: a prompt, then (optionally) one Bash call and its result. Times step by seconds from ts."""
+    base = ts[:-3]  # "2026-12-01T10:00:" ; seconds are appended below
+    at = lambda s: f"{base}{s:02d}Z"  # noqa: E731
+    p = record("user", sid, at(0), prompt, cwd, version=version)
+    lines = [p]
+    a = record("assistant", sid, at(5), [{"type": "text", "text": "ok"}] if not command else
+               [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": command}}],
+               cwd, p["uuid"], version=version, requestId=f"req-{sid[:8]}")
+    a["message"].update({"model": model, "usage": {"input_tokens": 10, "output_tokens": 5}})
+    lines.append(a)
+    if command:
+        lines.append(record("user", sid, at(10), [{"type": "tool_result", "tool_use_id": "t1", "is_error": bool(error),
+                                                    "content": f"Exit code 1\n{error}" if error else "ok"}],
+                            cwd, a["uuid"], version=version))
+    return lines
+
+
+class StoreTestCase(unittest.TestCase):
+    """A temp home (with ~/.claude), transcripts root and store per test."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="parkho-test-")).resolve()
+        self.home = self.tmp / "home"
+        (self.home / ".claude").mkdir(parents=True)
+        self.root = self.tmp / "projects"
+        self.root.mkdir()
+        self.data = self.tmp / "data"
+        self._env = {k: os.environ.get(k) for k in ENV_KEYS}
+        os.environ.pop("CLAUDE_PLUGIN_DATA", None)
+        os.environ.update({"PSL_HOME": str(self.home), "PSL_DATA": str(self.data), "PSL_ROOT": str(self.root),
+                           "PSL_CATALOG_DIR": str(self.tmp / "catalog")})
+        self._conns = []
+
+    def tearDown(self) -> None:
+        for c in self._conns:
+            c.close()
+        for k, v in self._env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # ------------------------------------------------------------ building
+
+    def repo(self, name: str = "api") -> Path:
+        """A real git repository (git_root and start_commit need one)."""
+        path = self.tmp / "repos" / name
+        path.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(path)], check=True)
+        return path
+
+    def session(self, cwd: Path, sid: str | None = None, **kw) -> str:
+        """Writes one session transcript where Claude Code would; kwargs go to session_lines. Returns its id."""
+        sid = sid or str(uuid.uuid4())
+        proj = self.root / ingest.project_dir_name(cwd)
+        proj.mkdir(parents=True, exist_ok=True)
+        (proj / f"{sid}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in session_lines(sid, cwd, **kw)))
+        return sid
+
+    def write(self, path: Path, text: str) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def write_json(self, path: Path, data) -> Path:
+        return self.write(path, json.dumps(data, indent=2))
+
+    # ------------------------------------------------------------ running
+
+    def digest(self) -> dict:
+        """What the hooks run: read new transcript lines, then roll up when anything (or the setup) changed."""
+        return ingest.run(self.root, self.data, quiet=True)
+
+    def conn(self):
+        c = ingest.connect(self.data)
+        self._conns.append(c)
+        return c
+
+    def rows(self, sql: str, *params) -> list[dict]:
+        c = self.conn()
+        return [dict(r) for r in c.execute(sql, params)]

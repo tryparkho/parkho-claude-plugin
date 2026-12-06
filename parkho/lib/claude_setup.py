@@ -143,18 +143,42 @@ def markdown_items(kind: str, repos: list[Path] = ()) -> list[tuple[str, Path]]:
     return [(source, f) for source, d in dirs if d.is_dir() for f in sorted(d.glob("*.md"))]
 
 
-def fingerprint(extra: list[Path] = ()) -> str:
+def claude_md_files(repo: Path | None = None, nested: bool = True) -> list[Path]:
+    """Instruction files Claude Code loads: your global CLAUDE.md, or a repository's CLAUDE.md, AGENTS.md,
+    CLAUDE.local.md, .claude/CLAUDE.md and (nested) CLAUDE.md files in its folders. Those that exist, each once."""
+    if repo is None:
+        files = [home() / ".claude" / "CLAUDE.md"]
+    else:
+        files = [repo / "CLAUDE.md", repo / "AGENTS.md", repo / "CLAUDE.local.md", repo / ".claude" / "CLAUDE.md"]
+        if nested:
+            files += [f for f in walk_files(repo, "CLAUDE.md") if f.parent != repo]
+    return [f for f in dict.fromkeys(files) if f.is_file()]
+
+
+def settings_files(repo: Path | None = None) -> list[Path]:
+    """Your settings files, or a repository's (settings.json and settings.local.json), whether they exist or not."""
+    base = home() / ".claude" if repo is None else repo / ".claude"
+    return [base / "settings.json", base / "settings.local.json"]
+
+
+def fingerprint(extra: list[Path] = (), repos: list[Path] = ()) -> str:
     """When the setup files that decide what is installed last changed: plugins, settings, your skills, agents and
-    commands, synced items, and any extra files (the catalog). Not ~/.claude.json: Claude Code rewrites it every
-    session, and the MCP servers in it are read again whenever a transcript changes anyway."""
+    commands, synced items, your CLAUDE.md, each repository's top-level CLAUDE.md files and settings files, and any
+    extra files (the catalog). Not ~/.claude.json: Claude Code rewrites it every session, and the MCP servers in it
+    are read again whenever a transcript changes anyway. Nested CLAUDE.md files are left out (a walk on every
+    digest): an edit to one alone is picked up at the next rollup."""
     c = home() / ".claude"
+    project = [f for r in repos for f in (r / "CLAUDE.md", r / "AGENTS.md", r / "CLAUDE.local.md",
+                                          r / ".claude" / "CLAUDE.md", *settings_files(r))]
     paths = [c / "plugins" / "installed_plugins.json", c / "settings.json", c / "settings.local.json",
-             c / "skills", c / "agents", c / "commands", *sorted((c / "plugins" / "synced").glob("*/manifest.json")),
-             *walk_files(c / "skills", "SKILL.md", 4), *extra]
+             c / "CLAUDE.md", c / "skills", c / "agents", c / "commands",
+             *sorted((c / "plugins" / "synced").glob("*/manifest.json")),
+             *walk_files(c / "skills", "SKILL.md", 4), *project, *extra]
     out = []
     for p in paths:
         try:
-            out.append(f"{p}:{p.stat().st_mtime_ns}")
+            st = p.stat()
+            out.append(f"{p}:{st.st_mtime_ns}:{st.st_size}")
         except OSError:
             out.append(f"{p}:-")
     return "|".join(out)

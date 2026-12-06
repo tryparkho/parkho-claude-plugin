@@ -649,6 +649,10 @@ def rebuild(conn) -> dict:
             t["last_ts"] = s["end_ts"]
     for t in tasks.values():
         _insert(conn, "task", t)
+
+    # Kept: what changed in your setup since the last rollup (setup_changes.py), now that everything above is current
+    import setup_changes
+    changes = setup_changes.record(conn, [t["repo"] for t in tasks.values()], stamp)
     return {"sessions": sum(1 for f in files.values() if f["agent_id"] is None), "tasks": len(tasks),
             "runs": len(runs), "workflows": len(workflows), "usual_errors": usual_errors,
-            "opportunities": len(found), "qualifying": sum(o["qualifies"] for o in found)}
+            "opportunities": len(found), "qualifying": sum(o["qualifies"] for o in found), "setup_changes": changes}
