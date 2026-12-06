@@ -12,6 +12,14 @@ Scope comes from the opportunity: `repo` means one repository (write inside it),
 - One or two lines, a fact or a rule the runs show Claude lacked: where things are, which command to run, what to never do. Put it under the heading it belongs to.
 - Fits: early reads (Claude hunts for the same files), recurring errors with a known cause, an instruction the user keeps repeating, a tool blocked again and again (say what to do instead).
 
+## Correct a stale line (stale setup rows)
+- Comes from: a `stale_command` row (a CLAUDE.md command that now fails while another package manager's works), a `missing_path` row (a CLAUDE.md file or one of the user's skills names a path that no longer exists), or a `manager_switch` row (the repository's lockfile belongs to another package manager than the one CLAUDE.md names). Code found each from the files and the runs; the row's `fix` is the correction, with its file and line.
+- Goes in: the file and line the `fix` names, and nowhere else. A `skill_edit` row edits the skill's `SKILL.md` (see Skill edit for a plugin's skill).
+- Read the line first. When it still says what the row quotes, the draft is exactly that one-line change, as a diff; keep every other line. When it no longer does (already edited), say so and offer **Dismiss**.
+- "Remove or correct `<path>`": ask where it went only when the runs or the repository show no new place; otherwise remove the mention and keep the rest of the line.
+- `manager_switch`: change the manager word in the lines named (`npm` → `pnpm`), and its command form when it differs (`npm install <pkg>` → `pnpm add <pkg>`).
+- Test: none needed; the evidence is in the row. Then `decide` with decision `applied`, `fix_type` `claude_md` (or `skill_edit`), and `target` the file.
+
 ## Permission rule
 - Goes in: `.claude/settings.json` → `permissions.allow` [`~/.claude/settings.json`].
 - Only the pattern the user approved in the runs, as narrow as the runs show (`Bash(pnpm test:*)`, not `Bash(*)`). Read-only commands are the best fit.
