@@ -1,5 +1,5 @@
 {
-  "description": "Keeps the Parkho store current: the first session after install builds it from your history, later sessions add what is new, in the background. Until you first run /parkho:check-opportunities, each session also shows one line naming it, at its start or first message; after that, messages cost one file check.",
+  "description": "Keeps the Parkho store current: the first session after install builds it from your history, later sessions add what is new, in the background. Until you first run /parkho:check-opportunities, each session also shows one line naming it, at its start or first message; after that, messages cost one file check. When Claude finishes a turn whose work is a qualifying opportunity, shows one line offering /parkho:apply-fix (at most one a day; /parkho:settings proactive_help off stops it), then adds the session's new lines to the store in the background.",
   "hooks": {
     "SessionStart": [
       {
@@ -11,6 +11,14 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/digest.py"
             ],
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/nudge.py"
+            ],
+            "timeout": 5
           }
         ]
       }
@@ -22,6 +30,20 @@
             "type": "command",
             "timeout": 10,
             "command": "[ -e \"$CLAUDE_PLUGIN_DATA/store/.checked\" ] || python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/digest.py\""
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/nudge.py"
+            ],
+            "timeout": 5
           }
         ]
       }

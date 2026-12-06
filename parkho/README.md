@@ -77,11 +77,24 @@ Each verdict comes with its numbers: runs before and after, the measure, its val
 
 Managed settings from your organisation (`strictKnownMarketplaces`, `blockedMarketplaces`, `strictPluginOnlyCustomization`) are respected: a blocked source is never suggested.
 
+## A fix when you finish a task
+
+You don't have to run `/parkho:check-opportunities` to hear about an opportunity. When Claude finishes a turn and the work in this session is part of an opportunity that qualifies, Parkho shows you one line:
+
+> Parkho: The same 3 commands, values aside, in 4 runs: npm run build → npm version patch → npm publish. Fix: a script or Makefile target that runs these commands. `/parkho:apply-fix cb28` drafts it.
+
+- **Limits.** At most one line a day. Each opportunity is offered once, ever. Never one you applied, dismissed or marked Never. Never while Claude is still working: only when it has finished a turn, with no background task still running.
+- **The words** are the opportunity's own summary and fix, written by code from counts and command templates, with secrets removed. No transcript text.
+- **The reference** (`cb28`) is the shortest start of the opportunity's key that no other row has. `/parkho:apply-fix` takes it like a key.
+- **When.** Parkho adds this session's new lines to the store in the background after each turn, so a line about this turn's work shows at the end of your next turn. If the session ends first, the line shows at the start of your next session (within a day), once you have run `/parkho:check-opportunities` at least once.
+- **What it keeps.** Each line shown, and what came of it: applied, dismissed or never when you decided in `/parkho:apply-fix`, ignored after 7 days with no decision.
+- **Off.** `/parkho:settings proactive_help off` stops the lines and the after-turn reading.
+
 ## What happens after you install
 
 - The first session you start reads your whole Claude Code history into a local store, in the background (seconds for a month of history; longer for a large one).
 - Until you first run `/parkho:check-opportunities`, each session shows one line naming it, at its start or at your first message in it, so you see it wherever you work next, including the session you installed from.
-- After that, every session start and end reads only what is new, in the background. No session waits.
+- After that, every session start and end reads only what is new, in the background, and so does the end of each turn for that session's own transcript. No session waits.
 - `check-opportunities` also reads what is new before it lists anything, so the list is always current.
 
 Claude Code has no install-time step for plugins, so the first digest runs at the first session start after installing. If you installed in the middle of a session, run `/reload-plugins` or start a new session.
@@ -93,6 +106,7 @@ Claude Code has no install-time step for plugins, so the first digest runs at th
 - Transcripts are read from `~/.claude/projects/`. Parkho also reads your Claude Code setup (settings, skills, plugins, agents, MCP servers) and, in each repository you worked in, the package names in its manifests (`package.json`, `pyproject.toml`, `requirements.txt`, `Cargo.toml`, `go.mod`, `Package.swift`), to match needs to public skills. Secrets found in transcripts are redacted before they are stored.
 - **Changes to your setup.** At each digest Parkho notes what changed since the last one, and when: CLAUDE.md lines (yours and each repository's), hooks and permission rules in your settings files, skills, plugins, MCP servers, agents, commands, your model and your Claude Code version. A fix you applied through `/parkho:apply-fix` is marked with its opportunity. It keeps line text (redacted), rule text and hashes only, never settings values; hooks are kept as hashes. What your setup had when Parkho first looked counts as always there, so it starts with no changes except those with a known date (a plugin's install date, a fix you applied, a public skill it copied). Ask Claude "what changed in my setup this month?" to see them.
 - Public skills you add are copied to `~/.claude/skills/<name>/`; archived ones go to `~/.claude/parkho-archive/`.
+- Lines offered at the end of a task wait in `pending/nudge.jsonl` in the store folder until the next digest moves them into the store.
 
 ## Internet access
 
