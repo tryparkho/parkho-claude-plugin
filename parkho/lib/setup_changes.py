@@ -133,6 +133,24 @@ def _claude_md(conn, root: str, stamp: str) -> list[dict]:
     return out
 
 
+def line_times(conn, repos, stamp: str) -> dict[tuple[str, str], str]:
+    """{(CLAUDE.md file, line hash): since when the line is there} for every line in your CLAUDE.md files now, for
+    #9's stale-line checks. "" means there all along (the baseline: on the first look, or with no added row); a line
+    the last rollup did not see (this rollup will record it) is there since `stamp`. Call before `record`."""
+    added: dict[tuple[str, str], str] = {}
+    for name, ts, detail in conn.execute("SELECT name, ts, detail FROM setup_change "
+                                         "WHERE kind = 'claude_md_line' AND action = 'added'"):
+        key = (json.loads(detail or "{}").get("file"), name.rpartition(":")[2])
+        added[key] = max(added.get(key, ""), ts)
+    out: dict[tuple[str, str], str] = {}
+    for root in roots(repos):
+        state = _state(conn, "claude_md_line", root)
+        for k in claude_md_lines(root):
+            path, _, line = k.partition("\t")
+            out[(path, line)] = "" if state is None else stamp if k not in state else added.get((path, line), "")
+    return out
+
+
 # ---------------------------------------------------------------- installed items and public skill copies
 
 

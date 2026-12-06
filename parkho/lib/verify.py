@@ -242,6 +242,10 @@ def verify_rollup(conn, c: Checks) -> None:
         c.check("L6 opportunity status follows its signal's rules",
                 bool(o["qualifies"]) == meets and o["status"] == ("Qualifies" if meets else "Too early to tell"),
                 o["opportunity_key"])
+        if o["signal"] in ("stale_command", "missing_path", "manager_switch"):  # #9: the one-line correction
+            c.check("L6 a stale setup row qualifies and names its correction",
+                    bool(o["qualifies"]) and o["fix"].startswith(("a CLAUDE.md edit: in ", "an edit to skill `"))
+                    and ("change `" in o["fix"] or "remove or correct `" in o["fix"]), o["opportunity_key"])
     verify_setup_changes(conn, c)
     verify_scorecard(conn, c)
     verify_lessons(conn, c)

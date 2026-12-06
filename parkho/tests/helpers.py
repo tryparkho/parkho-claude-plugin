@@ -67,7 +67,8 @@ def session_lines(sid: str, cwd: Path, ts: str = "2026-12-01T10:00:00Z", prompt:
 def runs_lines(sid: str, cwd: Path, runs: list[tuple[str, list]], ts: str = "2026-12-01T10:00:00Z",
                model: str = "claude-opus-5", version: str = "2.1.300", branch: str = "main") -> list[dict]:
     """A session of several runs: each (prompt, calls), the prompt over 5 words so it starts a run. A call is
-    ("Bash", command, error or None) or (tool, file_path) for Edit/Write/Read. Records are 5 seconds apart."""
+    ("Bash", command, error or None), ("Skill", name), or (tool, file_path) for Edit/Write/Read. Records are 5
+    seconds apart."""
     from datetime import datetime, timedelta
     t0 = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ")
     clock = iter(range(0, 10**6, 5))
@@ -82,6 +83,8 @@ def runs_lines(sid: str, cwd: Path, runs: list[tuple[str, list]], ts: str = "202
             tid = f"t{n}"
             if call[0] == "Bash":
                 inp, error = {"command": call[1]}, call[2]
+            elif call[0] == "Skill":
+                inp, error = {"skill": call[1]}, None
             else:
                 inp, error = {"file_path": str(cwd / call[1])}, None
             a = record("assistant", sid, at(), [{"type": "tool_use", "id": tid, "name": call[0], "input": inp}],

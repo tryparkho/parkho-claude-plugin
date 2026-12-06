@@ -36,6 +36,11 @@ paths, error templates, fingerprints, permission decisions) and L5 runs.
 | rollback      | hurts                | a fix you applied made its runs worse (scorecard.py)                        |
 | setting       | help_hurts           | Parkho's own help in a session did worse than when held back (holdout.py):  |
 |               |                      | turn it off, only through apply-fix                                         |
+| claude_md     | stale_command        | a command a CLAUDE.md line names failed in 2+ runs since the line was there, |
+|               |                      | while another manager of its family did the same job in 2+ runs            |
+| claude_md     | missing_path         | a path a CLAUDE.md file names exists nowhere (one row per file)            |
+| skill_edit    | missing_path         | the same, in one of your own skills                                         |
+| claude_md     | manager_switch       | the repository's lockfile is another manager's than the one CLAUDE.md names |
 
 A blocked call never becomes a proposal to loosen the rule that blocked it; it becomes a CLAUDE.md line that
 tells the agent the allowed way. Blocked calls are grouped by the deny rule that blocked them (read from the
@@ -90,6 +95,11 @@ RULES = {
     "no_effect": (1, 1, 1, 0),  # the scorecard (scorecard.py) found a fix made no difference: it waited for runs
     "hurts": (1, 1, 1, 0),      # the scorecard found a fix made things worse
     "help_hurts": (1, 1, 1, 0), # Parkho's own help did worse than when it was held back (holdout.py)
+    # #9: stale setup. The detectors make no row below their own evidence thresholds (STALE_MIN), so these only
+    # need the row to have runs
+    "stale_command": (2, 1, 1, 0),
+    "missing_path": (1, 1, 1, 0),
+    "manager_switch": (1, 1, 1, 0),
 }
 FIX_FOR = {
     "script": "a script or Makefile target that runs these commands",
@@ -677,6 +687,313 @@ def help_chain(b: Builder, runs, steps, commands: dict[int, str]) -> None:
               rs.keys(), rs.values())
 
 
+# ---------------------------------------------------------------- setup that stays true (#9)
+#
+# CLAUDE.md lines and skills go stale without anyone noticing. Three checks, all by code, each row with the exact
+# one-line correction in its `fix`:
+#   stale_command   a command in backticks in a CLAUDE.md line failed in STALE_MIN runs since the line was there,
+#                   while the same purpose through another manager of its family worked in STALE_MIN runs
+#   missing_path    a path in backticks (or a link) in your own skill or a CLAUDE.md file that exists nowhere it
+#                   could mean: one row per file
+#   manager_switch  a repository's lockfile belongs to one manager, the old manager's lockfile is gone, and a
+#                   CLAUDE.md line still names the old one
+# Below the thresholds there is no row at all: a stale line is a fact or it is not, so "Too early to tell" would
+# only be noise.
+
+# Package managers that do one job, by family: a CLAUDE.md command through one, replaced by another of its family
+MANAGERS = {"npm": "js", "pnpm": "js", "yarn": "js", "bun": "js",
+            "pip": "py", "pip3": "py", "uv": "py", "poetry": "py", "pipenv": "py"}
+PURPOSE_ALIASES = {"i": "install", "ci": "install", "add": "install", "sync": "install", "run-script": "run"}
+STALE_MIN = 2  # failed runs of the old command, and runs the replacement worked in
+BACKTICKS = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
+LINK_TARGET = re.compile(r"\]\(([^)\s]+)\)")
+PATH_LIKE = re.compile(r"(?:~/|\.{1,2}/|/)?[\w.@+-]+(?:/[\w.@+-]+)+/?")
+EXTENSION = re.compile(r"\.[A-Za-z0-9]{1,8}$")
+PLACEHOLDER = re.compile(r"path/to|example|your[-_]|xxx|foo/|/foo|bar/", re.I)
+MAX_FILES_INDEXED = 20000  # files listed per repository to find where a missing file moved
+
+
+def manager_call(text: str) -> tuple[str, str] | None:
+    """(package manager, purpose) of the first package-manager command in a shell command or template:
+    `npm run build` -> (npm, build), `pnpm test` -> (pnpm, test), `uv run pytest` -> (uv, run pytest),
+    `yarn` -> (yarn, install). None when it runs no package manager."""
+    for segment in SEGMENT.split(text.lower()):
+        toks = [t for t in segment.split() if not REDIRECT.match(t) and not ASSIGNMENT.fullmatch(t)]
+        while toks and toks[0] in SHELL_WORDS:
+            toks = toks[1:]
+        if not toks or toks[0] not in MANAGERS:
+            continue
+        manager, args = toks[0], [t for t in toks[1:] if not t.startswith("-")]
+        if manager == "uv" and args[:1] == ["pip"]:
+            args = args[1:]
+        if not args:
+            return (manager, "install") if manager in ("yarn", "bun") else None
+        word = PURPOSE_ALIASES.get(args[0], args[0])
+        if word == "run" and len(args) > 1:
+            # npm run build is build; uv run pytest is "run pytest" (only Python managers run other programs)
+            return manager, (f"run {args[1]}" if MANAGERS[manager] == "py" else args[1])
+        return manager, word
+    return None
+
+
+def _md_label(path: Path, root: str | None) -> str:
+    import claude_setup
+    home = claude_setup.home()
+    if root:
+        try:
+            return str(path.relative_to(root))
+        except ValueError:
+            pass
+    try:
+        return "~/" + str(path.relative_to(home))
+    except ValueError:
+        return str(path)
+
+
+def _md_files(repos: list[str]) -> list[tuple[str | None, Path]]:
+    """(repository or None for your own, file) for every CLAUDE.md file Claude Code loads, as setup_changes reads them."""
+    import claude_setup
+    found: list[tuple[str | None, Path]] = [(None, f) for f in claude_setup.claude_md_files(None)]
+    home = claude_setup.home().resolve()
+    for repo in repos:
+        p = Path(repo)
+        if p.is_dir() and p.resolve() != home:
+            found += [(repo, f) for f in claude_setup.claude_md_files(p, nested=(p / ".git").exists())]
+    return found
+
+
+def _lines(path: Path) -> list[str]:
+    try:
+        return path.read_text(errors="replace").splitlines()
+    except OSError:
+        return []
+
+
+def _runs_in(runs, root: str | None, since: str = "") -> list[dict]:
+    return [r for r in runs if (root is None or r["repo"] == root) and (r["start_ts"] or "") >= since]
+
+
+def _manager_calls(runs, steps, commands: dict[int, str]) -> dict[str, list[tuple[str, str, str, str]]]:
+    """{run_key: [(manager, purpose, status, ref)]} for each package-manager call in a run."""
+    out: dict[str, list] = defaultdict(list)
+    for r in runs:
+        for e in steps.get(r["run_key"], []):
+            if e["tool"] == "Bash" and e["command_template_id"]:
+                call = manager_call(commands.get(e["command_template_id"], ""))
+                if call:
+                    status = "error" if e["status"] == "error" and not e["soft_error"] else e["status"]
+                    out[r["run_key"]].append((*call, status, _ref(e)))
+    return out
+
+
+def stale_command(b: Builder, runs, steps, commands: dict[int, str], md_files, since: dict) -> dict:
+    """CLAUDE.md lines whose command stopped working while another manager of its family did the same job. Returns
+    {(file, line number): row key}, so a manager_switch row does not name the same line again."""
+    from setup_changes import _norm, h
+    calls = _manager_calls(runs, steps, commands)
+    covered: dict[tuple[str, int], str] = {}
+    for root, path in md_files:
+        here = _runs_in(runs, root)
+        for n, line in enumerate(_lines(path), 1):
+            for cmd in BACKTICKS.findall(line):
+                call = manager_call(cmd)
+                if not call:
+                    continue
+                old, purpose = call
+                t0 = since.get((str(path), h(_norm(line))), "")
+                window = [r for r in here if (r["start_ts"] or "") >= t0]
+                fails, old_ok, worked = {}, {}, defaultdict(dict)
+                for r in window:
+                    for m, p, status, ref in calls.get(r["run_key"], []):
+                        if p != purpose or MANAGERS[m] != MANAGERS[old]:
+                            continue
+                        if m == old and status == "error":
+                            fails.setdefault(r["run_key"], ref)
+                        elif m == old and status == "ok":
+                            old_ok.setdefault(r["run_key"], r["start_ts"] or "")
+                        elif m != old and status == "ok":
+                            worked[m].setdefault(r["run_key"], ref)
+                if len(fails) < STALE_MIN or not worked:
+                    continue
+                new, ok = max(worked.items(), key=lambda kv: (len(kv[1]), kv[0]))
+                words = set(re.findall(r"[\w-]+", line.lower()))
+                if len(ok) < STALE_MIN or new in words:
+                    continue  # too little evidence, or the line already names the replacement ("pnpm, not npm")
+                first = min(b.runs_by_key[k]["start_ts"] or "" for k in ok)
+                if any(ts >= first for ts in old_ok.values()):
+                    continue  # the old command still worked after the replacement did: not stale
+                replacement = re.sub(rf"(?<![\w-]){re.escape(old)}(?![\w-])", new, cmd, count=1)
+                label = _md_label(path, root)
+                day = min(b.runs_by_key[k]["day"] for k in ok)
+                key = b.add("claude_md", "stale_command", f"stale|{path}|{cmd}",
+                            f"{label} line {n} says `{cmd}`. Since {day}, `{replacement}` worked in {len(ok)} runs, "
+                            f"and `{cmd}` failed in {len(fails)} runs. Change it to `{replacement}`.",
+                            list(fails) + list(ok), list(fails.values()) + list(ok.values()),
+                            repo=root, scope=None if root else "global")
+                if key:
+                    b.rows[key]["fix"] = f"a CLAUDE.md edit: in {label} line {n}, change `{cmd}` to `{replacement}`"
+                    covered[(str(path), n)] = key
+    return covered
+
+
+def _path_tokens(line: str) -> list[str]:
+    """Strings in a line that look like file paths: in backticks or a Markdown link, with a folder in them, and a
+    file extension or a ./, ../, ~/ or / start. Never a URL, a glob or a placeholder."""
+    found = []
+    spans = BACKTICKS.findall(line) + LINK_TARGET.findall(line)
+    for span in spans:
+        if "://" in span:
+            continue
+        for tok in span.split():
+            tok = tok.strip("'\"").rstrip(",;:)")
+            if "://" in tok or not PATH_LIKE.fullmatch(tok) or tok.startswith("@") or PLACEHOLDER.search(tok):
+                continue
+            first = tok.lstrip("./~").split("/", 1)[0]
+            if first in SKIP_PATH_PARTS:
+                continue  # build output and dependencies come and go
+            if EXTENSION.search(tok.rstrip("/").rsplit("/", 1)[-1]) or tok.startswith(("./", "../", "~/", "/")):
+                found.append(tok)
+    return list(dict.fromkeys(found))
+
+
+SKIP_PATH_PARTS = {"node_modules", "dist", "build", "target", ".venv", "venv", "__pycache__", "out", "tmp", "coverage"}
+
+
+def _exists(tok: str, bases: list[Path]) -> bool | None:
+    """Whether a path exists; None when it is not one Parkho can check (an absolute path outside your home)."""
+    import claude_setup
+    home = claude_setup.home()
+    if tok.startswith("~/"):
+        return (home / tok[2:]).exists()
+    if tok.startswith("/"):
+        return Path(tok).exists() if Path(tok).is_relative_to(home) else None
+    return any((base / tok).exists() for base in bases)
+
+
+def _moved_to(name: str, root: str | None, index: dict) -> str | None:
+    """Where a file of this name is in the repository now, when exactly one is."""
+    if not root:
+        return None
+    if root not in index:
+        import claude_setup
+        names: dict[str, list[str]] = defaultdict(list)
+        count = 0
+        for d, dirs, files in os.walk(root):
+            dirs[:] = [x for x in dirs if x not in claude_setup.SKIP_DIRS and not x.startswith(".")]
+            for f in files:
+                names[f].append(str(Path(d, f).relative_to(root)))
+            count += len(files)
+            if count > MAX_FILES_INDEXED:
+                break
+        index[root] = names
+    hits = index[root].get(name, [])
+    return hits[0] if len(hits) == 1 else None
+
+
+def missing_path(b: Builder, runs, steps, md_files, since: dict) -> None:
+    """Paths your own skills and CLAUDE.md files name that exist nowhere: in the repository, next to the file, or in
+    ~/.claude. A skill's row is a skill_edit, with the runs that loaded it; a CLAUDE.md file's, a claude_md row with
+    the runs in its place since its lines were there. One row per file."""
+    import claude_setup
+    from setup_changes import _norm, h
+    from work_profile import normalise_skill
+    home_claude = claude_setup.home() / ".claude"
+    repos = sorted({r["repo"] for r in runs if r["repo"]})
+    files: list[tuple[str, str | None, Path]] = [("claude_md", root, f) for root, f in md_files]
+    for source, f in claude_setup.skill_files([Path(r) for r in repos if Path(r).is_dir()]):
+        if source == "user":
+            files.append(("skill", None, f))
+        elif source.startswith("project "):
+            files.append(("skill", next((r for r in repos if Path(r) in f.parents), None), f))
+    index: dict = {}
+    for kind, root, path in files:
+        bases = [path.parent] + ([Path(root)] if root else [Path(r) for r in repos]) + [home_claude]
+        gone, t0 = [], None
+        for n, line in enumerate(_lines(path), 1):
+            for tok in _path_tokens(line):
+                if _exists(tok, bases) is False:
+                    gone.append((n, tok, _moved_to(Path(tok.rstrip("/")).name, root, index)))
+                    t = since.get((str(path), h(_norm(line))), "")
+                    t0 = t if t0 is None else min(t0, t)
+        if not gone:
+            continue
+        label = _md_label(path, root)
+
+        def edit(n, tok, now):
+            return f"line {n}, change `{tok}` to `{now}`" if now else f"line {n}, remove or correct `{tok}`"
+
+        if kind == "skill":
+            name = normalise_skill(claude_setup.frontmatter(path).get("name") or path.parent.name) or path.parent.name
+            used = [r for r in runs if name in {normalise_skill(s) for s in json.loads(r["skills"] or "[]")}
+                    | {normalise_skill(r["entry_skill"])}]
+            refs = [_ref(e) for r in used for e in steps.get(r["run_key"], [])
+                    if e["skill"] and normalise_skill(e["skill"]) == name][:20]
+            summary = "; ".join(f"Skill `{name}` refers to `{tok}` (line {n}), which no longer exists"
+                                for n, tok, _ in gone[:5])
+            key = b.add("skill_edit", "missing_path", f"missing|skill:{name}|{path}", summary,
+                        [r["run_key"] for r in used][-20:], refs, repo=root, scope=None if root else "global")
+            fix = f"an edit to skill `{name}` ({label}): " + "; ".join(edit(*g) for g in gone[:5])
+        else:
+            here = _runs_in(runs, root, t0 or "")[-20:]
+            summary = "; ".join(f"{label} line {n} refers to `{tok}`, which no longer exists" for n, tok, _ in gone[:5])
+            key = b.add("claude_md", "missing_path", f"missing|claude_md|{path}", summary, [r["run_key"] for r in here],
+                        [f"{r['file_key']}:{r['opener_line']}" for r in here if r["opener_line"]],
+                        repo=root, scope=None if root else "global")
+            fix = f"a CLAUDE.md edit: in {label}, " + "; ".join(edit(*g) for g in gone[:5])
+        if key:
+            b.rows[key]["fix"] = fix
+            if not root:
+                b.rows[key]["repo"] = None
+
+
+def manager_switch(b: Builder, runs, steps, commands: dict[int, str], md_files, covered: dict) -> None:
+    """A repository whose lockfile belongs to one package manager, without the lockfile of the one its CLAUDE.md
+    still names. One row per file and pair of managers; lines a stale_command row already corrects are left to it,
+    and a row with none left folds into that row's `also`."""
+    import work_profile
+    calls = _manager_calls(runs, steps, commands)
+    for root, path in md_files:
+        if not root:
+            continue
+        locks = work_profile.lockfiles(root)
+        have = set(locks.values())
+        found: dict[tuple[str, str], list[tuple[int, str]]] = defaultdict(list)
+        for n, line in enumerate(_lines(path), 1):
+            words = set(re.findall(r"[\w-]+", line.lower()))
+            for cmd in BACKTICKS.findall(line):
+                call = manager_call(cmd)
+                if not call or call[0] in have or call[0] not in set(work_profile.LOCKFILES.values()):
+                    continue  # its own lockfile is still there, or it has none to check (pip)
+                new = sorted(m for m in have if MANAGERS.get(m) == MANAGERS[call[0]] and m not in words)
+                if len(new) == 1:
+                    found[(call[0], new[0])].append((n, cmd))
+        for (old, new), hits in found.items():
+            owners = [covered[(str(path), n)] for n, _ in hits if (str(path), n) in covered]
+            hits = [x for x in hits if (str(path), x[0]) not in covered] or hits
+            lock = next(name for name, m in sorted(locks.items()) if m == new)
+            added = work_profile.lockfile_added(root, lock)
+            here = _runs_in(runs, root, added or "")[-20:]
+            refs = [ref for r in here for m, _, _, ref in calls.get(r["run_key"], []) if m in (old, new)] \
+                or [f"{r['file_key']}:{r['opener_line']}" for r in here if r["opener_line"]]
+            lines = sorted({n for n, _ in hits})
+            label = _md_label(path, root)
+            where = f"line{'s' if len(lines) > 1 else ''} {', '.join(map(str, lines))}"
+            cmds = ", ".join(f"`{c}`" for c in dict.fromkeys(c for _, c in hits))
+            since = f" (added {added[:10]})" if added else ""
+            key = b.add("claude_md", "manager_switch", f"switch|{path}|{old}>{new}",
+                        f"{label} {where} name{'s' if len(lines) == 1 else ''} `{old}` ({cmds}), but the repository's "
+                        f"lockfile is {lock}{since} and it has no {old} lockfile. Change `{old}` to `{new}`.",
+                        [r["run_key"] for r in here], refs, repo=root)
+            if not key:
+                continue
+            b.rows[key]["fix"] = f"a CLAUDE.md edit: in {label} {where}, change `{old}` to `{new}`"
+            if owners and all((str(path), n) in covered for n in lines):
+                # every line already has its stale_command row: one cause, one row
+                o = b.rows[owners[0]]
+                o["also"] = json.dumps(json.loads(o["also"] or "[]") + [{"key": key, "summary": b.rows[key]["summary"]}])
+                del b.rows[key]
+
+
 def from_workflows(b: Builder, workflows, runs_of: dict[str, list[str]]) -> None:
     for w in workflows:
         rks = runs_of.get(w["workflow_key"], [])
@@ -994,6 +1311,18 @@ def match_context(signal: str, subject: str, repo: str | None, run_keys: list[st
         ctx["program"] = subject.removeprefix("help|")
     elif signal in ("struggle", "repeated_work", "skill_struggles"):
         ctx["skill"] = subject[len("skill:"):] if subject.startswith("skill:") else None
+    elif signal in ("stale_command", "manager_switch"):
+        # stale|<file>|<command>: that job through any manager of its family; switch|<file>|<old>><new>: any call
+        # of the family
+        tail = subject.split("|", 2)[2]
+        call = manager_call(tail) if signal == "stale_command" else (tail.split(">", 1)[0], None)
+        family = MANAGERS.get(call[0]) if call else None
+        ctx["templates"] = {i for i, t in commands.items()
+                            for c in [manager_call(t)] if c and family and MANAGERS[c[0]] == family
+                            and (call[1] is None or c[1] == call[1])}
+    elif signal == "missing_path":
+        what = subject.split("|", 2)[1]
+        ctx["skill"] = what[len("skill:"):] if what.startswith("skill:") else None
     return ctx
 
 
@@ -1056,6 +1385,18 @@ def _match_workflow(run, es, ctx) -> bool:
         or _similar(run["fingerprint"], ctx["fingerprints"], SAME_REQUEST)
 
 
+def _match_manager(run, es, ctx) -> bool:
+    return _in_repos(run, ctx) and any(e["tool"] == "Bash" and e["command_template_id"] in ctx["templates"] for e in es)
+
+
+def _match_missing(run, es, ctx) -> bool:
+    from work_profile import normalise_skill
+    if ctx["skill"]:
+        return ctx["skill"] in {normalise_skill(s) for s in json.loads(run["skills"] or "[]")} \
+            | {normalise_skill(run["entry_skill"])}
+    return _in_repos(run, ctx)
+
+
 MATCHERS = {
     "recurring_error": _match_error,       # ran the calls that hit the error, in its repositories
     "blocked_repeatedly": _match_calls,    # tried the calls that were blocked, in its repositories
@@ -1072,6 +1413,9 @@ MATCHERS = {
     "struggle": _match_workflow,           # the workflow: its skill, or its request
     "repeated_work": _match_workflow,
     "skill_struggles": _match_workflow,
+    "stale_command": _match_manager,       # ran that command's job through any manager of its family, in its places
+    "manager_switch": _match_manager,      # ran any manager of the family in the repository
+    "missing_path": _match_missing,        # loaded the skill; for a CLAUDE.md file, worked in its repository
 }
 
 
@@ -1080,10 +1424,13 @@ def detect(runs: list[dict], steps: dict[str, list[dict]], commands: dict[int, s
            servers_by_session: dict[str, set[str]] | None = None, *, signals: dict | None = None,
            entries: list[dict] | None = None, installed: list[dict] | None = None, locks: dict | None = None,
            public_decisions: dict[str, str] | None = None, pol: dict | None = None,
-           models: list[tuple[str, str]] | None = None, today: str = "") -> tuple[list[dict], list[dict]]:
+           models: list[tuple[str, str]] | None = None, today: str = "",
+           line_times: dict | None = None) -> tuple[list[dict], list[dict]]:
     """Every opportunity code can see, and the public skills for each public_skill row. `runs` exclude the
     investigating agent's own runs and Claude Code's own commands; `servers_by_session` holds the MCP servers each
-    session could call; `signals` what each run used (work_profile.run_signals); `entries` the catalog."""
+    session could call; `signals` what each run used (work_profile.run_signals); `entries` the catalog;
+    `line_times` since when each CLAUDE.md line is there (setup_changes.line_times): with it, the stale setup checks
+    (#9) run."""
     b = Builder({r["run_key"]: r for r in runs})
     same_commands(b, runs, steps, commands)
     same_request(b, runs)
@@ -1097,6 +1444,11 @@ def detect(runs: list[dict], steps: dict[str, list[dict]], commands: dict[int, s
     pasted_content(b, runs, steps)
     same_delegation(b, runs, steps)
     help_chain(b, runs, steps, commands)
+    if line_times is not None:
+        md_files = _md_files(sorted({r["repo"] for r in runs if r["repo"]}))
+        covered = stale_command(b, runs, steps, commands, md_files, line_times)
+        missing_path(b, runs, steps, md_files, line_times)
+        manager_switch(b, runs, steps, commands, md_files, covered)
     candidates: dict[str, list[dict]] = {}
     if signals is not None:  # locks: entry id -> its lock row
         lock_rows = locks or {}

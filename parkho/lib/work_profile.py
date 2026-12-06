@@ -4,6 +4,7 @@
                       files, plus Claude Code's bundled skills and agents seen in your transcripts. Kept in
                       `installed`, so something you removed is noticed.
   manifest_deps       package names from the manifests in a repository (names only: no versions or scripts)
+  lockfiles           which package manager's lockfiles are at a repository's top (#9's manager_switch rows)
   run_signals         per run: the programs, hosts, languages, packages, MCP servers and skills it used
   profile_rows        those counted over your runs: the `profile` table
 
@@ -263,6 +264,28 @@ def manifest_deps(repo: str | Path, depth: int = 3) -> set[tuple[str, str]]:
                 continue
             found |= {(ecosystem, n[:200]) for n in parse(text) if n}
     return found
+
+
+# Which package manager a lockfile at a repository's top belongs to (#9: CLAUDE.md naming another one is stale)
+LOCKFILES = {"package-lock.json": "npm", "npm-shrinkwrap.json": "npm", "pnpm-lock.yaml": "pnpm", "yarn.lock": "yarn",
+             "bun.lockb": "bun", "bun.lock": "bun", "uv.lock": "uv", "poetry.lock": "poetry", "Pipfile.lock": "pipenv"}
+
+
+def lockfiles(repo: str | Path) -> dict[str, str]:
+    """{lockfile name: its package manager} for the lockfiles at the top of a repository."""
+    root = Path(repo)
+    return {name: manager for name, manager in LOCKFILES.items() if (root / name).is_file()}
+
+
+def lockfile_added(repo: str | Path, name: str) -> str | None:
+    """When git first saw a lockfile (its committer date, UTC ISO), or None: not committed, or no git."""
+    import subprocess
+    try:
+        out = subprocess.run(["git", "-C", str(repo), "log", "--diff-filter=A", "--format=%cI", "--", name],
+                             capture_output=True, text=True, timeout=2).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return claude_setup.utc(out[-1]) if out else None
 
 
 # ---------------------------------------------------------------- what is installed

@@ -588,10 +588,12 @@ def rebuild(conn) -> dict:
     models = [(r[0], r[1]) for r in conn.execute(  # the main session's model over time, for D12's re-test
         "SELECT ts, model FROM event WHERE kind = 'usage' AND agent_id IS NULL AND model IS NOT NULL "
         "AND model NOT LIKE '<%' AND copied_from IS NULL ORDER BY ts")]
+    import setup_changes
+    line_times = setup_changes.line_times(conn, repos, stamp)  # since when each CLAUDE.md line is there (#9)
     found, candidates = opportunities.detect(own, steps, commands, error_texts, workflows, runs_of, servers_by_session,
                                              signals=signals, entries=entries, installed=installed, locks=locks,
                                              public_decisions=public_decisions, pol=catalog.policy(), models=models,
-                                             today=stamp)
+                                             today=stamp, line_times=line_times)
     for o in found:
         _insert(conn, "opportunity", o)
     for c in candidates:
