@@ -58,6 +58,9 @@ class ScorecardTest(StoreTestCase):
         self.assertIn("Helps", text)
         self.assertIn("5 before, 6 after", text)
         self.assertIn("90% interval -1 to -1", text)
+        one = self.scorecard(change=key)  # apply-fix reads a fix's own entry: every file and line it changed
+        self.assertIn(str(repo / "CLAUDE.md"), one)
+        self.assertIn("Start Postgres with `make db` before the tests.", one)
         out = self.verify()
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
 

@@ -42,7 +42,7 @@ Your store, what you chose (**Dismiss**, **Never**) and your settings carry over
 
 | Command | What it does |
 |---|---|
-| `/parkho:check-opportunities` | Reads what is new in your history, then lists what is worth fixing, numbered, each with how often it happened and its cheapest fix, as code found them. Changes no file. Whether your setup already covers one, or conflicts with it, `apply-fix` checks for the one you pick. |
+| `/parkho:check-opportunities` | Reads what is new in your history, then lists what is worth fixing, numbered, each with how often it happened and its cheapest fix, as code found them. Changes no file. Whether your setup already covers one, or conflicts with it, `apply-fix` checks for the one you pick. Below the list, **Your changes**: each change to your setup with its verdict (see below). |
 | `/parkho:apply-fix <number>` | Drafts the fix for one opportunity from your own past sessions, shows it with the exact change, and applies it only after you choose **Apply**. **Dismiss** hides it for now; **Never** stops it for good. For a text-only public skill it can first test it on one of your past requests (see below). |
 | `/parkho:settings` | Shows and changes Parkho's two settings: internet access for the catalog download (off until you turn it on) and the weekly limit on test sessions (unset until you choose one). |
 
@@ -57,6 +57,23 @@ A public skill is a skill, plugin or MCP server someone else wrote and published
 - **Room.** Claude Code gives skill descriptions a fixed share of the context. When yours is nearly full, a new public skill goes in name-only, paired with an **Archive** of one you have not used.
 - **After you add one**, Parkho watches whether it is used. Unused for 30 days, it proposes an Archive (moved to `~/.claude/parkho-archive/`, restorable). When your model changes, it suggests testing again; when the catalog has a newer reviewed version, it shows what changed.
 - **Never** on a public skill stops it being suggested anywhere. A skill you removed is not suggested again.
+
+## Does each change help?
+
+Parkho scores every change to your setup on your own runs: the runs before it against the runs after it. Each change gets one verdict, shown under **Your changes** in `/parkho:check-opportunities` and in `/parkho:apply-fix`:
+
+- **Helps**: its main measure got better, beyond the noise, and neither guard (done right, tokens) got worse.
+- **Hurts**: its main measure or a guard got worse, beyond the noise.
+- **No effect**: 15 or more runs after it, and the difference stays within 10% of before.
+- **Not enough runs yet (5 before, 3 after)**: fewer than 5 runs on either side, or not clear yet.
+
+Each verdict comes with its numbers: runs before and after, the measure, its value before and after, and a 90% interval (a bootstrap, seeded, so the same runs always give the same numbers).
+
+- **Which runs.** For a fix applied through `/parkho:apply-fix`, the runs where its problem could happen: the same commands, the same request, the calls that hit the same error, in the same repository. For any other change (your own edit, a new model or Claude Code version), every run in its repository, or everywhere for a global change; these are marked **broad**.
+- **Measures.** Done right (the run's last test, lint or build passed; runs with no check are left out), your corrections (asked again, said no, interrupted), struggle (errors, the same error again, the longest error chain), time (active seconds) and tokens. A fix's main measure follows what it was for: that error per run for a recurring error, the commands you ran yourself and time for a script or hook, asking again for a repeated request, done right and struggle for a skill.
+- **One model.** When your model changed inside the window, only runs on one model are compared, and the verdict says so.
+- **Proposals, never actions.** A fix with **No effect** becomes an **Archive** row, and one that **Hurts** a **Roll back** row, in `/parkho:check-opportunities`. Each takes one **Apply** in `/parkho:apply-fix`; nothing is removed by itself. Broad results are shown but never become a row.
+- **Receipt.** At most once a month, the list starts with what your fixes saved: "Your fixes saved about 2 hours over 40 runs this month" (median time saved per run, times runs in the last 30 days, over changes that Help).
 
 Managed settings from your organisation (`strictKnownMarketplaces`, `blockedMarketplaces`, `strictPluginOnlyCustomization`) are respected: a blocked source is never suggested.
 
@@ -92,7 +109,7 @@ Claude Code deletes CLI transcripts after 30 days by default. To give the digest
 
 ## Tools Claude gets
 
-The plugin starts an MCP server, `transcript-store`, that the three commands use. Claude can also use it directly: `opportunities`, `opportunity`, `workflows`, `runs`, `run`, `turn`, `event`, `brief`, `errors`, `find`, `changes` (what changed in your setup, and when), `sql` (read-only), and setup tools (`claude_md`, `permissions`, `hooks`, `skills`, `commands`, `agents`, `mcp_servers`, `memory`) that never return secret values, and public skill tools (`public_skill`, `public_install`, `test_plan`, `test_start`, `test_status`, `settings`). `refresh`, `decide`, `settings` and `test_start` write only to the plugin's own store; `public_install` copies a reviewed skill into `~/.claude/skills/`, and the commands call it only after you choose **Apply**.
+The plugin starts an MCP server, `transcript-store`, that the three commands use. Claude can also use it directly: `opportunities`, `opportunity`, `workflows`, `runs`, `run`, `turn`, `event`, `brief`, `errors`, `find`, `changes` (what changed in your setup, and when), `scorecard` (each change's verdict and numbers), `sql` (read-only), and setup tools (`claude_md`, `permissions`, `hooks`, `skills`, `commands`, `agents`, `mcp_servers`, `memory`) that never return secret values, and public skill tools (`public_skill`, `public_install`, `test_plan`, `test_start`, `test_status`, `settings`). `refresh`, `decide`, `settings` and `test_start` write only to the plugin's own store; `public_install` copies a reviewed skill into `~/.claude/skills/`, and the commands call it only after you choose **Apply**.
 
 ## Development
 

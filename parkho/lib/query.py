@@ -233,6 +233,12 @@ def cmd_scorecard(conn, a) -> None:
         by = f"Parkho fix {c['opportunity_key']}" if c["opportunity_key"] else {"you": "you", "outside": "outside"}.get(
             c["source"], c["source"])
         print(f"{local(c['ts'], '%Y-%m-%d')} · {one_line(head, 90)} · {c['scope']} · by {by} · change {c['id'][:8]}")
+        if a.change:  # one fix or edit asked for: every file and line it changed
+            for x in cs:
+                d = json.loads(x["detail"] or "{}")
+                where = d.get("file") or d.get("path") or d.get("target") or ""
+                print(f"    {x['action']} {x['kind']} {x['name']}" + (f" in {where}" if where else "")
+                      + (f": \"{d['text']}\"" if d.get("text") else ""))
         if not rows:
             print("    not scored yet (scored at the next refresh)")
             continue

@@ -15,7 +15,7 @@ Every tool named here belongs to the `transcript-store` MCP server of this plugi
 ## Steps
 
 1. **Resolve.** A number means the row with that `#` in the latest `check-opportunities` list in this conversation; with no list here, call `opportunities` with no filters and take that `#`. A key (or a key prefix) goes straight to `opportunity`. With no argument, call `opportunities`, show the qualifying rows and ask which one. Done when you hold one opportunity key and have told the user which one it is in a single line.
-2. **Learn.** Call `brief` with the key. Open only its LEARN FROM runs (`run`, then `turn` and `event` for the records that matter); keep the TEST ON runs closed, they are the check. Done when you can name what the user kept supplying or doing by hand, and the root cause, each with a ref (`<session>:<line>`, `<session>#<turn>`, `<session>@<turn>`).
+2. **Learn.** For a `no_effect` (Archive) or `hurts` (Roll back) row, which is about a fix the user applied before: call `scorecard` with `change` set to the fix's opportunity key (in `saw`), skip `brief`, and go to step 3 to find the fix in the setup (with `change`, `scorecard` lists each file and line the fix changed). Otherwise call `brief` with the key. Open only its LEARN FROM runs (`run`, then `turn` and `event` for the records that matter); keep the TEST ON runs closed, they are the check. Done when you can name what the user kept supplying or doing by hand, and the root cause, each with a ref (`<session>:<line>`, `<session>#<turn>`, `<session>@<turn>`).
 3. **Check the setup** the fix would touch: `claude_md`, `permissions`, `hooks` for the repository, `skills` / `skill`, `commands`, `agents`, `mcp_servers`, `memory`. When something already covers it, improve that instead of adding a second one. When two parts of the setup conflict, the fix resolves the conflict and the user picks which side wins. For a row that names public skills (`public` lines), read each with `public_skill`: check its SKILL.md against the user's CLAUDE.md for rules that contradict, and against their skills for one that does the same job. Done when you know the exact file the fix goes in and what is in it now (read it).
 4. **Choose** the cheapest fix that removes most of the problem, in this order:
    0. **Use what you have**: a CLAUDE.md line saying when to use a skill, agent or tool the user already has.
@@ -37,6 +37,7 @@ Every tool named here belongs to the `transcript-store` MCP server of this plugi
    - **Problem**: one sentence, with how often (runs, sessions, days).
    - **Fix**: type, file path, and the exact text or diff. For a public skill: its name, who publishes it (Anthropic, the service's own, or listed in Anthropic's marketplace), text only or runs code, its licence, and how it installs.
    - **Test**: for a public skill, the results with counts, or "not tested".
+   - **Verdict** (Archive and Roll back rows from the scorecard): the fix's verdict in plain words with its numbers, as `scorecard` printed them: the measure, before → after, the 90% interval, runs before and after, and any model note. Say what Archive or Roll back takes out (the exact CLAUDE.md line, hook, rule or skill) and where the copy goes.
    - **Room**: when a `public` line says the skill listing is nearly full, add it name-only (fix-types.md) and pair the Add with an **Archive** proposal for a skill the user has not used (`sql` on `installed` and `profile`).
    - **Why this type**: one line.
    - **How to tell it worked**: one line per TEST ON run: the request, and what a good result looks like.
@@ -46,7 +47,7 @@ Every tool named here belongs to the `transcript-store` MCP server of this plugi
    - Apply: write the change with Write or Edit. Merge into existing files (settings JSON, CLAUDE.md, a skill); keep every line you are not changing. For a public skill, follow fix-types.md: print the `/plugin` commands for the user to run, or call `public_install`. Then call `decide` with decision `applied`, `target` the file path or plugin, `fix_type` the type you chose.
    - Dismiss / Never: change no file; call `decide` with `dismissed` or `never`. Never on a public skill row takes `entry` when the user meant one public skill; it is then not suggested anywhere again.
    Done when `decide` has returned.
-10. **Report** in two or three lines: what changed and where, how to undo it, and that applied fixes no longer show in `check-opportunities`. After a public skill or plugin is added, tell the user to start a new session to load it.
+10. **Report** in two or three lines: what changed and where, how to undo it, and that applied fixes no longer show in `check-opportunities`. Say that Parkho now scores the change on the next runs like these, and that `check-opportunities` shows its verdict under **Your changes** ("Not enough runs yet" until there are 5 runs after it). After a public skill or plugin is added, tell the user to start a new session to load it.
 
 ## Guardrails
 

@@ -26,7 +26,7 @@ Or from `parkho/`: `python3 -m unittest discover -s tests -t .`
 Building:
 
 - `self.repo("api")`: a real `git init` repository (runs need a git root).
-- `self.session(repo, ts=..., prompt=..., command="npm test", error="Error: ...", model=..., version=...)`: writes one session transcript (a prompt, one Bash call and its result) where Claude Code would. Returns the session id. For other shapes, write lines from `helpers.record(...)` yourself.
+- `self.session(repo, ts=..., prompt=..., command="npm test", error="Error: ...", model=..., version=..., call_at=5)`: writes one session transcript (a prompt, one Bash call `call_at` seconds in, which is the run's active time, and its result) where Claude Code would. Returns the session id. For other shapes, write lines from `helpers.record(...)` yourself.
 - `self.write(path, text)`, `self.write_json(path, data)`: setup files (CLAUDE.md, settings, skills).
 
 Running and reading:

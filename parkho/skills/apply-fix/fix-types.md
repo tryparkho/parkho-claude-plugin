@@ -63,3 +63,11 @@ Scope comes from the opportunity: `repo` means one repository (write inside it),
 - **Update** (`public_update` rows): show what changed between the user's copy (`skill`) and the reviewed version (`public_skill`), then `public_install` with `replace`. When the user changed their copy, ask which version to keep.
 - Fits: `public_tool_by_hand` rows. Claude worked with a public tool or service by hand (its CLI, its docs, its files) and a reviewed public skill covers it.
 - Never: install anything the catalog does not list, use `npx skills`, or raise the skill listing budget.
+
+## Archive or Roll back a fix (scorecard rows)
+- Comes from: a `no_effect` row (the fix made no difference over 15+ runs: Archive) or a `hurts` row (it made things worse: Roll back). Both name the fix's opportunity key; `scorecard` with `change` set to that key lists exactly what it changed, file by file.
+- **A CLAUDE.md line, a hook or a permission rule**: remove exactly what the fix added, and keep every other line. Keep a copy: append what you removed, with the date and the row's key, to `~/.claude/parkho-archive/removed.md`, so it can be put back.
+- **A skill, slash command or subagent the fix added**: move its folder or file to `~/.claude/parkho-archive/<name>` (restore by moving it back).
+- **A script**: move it to `~/.claude/parkho-archive/<name>` and remove the CLAUDE.md line that names it.
+- Then `decide` with decision `applied`, `fix_type` `archive` or `rollback`, and `target` the file you changed.
+- Never: remove more than the fix added, or act on a broad result (the scorecard never makes a row from one).
