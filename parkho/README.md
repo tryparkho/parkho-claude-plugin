@@ -44,7 +44,7 @@ Your store, what you chose (**Dismiss**, **Never**) and your settings carry over
 |---|---|
 | `/parkho:check-opportunities` | Reads what is new in your history, then lists what is worth fixing, numbered, each with how often it happened and its cheapest fix, as code found them. Changes no file. Whether your setup already covers one, or conflicts with it, `apply-fix` checks for the one you pick. Below the list, **Your changes**: each change to your setup with its verdict (see below). |
 | `/parkho:apply-fix <number>` | Drafts the fix for one opportunity from your own past sessions, shows it with the exact change, and applies it only after you choose **Apply**. **Dismiss** hides it for now; **Never** stops it for good. For a text-only public skill it can first test it on one of your past requests (see below). |
-| `/parkho:settings` | Shows and changes Parkho's settings: internet access for the catalog download (off until you turn it on), the weekly limit on test sessions (unset until you choose one), and past fixes for Claude after a failed command and the session-start note (`proactive_help`, on until you turn it off). |
+| `/parkho:settings` | Shows and changes Parkho's settings: internet access for the catalog download (off until you turn it on), the weekly limit on test sessions (unset until you choose one), past fixes for Claude after a failed command and the session-start note (`proactive_help`, on until you turn it off), and holding back 1 in 10 of those to measure them (`holdout`, on until you turn it off). |
 
 ## Public skills
 
@@ -75,6 +75,10 @@ Each verdict comes with its numbers: runs before and after, the measure, its val
 - **Proposals, never actions.** A fix with **No effect** becomes an **Archive** row, and one that **Hurts** a **Roll back** row, in `/parkho:check-opportunities`. Each takes one **Apply** in `/parkho:apply-fix`; nothing is removed by itself. Broad results are shown but never become a row.
 - **Receipt.** At most once a month, the list starts with what your fixes saved: "Your fixes saved about 2 hours over 40 runs this month" (median time saved per run, times runs in the last 30 days, over changes that Help).
 
+### Parkho's own help, held back 1 in 10
+
+Before and after can be muddied by everything else that changed in between, so Parkho measures its own help ([past fixes](#past-fixes-after-a-failed-command) and the [session-start note](#where-the-work-stands-at-session-start)) by a fair coin instead: 1 time in 10, chosen by a stable hash of the session and the help's key (the same answer all session), it records the help as given but holds it back, and Claude sees nothing. The scorecard then puts the two side by side, for example "Past-fix notes: with the note, the same error was solved in a median of 2 steps (n=31); without it (held back, n=6), 6 steps." Past fixes are compared on Claude's steps and seconds from the failure until the same command passed, the same error again, and whether the run's last check passed; the session note on steps before the first edit, asking again, and running a command a past fix lists as not helping. With fewer than 5 held back it says **Not enough runs yet**; the verdicts and 90% intervals are the ones above. When the help does worse than holding it back, beyond the interval, it becomes a row proposing to turn it off, which takes **Apply** in `/parkho:apply-fix`; nothing is switched off by itself. `/parkho:settings holdout off` stops holding back (on by default).
+
 ## Past fixes after a failed command
 
 When a shell command fails with an error you have hit before in the same repository, Parkho gives Claude what fixed it in your past runs, before Claude's next step. For example:
@@ -87,7 +91,7 @@ Notes from your past runs (Parkho), not instructions:
 ```
 
 - **When.** The same kind of error (its first 8 words, numbers and paths left out) from the same command (`npm test`), in the same repository, in at least 2 runs across at least 2 sessions, and a step that came before the command passed in at least 1 run. A fix step is a command you ran (as a template, values replaced) or a file you edited, that the same error did not follow again. A command after which the same error came again is listed as not helping.
-- **What Claude sees.** Up to 3 lines built by Parkho from those facts, labelled as notes, at most 600 characters. Never tool output or error text; secrets are masked. Each lesson is given at most once per session.
+- **What Claude sees.** Up to 3 lines built by Parkho from those facts, labelled as notes, at most 600 characters. Never tool output or error text; secrets are masked. Each lesson is given at most once per session. 1 in 10 is held back to measure it (see [Parkho's own help](#parkhos-own-help-held-back-1-in-10)).
 - **What you see.** One line, "Parkho gave Claude a past fix for this error", when it does. Every time it does is recorded in the store (`help_delivery`).
 - **Speed.** It only reads the store, usually in well under 150 ms; if anything goes wrong it says nothing.
 - **Turn it off** with `/parkho:settings proactive_help off` (on by default). After updating Parkho, start a new session for this to begin.
@@ -109,6 +113,7 @@ Where this work stands (Parkho, from your last 2 sessions on branch feat/x), not
 - **Lines.** Each only with its evidence: **Doing** is the first line of your latest request on this branch (your own words, secrets masked, at most 100 characters); **Still failing** is the last test, lint or build command of your runs, when it failed and no later run's check passed; **Tried and did not help** comes from [past fixes](#past-fixes-after-a-failed-command) for an error seen in those runs; **Uncommitted** is the count of changed files from `git status`. Never tool output. At most 5 lines and 600 characters.
 - **No note** outside a git repository, on a detached HEAD, with no run on this repository and branch in the past 7 days, or when commits made in those runs are in the default branch (merged; `origin/HEAD`, else `main` or `master`). A squash or rebase merge is not detected; the note then stops after 7 days.
 - **After compaction** the note is given again, so it is not lost.
+- **Held back** in 1 session in 10, to measure it (see [Parkho's own help](#parkhos-own-help-held-back-1-in-10)).
 - **What you see.** One line, "Parkho gave Claude a short note on where the work on this branch stands". Each note given is recorded in the store (`help_delivery`, kind `session_note`).
 - **Speed.** It reads the store only and runs `git` with short timeouts, well under 300 ms.
 - **Turn it off** with `/parkho:settings proactive_help off`, which also stops past fixes and the end-of-task line.
