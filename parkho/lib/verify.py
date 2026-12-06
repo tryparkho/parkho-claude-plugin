@@ -23,6 +23,7 @@ from extract import KEEP_TYPES, LIMIT_TOOL_RESULT, SECRET_PATTERNS, _result_text
 from opportunities import RULES  # noqa: E402
 from rollup import UNPROVEN_GROUP  # noqa: E402
 from ingest import connect, default_data_dir, head_hash  # noqa: E402
+import setup_changes  # noqa: E402
 
 FAILED_STATUSES = {"error", "blocked", "rejected_by_you", "interrupted"}
 
@@ -237,6 +238,29 @@ def verify_rollup(conn, c: Checks) -> None:
         c.check("L6 opportunity status follows its signal's rules",
                 bool(o["qualifies"]) == meets and o["status"] == ("Qualifies" if meets else "Too early to tell"),
                 o["opportunity_key"])
+    verify_setup_changes(conn, c)
+
+
+def verify_setup_changes(conn, c: Checks) -> None:
+    """The kept setup_change rows: known values, a fix's key exactly when Parkho applied it, and no secret."""
+    kinds = set(setup_changes.KINDS) | set(setup_changes.FIX_KINDS)
+    for r in conn.execute("SELECT * FROM setup_change"):
+        ref = f"{r['id']} {r['kind']} {r['name'][:40]}"
+        c.check("setup_change kind, action, source and scope are known values",
+                r["kind"] in kinds and r["action"] in setup_changes.ACTIONS and r["source"] in setup_changes.SOURCES
+                and (r["scope"] == setup_changes.GLOBAL or r["scope"].startswith("repo ")), ref)
+        c.check("setup_change has an opportunity key exactly when it is a Parkho fix",
+                (r["source"] == "parkho_fix") == bool(r["opportunity_key"]), ref)
+        try:
+            ok = isinstance(json.loads(r["detail"] or "{}"), dict)
+        except ValueError:
+            ok = False
+        c.check("setup_change detail is a JSON object", ok, ref)
+        text = " ".join(str(r[k] or "") for k in ("name", "detail"))
+        c.check("setup_change holds no secret", not any(p.search(text) for p in SECRET_PATTERNS), ref)
+    for r in conn.execute("SELECT * FROM setup_state"):
+        text = f"{r['key']} {r['value'] or ''}"
+        c.check("setup_state holds no secret", not any(p.search(text) for p in SECRET_PATTERNS), f"{r['kind']} {r['root']}")
 
 
 def main() -> None:

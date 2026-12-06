@@ -16,6 +16,7 @@
   python3 query.py raw 3fbd2897:14 --original   L0: the original transcript line, while it still exists
   python3 query.py errors --min-sessions 2      the same error across sessions
   python3 query.py find --status error --command "git push"
+  python3 query.py changes --since 30d          changes to your setup: CLAUDE.md lines, hooks, rules, skills, model
 
 Refs: <session> for a session, <session>@<turn> for a run, <session>#<turn> for a turn, <session>:<line> for a
 record. Any unique
@@ -28,6 +29,7 @@ import json
 import re
 import sys
 import zlib
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -158,6 +160,48 @@ def cmd_tasks(conn, a) -> None:
     for r in conn.execute("SELECT * FROM task ORDER BY last_ts DESC"):
         print(f"{r['sessions']:>8} {r['runs']:>4} {r['active_s'] // 60:>5}m  {local(r['first_ts'], '%Y-%m-%d'):<10} "
               f"{local(r['last_ts'], '%Y-%m-%d'):<10}  {r['repo'] or '?'} · {r['branch'] or '?'}")
+
+
+def since_ts(value: str | None) -> str:
+    """A --since value as a UTC time to compare stored times with: a date or time ("2026-12-01"), or "30d"."""
+    if not value:
+        return ""
+    m = re.fullmatch(r"\s*(\d+)\s*d\s*", value)
+    if m:
+        return (datetime.now(timezone.utc) - timedelta(days=int(m.group(1)))).isoformat(timespec="seconds")
+    t = parse_ts(value.strip())
+    if not t:
+        raise Fail(f"since: {value!r} is not a date (2026-12-01) or a number of days (30d)")
+    return t.astimezone(timezone.utc).isoformat(timespec="seconds") if "T" in value else value.strip()
+
+
+def cmd_changes(conn, a) -> None:
+    """Changes to your setup Parkho noticed (setup_change), oldest first."""
+    where, params = [], []
+    if a.since:
+        where.append("ts >= ?")
+        params.append(since_ts(a.since))
+    if a.kind:
+        where.append("kind = ?")
+        params.append(a.kind)
+    if a.scope:
+        where.append("(scope = ? OR scope = ?)")
+        params += [a.scope, f"repo {a.scope}"]
+    rows = conn.execute("SELECT * FROM setup_change" + (" WHERE " + " AND ".join(where) if where else "")
+                        + " ORDER BY ts, kind, name", params).fetchall()
+    if not rows:
+        print("no setup changes" + (" match" if where else " recorded yet: Parkho records them from the first digest on"))
+        return
+    print(f"{'when':<16} {'kind':<19} {'action':<8} {'by':<10} {'scope':<14} what")
+    for r in rows:
+        detail = json.loads(r["detail"] or "{}")
+        what = f"{r['name']}  \"{detail['text']}\"" if detail.get("text") else r["name"]
+        if r["kind"] in ("model", "claude_code_version") and detail.get("before"):
+            what = f"{detail['before']} → {r['name']}"
+        fix = f"  [fix {r['opportunity_key']}]" if r["opportunity_key"] else ""
+        by = {"parkho_fix": "Parkho fix", "you": "you", "outside": "outside"}.get(r["source"], r["source"])
+        print(f"{local(r['ts'], '%Y-%m-%d %H:%M'):<16} {r['kind']:<19} {r['action']:<8} {by:<10} {r['scope']:<14} "
+              f"{one_line(what + fix, max(a.width - 72, 40))}")
 
 
 # ---------------------------------------------------------------- L5 and L6
@@ -549,6 +593,7 @@ def main() -> None:
     p = sub.add_parser("event"); p.add_argument("ref")
     p = sub.add_parser("raw"); p.add_argument("ref"); p.add_argument("--original", action="store_true")
     p = sub.add_parser("errors"); p.add_argument("--min-sessions", type=int, default=1); p.add_argument("--limit", type=int, default=30)
+    p = sub.add_parser("changes"); p.add_argument("--since"); p.add_argument("--kind"); p.add_argument("--scope")
     p = sub.add_parser("find")
     for flag in ("--tool", "--status", "--skill", "--command", "--session"):
         p.add_argument(flag)

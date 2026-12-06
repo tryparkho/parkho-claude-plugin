@@ -3,7 +3,7 @@
 Read-only for your files: only refresh and decide write, and only to the store.
 
 Store tools  opportunities · opportunity · workflows · workflow · runs · run · turns · turn · event · raw ·
-             errors · find · sessions · tasks · sql · schema · brief · git_outcome
+             errors · find · sessions · tasks · changes · sql · schema · brief · git_outcome
 Setup tools  claude_md · permissions · hooks · skills · skill · commands · agents · mcp_servers · memory
 Prompts      investigate <ref> · create_fix <ref>
 
@@ -662,6 +662,16 @@ TOOLS = {
     "find": ("Tool calls by tool, status (ok, error, blocked, rejected_by_you, interrupted), skill, command or session.",
              _schema({k: {"type": "string"} for k in ("tool", "status", "skill", "command", "session")} | {"limit": {"type": "integer"}}),
              via_query("find", tool=None, status=None, skill=None, command=None, session=None, limit=30)),
+    "changes": ("What changed in the user's setup and when, oldest first: CLAUDE.md lines, hooks, permission rules, "
+                "skills, plugins, MCP servers, agents, commands, the model and the Claude Code version. Each says who "
+                "made it (a fix applied through apply-fix with its opportunity key, the user, or outside) and its "
+                "scope. Parkho records changes from its first digest on; what was there before is not listed.",
+                _schema({"since": {"type": "string", "description": "a date (2026-12-01) or a number of days (30d)"},
+                         "kind": {"type": "string", "description": "skill, plugin, mcp_server, agent, command, "
+                                  "claude_md_line, hook, permission, model or claude_code_version (an applied fix "
+                                  "no change showed, such as a script, has its fix type)"},
+                         "scope": {"type": "string", "description": "global, or a repository's folder name"}}),
+                via_query("changes", since=None, kind=None, scope=None)),
     "sessions": ("Sessions, newest first.", _schema({"limit": {"type": "integer"}}), via_query("sessions", limit=25)),
     "tasks": ("Repositories and branches with their sessions and runs.", _schema(), via_query("tasks")),
     "sql": ("Read-only SQL over the store (index tables; evidence as ev.record, payload is compressed). "

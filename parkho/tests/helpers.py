@@ -120,6 +120,11 @@ class StoreTestCase(unittest.TestCase):
         """What the hooks run: read new transcript lines, then roll up when anything (or the setup) changed."""
         return ingest.run(self.root, self.data, quiet=True)
 
+    def verify(self) -> subprocess.CompletedProcess:
+        """lib/verify.py against this test's store: the store matches its transcripts and its invariants hold."""
+        return subprocess.run([sys.executable, str(LIB / "verify.py"), "--data", str(self.data)],
+                              capture_output=True, text=True, timeout=60, env=dict(os.environ))
+
     def conn(self):
         c = ingest.connect(self.data)
         self._conns.append(c)

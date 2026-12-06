@@ -235,6 +235,9 @@ class SetupChangeTest(StoreTestCase):
         rows = self.changes()
         self.assertEqual([(r["kind"], r["action"], r["source"], r["opportunity_key"], r["scope"]) for r in rows],
                          [("script", "added", "parkho_fix", key, "repo api")])
+        out = self.verify()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("setup_change has an opportunity key exactly when it is a Parkho fix", out.stdout)
 
     def test_upgrading_an_existing_store_keeps_its_tables_and_records_only_dated_changes(self):
         repo = self.repo("api")
@@ -257,6 +260,42 @@ class SetupChangeTest(StoreTestCase):
                          [{"decision": "dismissed"}])
         self.assertEqual([(r["kind"], r["source"], r["ts"]) for r in self.changes()],
                          [("hook", "parkho_fix", "2026-11-30T12:00:00+00:00")])
+
+    def test_changes_tool_lists_and_filters_read_only(self):
+        repo = self.repo("api")
+        md = self.write(repo / "CLAUDE.md", "one\n")
+        self.session(repo, ts="2026-12-01T10:00:00Z", model="claude-opus-5")
+        self.digest()
+        md.write_text("one\nRun make db first.\n")
+        self.session(repo, ts="2026-12-02T10:00:00Z", model="claude-sonnet-5")
+        self.digest()
+        server = self.mcp()
+        changes = server.TOOLS["changes"][2]
+        self.assertNotIn("changes", server.WRITES_STORE | server.WRITES_FILES)
+
+        text = changes({})
+        self.assertIn("Run make db first.", text)
+        self.assertIn("claude-sonnet-5", text)
+        only_md = changes({"kind": "claude_md_line"})
+        self.assertIn("Run make db first.", only_md)
+        self.assertNotIn("claude-sonnet-5", only_md)
+        self.assertNotIn("Run make db first.", changes({"scope": "global"}))
+        self.assertIn("Run make db first.", changes({"scope": "api"}))
+        self.assertIn("claude-sonnet-5", changes({"since": "2026-12-02"}))
+        self.assertNotIn("claude-sonnet-5", changes({"since": "2026-12-03"}))
+        self.assertIn("no setup changes", changes({"kind": "hook"}))
+
+    def test_a_claude_md_line_with_a_secret_is_kept_redacted(self):
+        repo = self.repo("api")
+        md = self.write(repo / "CLAUDE.md", "one\n")
+        self.session(repo)
+        self.digest()
+        secret = "sk-ant-api03-" + "x" * 40
+        md.write_text(f"one\nThe staging key is {secret}\n")
+        self.digest()
+        stored = json.dumps(self.rows("SELECT * FROM setup_change")) + json.dumps(self.rows("SELECT * FROM setup_state"))
+        self.assertEqual(len(self.changes()), 1)
+        self.assertNotIn(secret, stored)
 
     def test_a_repository_seen_for_the_first_time_is_a_baseline(self):
         self.session(self.repo("api"))
