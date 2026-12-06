@@ -67,9 +67,9 @@ def _failure(e: dict, errors: dict[int, str]) -> str | None:
     return None
 
 
-def _candidate(e: dict, cls: str, commands: dict[int, str], generic) -> tuple[str, str] | None:
+def _candidate(e: dict, cls: str, commands: dict[int, str], generic, repo: str) -> tuple[str, str] | None:
     """A step that could be a fix: a passing command of another class (not a look-around like ls or cat), or an
-    edit."""
+    edit (its file named from the repository)."""
     if e["kind"] != "tool_call" or e["status"] != "ok":
         return None
     if e["tool"] == "Bash" and e["command_class"] and e["command_class"] != cls and not generic(e["command_class"]) \
@@ -78,8 +78,19 @@ def _candidate(e: dict, cls: str, commands: dict[int, str], generic) -> tuple[st
     if e["tool"] in EDIT_TOOLS and e["paths"]:
         paths = json.loads(e["paths"])
         if paths:
-            return ("edit", paths[0])
+            return ("edit", file_name(paths[0], repo))
     return None
+
+
+def file_name(path: str, repo: str) -> str:
+    """A stored path as the note may name it (rule 4): relative to the repository, or the base name outside it."""
+    p = Path(path)
+    if not p.is_absolute():
+        return path
+    try:
+        return p.relative_to(repo).as_posix()
+    except ValueError:
+        return p.name
 
 
 def _ref(e: dict) -> str:
@@ -122,7 +133,7 @@ def build(runs: list[dict], steps: dict[str, list[dict]], commands: dict[int, st
                     fix = pending
                     break
                 else:
-                    c = _candidate(x, cls, commands, _generic)
+                    c = _candidate(x, cls, commands, _generic, r["repo"])
                     if c and c not in pending:
                         pending.append(c)
                 j += 1

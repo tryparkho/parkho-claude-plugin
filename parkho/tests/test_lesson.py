@@ -42,6 +42,21 @@ class LessonTest(StoreTestCase):
         self.assertEqual(row["latest"], "2026-11-21")
         self.assertEqual(self.verify().returncode, 0, self.verify().stdout)
 
+    def test_an_edited_file_is_named_from_the_repository_never_by_full_path(self):
+        """Rule 4: file names, not where they live on your disk. Outside the repository: the base name only."""
+        repo = self.repo("api")
+        outside = self.tmp / "elsewhere" / "hosts.yml"
+        fix = [FAIL, ("Edit", "config/db.yml"), ("Edit", str(outside)), PASS]
+        for day in ("20", "21"):
+            self.session_of_runs(repo, [("please run the api tests for me now", fix)], ts=f"2026-11-{day}T10:00:00Z")
+        self.digest()
+        row = self.rows("SELECT * FROM lesson")[0]
+        self.assertEqual([s["what"] for s in json.loads(row["fix_steps"])], ["config/db.yml", "hosts.yml"])
+        import lessons
+        note = lessons.note(row)
+        self.assertIn("edited `config/db.yml` and edited `hosts.yml`", note)
+        self.assertNotIn(str(self.tmp), note)
+
     def test_one_session_is_not_enough(self):
         repo = self.repo("api")
         self.session_of_runs(repo, [
