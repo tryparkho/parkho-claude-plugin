@@ -131,6 +131,75 @@ def _claude_md(conn, root: str, stamp: str) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- installed items and public skill copies
+
+
+def _installed_scope(source: str) -> str:
+    if source.startswith("project ") and not source.startswith("project ("):
+        return "repo " + source.removeprefix("project ")
+    if source.startswith("local to "):
+        return "repo " + Path(source.removeprefix("local to ").split(" (")[0]).name
+    return GLOBAL
+
+
+def _installed(conn, stamp: str) -> list[dict]:
+    """Skills, plugins, MCP servers, agents and commands from `installed` (work_profile.installed_snapshot), except
+    a plugin's own skills and servers (the plugin's row covers them), skills bundled with Claude Code, and public
+    skill copies (_locks covers them). On the first look, only items with a known date get a row."""
+    locks = {str(Path(p)) for (p,) in conn.execute("SELECT path FROM lock")}
+    rows = {}
+    for r in map(dict, conn.execute("SELECT * FROM installed")):
+        if r["source"].startswith(("plugin ", "bundled")) or (r["kind"] == "skill" and r["path"]
+                                                               and str(Path(r["path"])) in locks):
+            continue
+        rows[f"{r['kind']}\t{r['name']}\t{r['source']}"] = r
+    now = {k: json.dumps([r["version"], r["sha"]]) for k, r in rows.items() if not r["removed_at"]}
+    first = _state(conn, "installed", GLOBAL) is None
+    before = _state(conn, "installed", GLOBAL) or {}
+    added, removed, changed = _diff(conn, "installed", GLOBAL, now)
+    if first:  # the baseline: only what has a date (Claude Code's install date, or a removal Parkho saw)
+        added = [k for k, r in rows.items() if not r["removed_at"] and r["first_seen"]]
+        removed = [k for k, r in rows.items() if r["removed_at"] and r["first_seen"]]
+    out = []
+    for action, keys in (("added", added), ("removed", removed), ("changed", changed)):
+        for k in keys:
+            r = rows.get(k)
+            kind, name, source = k.split("\t", 2)
+            if action == "added":  # first_seen is not reset when an item comes back: then it is now
+                gone = conn.execute("SELECT max(ts) FROM setup_change WHERE kind = ? AND name = ? AND action = 'removed'",
+                                    (kind, name)).fetchone()[0]
+                ts = r["first_seen"] if r and r["first_seen"] and r["first_seen"] > (gone or "") else stamp
+            elif action == "removed":
+                ts = (r or {}).get("removed_at") or stamp
+            else:
+                ts = stamp
+            old = json.loads(before[k]) if k in before else None
+            new = json.loads(now[k]) if k in now else None
+            detail = {"source": source, "path": (r or {}).get("path"),
+                      "before": old and {"version": old[0], "sha": old[1]}, "after": new and {"version": new[0], "sha": new[1]}}
+            out.append(change(ts, kind, name, action, _installed_scope(source), detail))
+    return out
+
+
+def _locks(conn) -> list[dict]:
+    """Public skills Parkho copied (lock): added at the copy time, changed when replaced with a newer reviewed copy.
+    The copy time is known, so the first look records them too."""
+    now = {r["entry_id"]: json.dumps([r["sha"], r["path"], r["ts"]]) for r in conn.execute("SELECT * FROM lock")}
+    first = _state(conn, "lock", GLOBAL) is None
+    before = _state(conn, "lock", GLOBAL) or {}
+    added, _, changed = _diff(conn, "lock", GLOBAL, now)
+    out = []
+    for action, keys in (("added", list(now) if first else added), ("changed", changed)):
+        for k in keys:
+            sha, path, ts = json.loads(now[k])
+            if action == "changed" and json.loads(before[k])[0] == sha:
+                continue  # copied again unchanged
+            out.append(change(_ts(ts) or ts, "skill", Path(path).name, action, GLOBAL,
+                              {"entry": k, "path": path, "before": json.loads(before[k])[0] if k in before else None,
+                               "after": sha}))
+    return out
+
+
 # ---------------------------------------------------------------- hooks and permission rules
 
 
@@ -166,6 +235,32 @@ def _settings(conn, root: str, stamp: str) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- model and Claude Code version
+
+
+TIMELINES = {  # (ts, value) in time order: the main session's model, and the Claude Code version of each session
+    "model": "SELECT ts, model FROM event WHERE kind = 'usage' AND agent_id IS NULL AND model IS NOT NULL "
+             "AND model NOT LIKE '<%' AND copied_from IS NULL AND ts > ? ORDER BY ts",
+    "claude_code_version": "SELECT start_ts, version FROM session WHERE version IS NOT NULL AND start_ts > ? "
+                           "ORDER BY start_ts",
+}
+
+
+def _timeline(conn, kind: str) -> list[dict]:
+    """One row per switch to a new value after the last look (not one per session). The first look, and the first
+    value ever seen, only set where the timeline stands."""
+    before = _state(conn, kind, GLOBAL)
+    last = json.loads(before["current"]) if before and before.get("current") else None
+    out = []
+    for ts, value in conn.execute(TIMELINES[kind], (last["ts"] if last else "",)):
+        if last and before is not None and value != last["value"]:
+            out.append(change(_ts(ts) or ts, kind, value, "changed", GLOBAL,
+                              {"before": last["value"], "after": value}, source="outside"))
+        last = {"ts": ts, "value": value}
+    _save(conn, kind, GLOBAL, {"current": json.dumps(last)} if last else {})
+    return out
+
+
 # ---------------------------------------------------------------- all of it
 
 
@@ -183,11 +278,11 @@ def roots(repos) -> list[str]:
 def record(conn, repos, stamp: str) -> int:
     """Compares your setup with the last rollup's look and adds a setup_change row per difference. Call inside the
     rollup's transaction, after `installed`, `lock`, the events and the sessions are current. Returns rows added."""
-    if not (claude_setup.home() / ".claude").is_dir():
-        return 0  # a moved or unreadable home folder is not every line removed
-    found: list[dict] = []
-    for root in roots(repos):
-        found += _claude_md(conn, root, stamp) + _settings(conn, root, stamp)
+    found: list[dict] = _timeline(conn, "model") + _timeline(conn, "claude_code_version") + _locks(conn)
+    if (claude_setup.home() / ".claude").is_dir():  # a moved or unreadable home folder is not everything removed
+        found += _installed(conn, stamp)
+        for root in roots(repos):
+            found += _claude_md(conn, root, stamp) + _settings(conn, root, stamp)
     before = conn.total_changes
     for c in found:
         conn.execute("INSERT OR IGNORE INTO setup_change (id, ts, kind, name, action, source, opportunity_key, scope, "

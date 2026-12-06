@@ -96,6 +96,95 @@ class SetupChangeTest(StoreTestCase):
         removed = [r for r in self.changes() if r["action"] == "removed"]
         self.assertEqual(sorted(r["kind"] for r in removed), ["hook", "permission", "permission"])
 
+    def test_switching_model_gives_one_row_not_one_per_session(self):
+        repo = self.repo("api")
+        self.session(repo, ts="2026-12-01T10:00:00Z", model="claude-opus-5")
+        self.digest()
+        self.session(repo, ts="2026-12-02T10:00:00Z", model="claude-sonnet-5")
+        self.session(repo, ts="2026-12-02T11:00:00Z", model="claude-sonnet-5")
+        self.session(repo, ts="2026-12-03T10:00:00Z", model="claude-sonnet-5")
+        self.digest()
+        rows = self.changes("model")
+        self.assertEqual([(r["name"], r["action"], r["source"], r["scope"]) for r in rows],
+                         [("claude-sonnet-5", "changed", "outside", "global")])
+        self.assertEqual(rows[0]["ts"], "2026-12-02T10:00:05+00:00")  # when the new model was first used
+        self.assertIn("claude-opus-5", rows[0]["detail"])
+
+    def test_new_claude_code_version_gives_one_row(self):
+        repo = self.repo("api")
+        self.session(repo, ts="2026-12-01T10:00:00Z", version="2.1.300")
+        self.digest()
+        self.session(repo, ts="2026-12-02T10:00:00Z", version="2.1.301")
+        self.session(repo, ts="2026-12-03T10:00:00Z", version="2.1.301")
+        self.digest()
+        rows = self.changes("claude_code_version")
+        self.assertEqual([(r["name"], r["action"], r["source"]) for r in rows], [("2.1.301", "changed", "outside")])
+
+    def skill(self, folder, name: str) -> None:
+        self.write(folder / name / "SKILL.md", f"---\nname: {name}\ndescription: does {name}\n---\nSteps.\n")
+
+    def plugins(self, **versions) -> None:
+        self.write_json(self.home / ".claude" / "plugins" / "installed_plugins.json", {"version": 2, "plugins": {
+            name: [{"scope": "user", "installPath": str(self.tmp / name), "version": v,
+                    "installedAt": "2026-11-20T08:00:00.000Z", "gitCommitSha": f"sha-{v}"}]
+            for name, v in versions.items()}})
+
+    def test_skills_and_plugins_added_changed_removed(self):
+        repo = self.repo("api")
+        self.session(repo)
+        self.digest()
+        self.skill(self.home / ".claude" / "skills", "deploy")
+        self.skill(repo / ".claude" / "skills", "migrate")
+        self.plugins(**{"lint@acme": "1.0.0"})
+        self.digest()
+        rows = self.changes()
+        self.assertEqual(sorted((r["kind"], r["name"], r["action"], r["scope"], r["source"]) for r in rows), [
+            ("plugin", "lint@acme", "added", "global", "you"),
+            ("skill", "deploy", "added", "global", "you"),
+            ("skill", "migrate", "added", "repo api", "you")])
+        self.assertEqual([r["ts"] for r in rows if r["kind"] == "plugin"], ["2026-11-20T08:00:00+00:00"])
+
+        self.plugins(**{"lint@acme": "1.1.0"})
+        (self.home / ".claude" / "skills" / "deploy" / "SKILL.md").unlink()
+        (self.home / ".claude" / "skills" / "deploy").rmdir()
+        self.digest()
+        later = [r for r in self.changes() if r["action"] != "added"]
+        self.assertEqual(sorted((r["kind"], r["name"], r["action"]) for r in later),
+                         [("plugin", "lint@acme", "changed"), ("skill", "deploy", "removed")])
+
+    def test_first_run_records_only_what_has_a_known_date(self):
+        repo = self.repo("api")
+        self.write(repo / "CLAUDE.md", "Use pnpm.\n")
+        self.write_json(repo / ".claude" / "settings.json", {"permissions": {"allow": ["Bash(ls)"]}})
+        self.skill(self.home / ".claude" / "skills", "deploy")
+        self.plugins(**{"lint@acme": "1.0.0"})  # Claude Code's install date is known
+        self.session(repo)
+        self.digest()
+        rows = self.changes()
+        self.assertEqual([(r["kind"], r["name"], r["action"], r["ts"]) for r in rows],
+                         [("plugin", "lint@acme", "added", "2026-11-20T08:00:00+00:00")])
+
+    def test_public_skill_copy_is_one_row_at_its_copy_time(self):
+        repo = self.repo("api")
+        self.session(repo)
+        self.digest()
+        folder = self.home / ".claude" / "skills" / "pdf"
+        self.skill(self.home / ".claude" / "skills", "pdf")
+        c = self.conn()
+        c.execute("INSERT INTO lock (entry_id, path, repo, sha, content_hash, ts) VALUES "
+                  "('anthropic/pdf', ?, 'anthropics/skills', 'abc', 'h1', '2026-12-04T09:00:00+00:00')", (str(folder),))
+        self.digest()
+        rows = self.changes()
+        self.assertEqual([(r["kind"], r["name"], r["action"], r["ts"]) for r in rows],
+                         [("skill", "pdf", "added", "2026-12-04T09:00:00+00:00")])
+        self.assertIn("anthropic/pdf", rows[0]["detail"])
+
+        c.execute("UPDATE lock SET sha = 'def', ts = '2026-12-05T09:00:00+00:00'")
+        self.skill(self.home / ".claude" / "skills", "pdf")  # the newer copy, same name
+        self.digest()
+        self.assertEqual([(r["action"], r["ts"]) for r in self.changes()][1:],
+                         [("changed", "2026-12-05T09:00:00+00:00")])
+
     def test_a_repository_seen_for_the_first_time_is_a_baseline(self):
         self.session(self.repo("api"))
         self.digest()
