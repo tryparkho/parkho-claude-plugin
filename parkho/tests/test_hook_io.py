@@ -14,6 +14,7 @@ class HelpOnTest(unittest.TestCase):
     def test_only_an_explicit_off_turns_help_off(self):
         """The same rule in fix_memory, session_note and nudge: no setting means on."""
         conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
         conn.execute("CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT)")
         self.assertTrue(hook_io.help_on(conn))
         for value, on in (("on", True), ("off", False), ("OFF", False), (" off ", False), ("yes", True), ("", True)):
