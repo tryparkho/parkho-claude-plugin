@@ -598,6 +598,7 @@ MEASURES = (("failed_calls", False, lambda k: f"differed by {k:g} failed call{''
 WORDS = {"failed_calls": ("fewer failed calls", "more failed calls"), "check_ok": ("more tests passed", "fewer tests passed"),
          "turns": ("fewer turns", "more turns"), "tokens": ("fewer tokens", "more tokens")}
 AGREE = 2  # cases whose direction must agree
+PAIRED_RESULTS = ("helps", "hurts", "mixed", "within noise", "too few cases")
 
 
 def grade(cases: list[dict]) -> dict:
@@ -662,6 +663,21 @@ def verdict_text(cases: list[dict], g: dict, judge: dict | None) -> str:
         text += (f" A blind model judge preferred the run with the fix in {k} of {len(judge['cases'])} cases "
                  "(weaker evidence: no case had a check).")
     return text
+
+
+def arm_words(arm: dict) -> str:
+    """One arm of a case in words: `check passed, 0 failed calls, 2 turns, 110 tokens`."""
+    check = {True: "check passed, ", False: "check failed, "}.get(arm.get("check_ok"), "")
+    fc = arm.get("failed_calls", 0)
+    ended = "" if arm.get("ended") == "finished" else f" ({arm.get('ended')})"
+    return (f"{check}{fc} failed call{'' if fc == 1 else 's'}, {arm.get('turns', 0)} turns, "
+            f"{arm.get('tokens', 0):,} tokens{ended}")
+
+
+def latest_paired(conn, opportunity_key: str):
+    """The newest finished paired test of a fix, or None."""
+    return conn.execute("SELECT * FROM test_run WHERE kind = 'paired' AND opportunity_key = ? AND result != 'running' "
+                        "ORDER BY started DESC LIMIT 1", (opportunity_key,)).fetchone()
 
 
 def paired_test(conn, t, details: dict, data_dir: Path, runner, rng) -> tuple[str, dict]:

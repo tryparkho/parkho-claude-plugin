@@ -25,6 +25,7 @@ from rollup import UNPROVEN_GROUP  # noqa: E402
 from ingest import connect, default_data_dir, head_hash  # noqa: E402
 import lessons  # noqa: E402
 import nudges  # noqa: E402
+import replay  # noqa: E402
 import scorecard  # noqa: E402
 import setup_changes  # noqa: E402
 
@@ -244,9 +245,32 @@ def verify_rollup(conn, c: Checks) -> None:
     verify_setup_changes(conn, c)
     verify_scorecard(conn, c)
     verify_lessons(conn, c)
+    verify_tests(conn, c)
 
 
 HELP_KINDS = {"fix_memory", "session_note"}
+
+
+def verify_tests(conn, c: Checks) -> None:
+    """test_run: known kinds; a paired test counts 2 sessions per case plus the noise run (plus its judge runs), and a
+    finished one has a with and a without arm per case and the noise arm on the first."""
+    for t in conn.execute("SELECT * FROM test_run"):
+        c.check("test_run kind is a known value", t["kind"] in replay.KINDS, t["id"])
+        if t["kind"] != "paired":
+            continue
+        d = json.loads(t["details"] or "{}")
+        n = len(d.get("cases", []))
+        c.check("paired test sessions are 2 per case + 1 (+ 1 per case for the judge)",
+                t["sessions"] == 2 * n + 1 + (n if d.get("use_judge") else 0), t["id"])
+        if t["result"] in ("running", "error"):
+            continue
+        res = d.get("results", [])
+        c.check("paired test result is a known value", t["result"] in replay.PAIRED_RESULTS, t["id"])
+        c.check("paired test has with and without per case, and noise on the first",
+                len(res) == n and all("with" in r and "without" in r and (("noise" in r) == (i == 0))
+                                      for i, r in enumerate(res)), t["id"])
+        c.check("paired test uses the judge only when no case has a check",
+                not d.get("judge") or not any(x.get("check") for x in d.get("cases", [])), t["id"])
 
 
 def verify_lessons(conn, c: Checks) -> None:

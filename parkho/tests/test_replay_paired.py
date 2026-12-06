@@ -167,6 +167,8 @@ class PairedReplayTest(StoreTestCase):
                          "The two runs without it differed by 1 failed call, so this is beyond noise.")
         self.assertNotIn("judge", t["details"])
         self.assertEqual(self.replay().used_this_week(self.conn()), 7)
+        out = self.verify()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
 
     def test_a_difference_no_bigger_than_the_noise_is_within_noise(self):
         repo, key = self.store_with_runs()
@@ -232,6 +234,31 @@ class PairedReplayTest(StoreTestCase):
         self.assertTrue(all(REQUEST in pr for pr in prompts))
         self.assertTrue(all("the fix" not in pr.lower() for pr in prompts))  # blind: the arms are not named
         self.assertIn("weaker evidence", t["details"]["text"])
+        out = self.verify()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+
+    # ------------------------------------------------------------ where the result is shown
+
+    def test_test_status_shows_the_verdict_and_each_case(self):
+        repo, key = self.store_with_runs()
+        t = self.run_paired(key, FakeClaude())
+        shown = self.mcp().TOOLS["test_status"][2]({"ref": t["id"]})
+        self.assertIn("paired · helps · 7 session(s)", shown)
+        self.assertIn("With the fix: 3 of 3 passed your tests", shown)
+        self.assertIn("without: check failed, 3 failed calls", shown)
+        self.assertIn("with: check passed, 0 failed calls", shown)
+        self.assertIn("noise: check failed, 4 failed calls", shown)
+
+    def test_after_the_fix_is_applied_the_scorecard_shows_the_paired_result_next_to_the_live_verdict(self):
+        repo, key = self.store_with_runs()
+        self.run_paired(key, FakeClaude())
+        md = repo / "CLAUDE.md"
+        md.write_text("# api\n" + FIX_LINE + "\n")
+        self.mcp().tool_decide({"ref": key, "decision": "applied", "fix_type": "claude_md", "target": str(md)})
+        self.digest()
+        shown = self.mcp().TOOLS["scorecard"][2]({"change": key})
+        self.assertIn("paired test before it shipped: helps", shown)
+        self.assertIn("differed by 1 failed call, so this is beyond noise", shown)
 
     def test_the_judge_is_not_used_when_a_case_has_a_check(self):
         repo, key = self.store_with_runs(checks=1, plain=2)

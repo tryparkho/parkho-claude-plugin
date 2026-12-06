@@ -571,8 +571,18 @@ def tool_test_status(args: dict) -> str:
         out.append(f"{t['id']} · {t['kind']} · {t['result']} · {t['sessions']} session(s) · started {t['started']}"
                    + (f" · ended {t['ended']}" if t["ended"] else "") + f" · {t['opportunity_key']}"
                    + (f" · {t['entry_id']}" if t["entry_id"] else ""))
-        for res in d.get("results", []):
-            out.append("    " + json.dumps(res, sort_keys=True))
+        if t["kind"] == "paired":
+            if d.get("text"):
+                out.append(f"    {d['text']}")
+            for res in d.get("results", []):
+                out.append(f"    case {query.short_run(res['run'])}: " + " · ".join(
+                    f"{arm}: {_replay().arm_words(res[arm])}" for arm in ("without", "with", "noise") if arm in res))
+            for j in (d.get("judge") or {}).get("cases", []):
+                out.append(f"    judge on {query.short_run(j['run'])}: the run with the fix was {j['with_was']}, "
+                           f"it chose {j['choice'] or 'neither'} (prefers {j['preferred'] or 'neither'}; weaker evidence)")
+        else:
+            for res in d.get("results", []):
+                out.append("    " + json.dumps(res, sort_keys=True))
         if d.get("error"):
             out.append(f"    error: {d['error']}")
     return "\n".join(out)

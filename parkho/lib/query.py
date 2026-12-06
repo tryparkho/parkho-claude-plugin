@@ -239,6 +239,11 @@ def cmd_scorecard(conn, a) -> None:
                 where = d.get("file") or d.get("path") or d.get("target") or ""
                 print(f"    {x['action']} {x['kind']} {x['name']}" + (f" in {where}" if where else "")
                       + (f": \"{d['text']}\"" if d.get("text") else ""))
+        if c["opportunity_key"]:  # Eval 3: what the paired replay showed before the fix shipped
+            import replay
+            t = replay.latest_paired(conn, c["opportunity_key"])
+            if t:
+                print(f"    paired test before it shipped: {t['result']}: {json.loads(t['details'] or '{}').get('text', '')}")
         if not rows:
             print("    not scored yet (scored at the next refresh)")
             continue
