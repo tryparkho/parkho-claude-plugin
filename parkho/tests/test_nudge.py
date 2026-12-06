@@ -12,7 +12,9 @@ from pathlib import Path
 
 from tests.helpers import LIB, StoreTestCase, record
 
+import hook_io
 import ingest
+import nudges
 
 HOOK = LIB.parent / "hooks" / "nudge.py"
 RELEASE = ["npm run build", "npm version patch", "npm publish"]
@@ -134,7 +136,8 @@ class NudgeTest(StoreTestCase):
         self.assertEqual(self.hook("not json").stdout, "")
         sid = self.fourth_run()
         (self.data / "index.sqlite").write_bytes(b"garbage")
-        self.assertEqual(self.stop(sid).stdout, "")
+        p = self.stop(sid)
+        self.assertEqual((p.stdout, p.stderr), ("", ""), "rule 3: nothing at all on an error")
 
     # ------------------------------------------------------------ the next session's start
 
@@ -161,12 +164,40 @@ class NudgeTest(StoreTestCase):
         rows = self.rows("SELECT * FROM nudge")
         self.assertEqual([(r["opportunity_key"], r["session_id"], r["response"]) for r in rows],
                          [(self.key(), sid, None)])
-        self.assertFalse((self.data / "pending" / "nudge.jsonl").exists())
+        self.assertEqual(hook_io.pending_records(self.data, "nudge"), [])
         self.assertEqual(self.stop(sid).stdout, "", "a nudge already in the table is not offered again")
         self.mcp().tool_decide({"ref": self.key(), "decision": "applied", "target": "scripts/release.sh"})
         self.digest()
         self.assertEqual(self.rows("SELECT response FROM nudge")[0]["response"], "applied")
         self.assertEqual(self.verify().returncode, 0, self.verify().stdout)
+
+    def test_a_line_shown_while_a_digest_imports_is_never_lost(self):
+        sid = self.fourth_run()
+        yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
+        hook_io.append_pending(self.data, "nudge", {"opportunity_key": "script:old:1", "ts": yesterday})
+        during = []
+
+        class ImportingNow:
+            """The digest's connection: the hook runs at the moment the import has read the pending file."""
+            def __init__(me, conn):
+                me.conn = conn
+
+            def execute(me, sql, *args):
+                if sql.strip().upper().startswith("BEGIN") and not during:
+                    during.append(self.stop(sid))
+                return me.conn.execute(sql, *args)
+
+            def __getattr__(me, name):
+                return getattr(me.conn, name)
+
+        conn = ingest.connect(self.data)
+        self.addCleanup(conn.close)
+        nudges.record(ImportingNow(conn), self.data)
+        shown = [p.stdout for p in during + [self.stop(sid)] if p.stdout]
+        self.assertEqual(len(shown), 1, "one line, and only one a day")
+        self.digest()
+        self.assertEqual({r["opportunity_key"] for r in self.rows("SELECT opportunity_key FROM nudge")},
+                         {"script:old:1", self.key()}, "both the earlier line and the line shown are recorded")
 
     def test_a_nudge_with_no_answer_for_a_week_is_ignored(self):
         self.fourth_run()

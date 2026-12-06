@@ -14,15 +14,14 @@ It never uses Stop's `decision: "block"` or `additionalContext`: both make Claud
 
 At Stop it then starts a digest of this session only (lib/ingest.py --session), detached, so the next Stop sees this
 turn's work. The check before it reads the store only (a read-only connection, a short timeout) and records a line
-shown by appending to pending/nudge.jsonl in the data folder; the next digest moves it into the `nudge` table
-(lib/nudges.py). Off when the `proactive_help` setting is off. Any error: prints nothing, exits 0.
-Standard library only. Self-contained on purpose: importing lib/ingest.py would cost more than the check.
+shown by appending to pending/nudge.jsonl in the data folder (lib/hook_io.py, under the file's lock); the next digest
+moves it into the `nudge` table (lib/nudges.py). A line that could not be recorded is not shown. Off when the
+`proactive_help` setting is off. Any error: prints nothing, exits 0.
+Standard library only. It imports only hook_io and extract: importing lib/ingest.py would cost more than the check.
 """
 from __future__ import annotations
 
-import json
 import os
-import sqlite3
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -32,40 +31,16 @@ LIB = Path(__file__).resolve().parent.parent / "lib"
 sys.path.insert(0, str(LIB))
 
 import hook_io  # noqa: E402
-MIN_SCHEMA = 13           # the store version that has the nudge table
-PENDING = Path("pending") / "nudge.jsonl"
-CHECKED = ".checked"      # ingest.CHECKED: the user has run /parkho:check-opportunities once
+from extract import one_line  # noqa: E402
+
+TABLE = "nudge"           # the kept table, and its pending file pending/nudge.jsonl
+CHECKED = ".checked"      # ingest.CHECKED (not imported: ingest is heavy): /parkho:check-opportunities was run once
 RECENT = timedelta(days=1)  # at a session's start: only work from a session that ended in the past day
 # Rows about Parkho's own bookkeeping, not about the work just done
 NOT_ABOUT_THE_WORK = {"no_effect", "hurts", "model_changed", "public_update", "unused_public_skill"}
 MAX_SUMMARY = 220         # the whole line stays under about 400 characters
 MAX_FIX = 100
 MIN_REF = 4
-
-
-data_dir = hook_io.default_data_dir  # the shared in-turn hook helpers (lib/hook_io.py): no digest modules imported
-
-
-def open_store(data: Path) -> sqlite3.Connection | None:
-    return hook_io.open_store(data, MIN_SCHEMA)
-
-
-def pending_lines(data: Path) -> list[dict]:
-    """Lines shown but not yet moved into the store (including a file a digest is importing right now)."""
-    out = []
-    for path in (data / PENDING, (data / PENDING).with_name(PENDING.name + ".importing")):
-        try:
-            text = path.read_text(errors="replace")
-        except OSError:
-            continue
-        for line in text.splitlines():
-            try:
-                n = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(n, dict):
-                out.append(n)
-    return out
 
 
 def local_day(ts: str):
@@ -101,17 +76,17 @@ def check(hook: dict, data: Path, record: bool = True) -> str | None:
     """The line to show for this hook call, or None. With record, notes the line in pending/nudge.jsonl."""
     if hook.get("hook_event_name") == "SessionStart" and not (data / CHECKED).exists():
         return None
-    conn = open_store(data)
+    conn = hook_io.open_store(data)
     if conn is None:
         return None
     try:
-        off = conn.execute("SELECT value FROM setting WHERE key = 'proactive_help'").fetchone()
-        if off and str(off[0]).lower() == "off":
+        if not hook_io.help_on(conn):
             return None
         sessions = sessions_to_check(conn, hook)
         if not sessions:
             return None
-        shown = [dict(r) for r in conn.execute("SELECT opportunity_key, ts FROM nudge")] + pending_lines(data)
+        shown = [dict(r) for r in conn.execute("SELECT opportunity_key, ts FROM nudge")] + \
+            hook_io.pending_records(data, TABLE)
         today = datetime.now().astimezone().date()
         if any(n.get("ts") and local_day(str(n["ts"])) == today for n in shown):
             return None  # one a day
@@ -131,26 +106,14 @@ def check(hook: dict, data: Path, record: bool = True) -> str | None:
     finally:
         conn.close()
     ref = reference(row["opportunity_key"], keys)
-    line = (f"Parkho: {words(row['summary'], MAX_SUMMARY).rstrip('.')}. Fix: {words(row['fix'], MAX_FIX).rstrip('.')}. "
-            f"`/parkho:apply-fix {ref}` drafts it.")
+    line = (f"Parkho: {one_line(row['summary'], MAX_SUMMARY, code=True).rstrip('.')}. "
+            f"Fix: {one_line(row['fix'], MAX_FIX, code=True).rstrip('.')}. `/parkho:apply-fix {ref}` drafts it.")
     if record:
         note = {"opportunity_key": row["opportunity_key"], "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "session_id": sessions[0], "event": hook.get("hook_event_name"), "ref": ref, "signal": row["signal"]}
-        (data / PENDING).parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(data / PENDING, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-        try:
-            os.write(fd, (json.dumps(note) + "\n").encode())
-        finally:
-            os.close(fd)
+        if not hook_io.append_pending(data, TABLE, note):
+            return None  # not recorded (a digest is importing): no line, so the one-a-day limit holds
     return line
-
-
-def words(text: str, cap: int) -> str:
-    """Code-written text, on one line, secrets removed, cut at `cap` characters."""
-    sys.path.insert(0, str(LIB))
-    from extract import redact
-    text = " ".join(str(redact(text or "")).split())
-    return text if len(text) <= cap else text[:cap - 1].rstrip() + "…"
 
 
 def start_session_digest(data: Path, session: str) -> None:
@@ -164,41 +127,30 @@ def start_session_digest(data: Path, session: str) -> None:
                          stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True, cwd=str(LIB))
 
 
-def main() -> None:
-    try:
-        hook = json.load(sys.stdin)
-    except (ValueError, OSError):
-        return
-    if not isinstance(hook, dict):
-        return
-    data = data_dir()
+def main(hook: dict) -> dict | None:
+    data = hook_io.default_data_dir()
     try:
         line = check(hook, data)
-    except Exception as e:  # a store being rebuilt, a locked file: no line this time
-        print(f"parkho nudge hook: {type(e).__name__}: {e}", file=sys.stderr)
+    except Exception:  # noqa: BLE001 (a store being rebuilt, a locked file: no line this time, and nothing said)
         line = None
-    if line:
-        print(json.dumps({"systemMessage": line}))
-    if hook.get("hook_event_name") == "Stop" and hook.get("session_id") and data.is_dir() \
-            and (data / "index.sqlite").exists() and not off(data):
+    if hook.get("hook_event_name") == "Stop" and hook.get("session_id") and help_on(data):
         start_session_digest(data, str(hook["session_id"]))
+    return {"systemMessage": line} if line else None
 
 
-def off(data: Path) -> bool:
+def help_on(data: Path) -> bool:
+    """Whether there is a store (of any schema: the digest upgrades it) and proactive help is on in it."""
     try:
-        conn = sqlite3.connect((data / "index.sqlite").as_uri() + "?mode=ro", uri=True, timeout=0.1)
+        conn = hook_io.open_store(data, min_schema=0)
+        if conn is None:
+            return False
         try:
-            row = conn.execute("SELECT value FROM setting WHERE key = 'proactive_help'").fetchone()
+            return hook_io.help_on(conn)
         finally:
             conn.close()
-        return bool(row) and str(row[0]).lower() == "off"
-    except sqlite3.Error:
-        return True
+    except Exception:  # noqa: BLE001
+        return False
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception as e:  # a hook must never break a session
-        print(f"parkho nudge hook: {type(e).__name__}: {e}", file=sys.stderr)
-    sys.exit(0)
+    hook_io.answer(main)
