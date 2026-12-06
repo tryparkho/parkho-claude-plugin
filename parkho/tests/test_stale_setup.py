@@ -130,6 +130,24 @@ class MissingPathTest(StoreTestCase):
         self.digest()
         self.assertEqual(self.missing(), [])
 
+    def test_a_missing_script_named_in_plain_text_gives_a_row(self):
+        repo = self.setup_repo()
+        self.write(repo / "scripts" / "release.sh", "#!/bin/sh\n")
+        self.write(repo / "CLAUDE.md", "# API\n\nBefore a deploy, run scripts/smoke.sh.\n")
+        self.digest()
+        rows = self.missing()
+        self.assertEqual(len(rows), 1)
+        self.assertIn("CLAUDE.md line 3 refers to `scripts/smoke.sh`, which no longer exists", rows[0]["summary"])
+
+    def test_prose_without_paths_gives_no_row(self):
+        repo = self.setup_repo()
+        self.write(repo / "scripts" / "release.sh", "#!/bin/sh\n")
+        self.write(repo / "CLAUDE.md", "# API\n\nKeep CI/CD green and/or ask first. Use Node.js 22, not 1/2.5 of it.\n"
+                                       "Read/write access is fine; see https://example.com/docs/a.md, path/to/file.txt, "
+                                       "your-repo/x.py and src/**/*.ts. The 3.5/4.0 split, e.g. TCP/IP.\n")
+        self.digest()
+        self.assertEqual(self.missing(), [])
+
     def test_a_claude_md_path_that_is_gone_gives_a_claude_md_row(self):
         repo = self.setup_repo()
         self.write(repo / "scripts" / "release.sh", "#!/bin/sh\n")

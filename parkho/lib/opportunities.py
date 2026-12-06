@@ -709,6 +709,7 @@ BACKTICKS = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 LINK_TARGET = re.compile(r"\]\(([^)\s]+)\)")
 PATH_LIKE = re.compile(r"(?:~/|\.{1,2}/|/)?[\w.@+-]+(?:/[\w.@+-]+)+/?")
 EXTENSION = re.compile(r"\.[A-Za-z0-9]{1,8}$")
+PLAIN_EXTENSION = re.compile(r"\.[A-Za-z][A-Za-z0-9]{0,7}$")  # outside backticks: a real extension, not a number
 PLACEHOLDER = re.compile(r"path/to|example|your[-_]|xxx|foo/|/foo|bar/", re.I)
 MAX_FILES_INDEXED = 20000  # files listed per repository to find where a missing file moved
 
@@ -838,20 +839,26 @@ def stale_command(b: Builder, runs, steps, commands: dict[int, str], md_files, s
 
 def _path_tokens(line: str) -> list[str]:
     """Strings in a line that look like file paths: in backticks or a Markdown link, with a folder in them, and a
-    file extension or a ./, ../, ~/ or / start. Never a URL, a glob or a placeholder."""
+    file extension or a ./, ../, ~/ or / start; in plain text ("run scripts/release.sh"), with a folder and a file
+    extension that starts with a letter. Never a URL, a glob or a placeholder."""
     found = []
-    spans = BACKTICKS.findall(line) + LINK_TARGET.findall(line)
-    for span in spans:
-        if "://" in span:
+    marked = BACKTICKS.findall(line) + LINK_TARGET.findall(line)
+    plain = LINK_TARGET.sub(" ", BACKTICKS.sub(" ", line))
+    for span, in_marks in [(s, True) for s in marked] + [(plain, False)]:
+        if in_marks and "://" in span:
             continue
         for tok in span.split():
-            tok = tok.strip("'\"").rstrip(",;:)")
+            tok = tok.strip("'\"").rstrip(",;:)") if in_marks else tok.strip("'\"()[]<>*_").rstrip(",;:.!?")
             if "://" in tok or not PATH_LIKE.fullmatch(tok) or tok.startswith("@") or PLACEHOLDER.search(tok):
                 continue
             first = tok.lstrip("./~").split("/", 1)[0]
             if first in SKIP_PATH_PARTS:
                 continue  # build output and dependencies come and go
-            if EXTENSION.search(tok.rstrip("/").rsplit("/", 1)[-1]) or tok.startswith(("./", "../", "~/", "/")):
+            name = tok.rstrip("/").rsplit("/", 1)[-1]
+            if not in_marks:
+                if PLAIN_EXTENSION.search(name):
+                    found.append(tok)
+            elif EXTENSION.search(name) or tok.startswith(("./", "../", "~/", "/")):
                 found.append(tok)
     return list(dict.fromkeys(found))
 
