@@ -509,7 +509,7 @@ CREATE TABLE IF NOT EXISTS test_run (
 
 -- Not rebuilt: your Parkho settings (/parkho:settings).
 CREATE TABLE IF NOT EXISTS setting (
-  key   TEXT PRIMARY KEY,   -- internet (on | off) | weekly_test_sessions (a number)
+  key   TEXT PRIMARY KEY,   -- internet (on | off) | weekly_test_sessions (a number) | proactive_help (on | off)
   value TEXT
 );
 
@@ -541,4 +541,16 @@ CREATE TABLE IF NOT EXISTS setup_state (
   key   TEXT NOT NULL,
   value TEXT,
   PRIMARY KEY (kind, root, key)
+) WITHOUT ROWID;
+
+-- Not rebuilt: help Parkho gave Claude within a turn, one row per delivery. Hooks never write the store: they append
+-- a line to <store>/pending/help_delivery.jsonl (hook_io.py) and the next digest imports it here.
+CREATE TABLE IF NOT EXISTS help_delivery (
+  ts         TEXT NOT NULL,              -- UTC, when the hook gave it
+  session_id TEXT NOT NULL,
+  kind       TEXT NOT NULL,              -- fix_memory (a past fix after a failed command)
+  key        TEXT NOT NULL,              -- what was given: for fix_memory, the lesson_key
+  held_back  INTEGER NOT NULL DEFAULT 0, -- 1: chosen for the comparison and not shown to Claude (#8)
+  text_hash  TEXT,                       -- sha1 of the text given, first 16 hex
+  PRIMARY KEY (session_id, kind, key, ts)
 ) WITHOUT ROWID;

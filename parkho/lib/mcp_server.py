@@ -461,7 +461,11 @@ SETTINGS = {
                         "public skills from raw.githubusercontent.com. Nothing about you is sent either way."),
     "weekly_test_sessions": (None, "How many Claude Code sessions tests on your past requests may use in 7 days. "
                                    "Not set: no tests run. A test of one public skill uses 1 to 4 sessions."),
+    "proactive_help": ("on", "on | off. On (the default): when a command fails with an error you hit before in this "
+                             "repository, Parkho gives Claude up to 3 lines from your past runs: what fixed it and "
+                             "what did not help. Off: Parkho adds nothing to Claude's context on its own."),
 }
+ON_OFF = ("internet", "proactive_help")  # settings that are on or off
 
 
 def tool_settings(args: dict) -> str:
@@ -469,12 +473,14 @@ def tool_settings(args: dict) -> str:
     conn = store()
     import replay
     changed = []
-    if args.get("internet") is not None:
-        value = str(args["internet"]).lower()
+    for key in ON_OFF:
+        if args.get(key) is None:
+            continue
+        value = str(args[key]).lower()
         if value not in ("on", "off"):
-            raise ToolError("internet must be on or off")
-        conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('internet', ?)", (value,))
-        changed.append(f"internet → {value}")
+            raise ToolError(f"{key} must be on or off")
+        conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)", (key, value))
+        changed.append(f"{key} → {value}")
     if args.get("weekly_test_sessions") is not None:
         n = args["weekly_test_sessions"]
         if not str(n).isdigit() or int(n) > 200:
@@ -723,11 +729,13 @@ TOOLS = {
                     "host only (never args, env or headers).", _schema(), tool_mcp_servers),
     "memory": ("Claude's auto-memory for a project (repository path or name); without project, which projects have memory.",
                _schema({"project": {"type": "string"}}), tool_memory),
-    "settings": ("Parkho's settings: internet access for the catalog download (off by default) and the weekly limit "
-                 "of test sessions (not set by default: no tests). Without arguments it only shows them; change one "
-                 "only after the user said so.",
+    "settings": ("Parkho's settings: internet access for the catalog download (off by default), the weekly limit "
+                 "of test sessions (not set by default: no tests), and proactive help, past fixes given to Claude "
+                 "after a failed command (on by default). Without arguments it only shows them; change one only "
+                 "after the user said so.",
                  _schema({"internet": {"type": "string", "enum": ["on", "off"]},
-                          "weekly_test_sessions": {"type": "integer", "minimum": 0, "maximum": 200}}), tool_settings),
+                          "weekly_test_sessions": {"type": "integer", "minimum": 0, "maximum": 200},
+                          "proactive_help": {"type": "string", "enum": ["on", "off"]}}), tool_settings),
     "test_plan": ("What testing a public skill on the user's own past requests would do and cost: which runs, how many "
                   "Claude Code sessions, what the replay may run, and the weekly limit left. Starts nothing.",
                   _schema({"ref": REF, "entry": {"type": "string", "description": "the public skill's catalog id"}},

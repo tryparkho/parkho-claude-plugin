@@ -28,6 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import claude_setup  # noqa: E402
+import hook_io  # noqa: E402
 import rollup  # noqa: E402
 from extract import EXTRACTOR_VERSION, SessionText, extract, mcp_servers_listed, to_evidence  # noqa: E402
 from turns import build_turns, parse_ts  # noqa: E402
@@ -61,15 +62,8 @@ EVENT_COLUMNS = (
 )
 
 
-def default_data_dir() -> Path:
-    """$PSL_DATA; else, inside the Claude Code plugin, its persistent data folder; else a per-user folder."""
-    if os.environ.get("PSL_DATA"):
-        return Path(os.environ["PSL_DATA"]).expanduser()
-    if os.environ.get("CLAUDE_PLUGIN_DATA"):
-        return Path(os.environ["CLAUDE_PLUGIN_DATA"]).expanduser() / "store"
-    if sys.platform == "darwin":
-        return Path("~/Library/Application Support/parkho-self-lr").expanduser()
-    return Path(os.environ.get("XDG_DATA_HOME", "~/.local/share")).expanduser() / "parkho-self-lr"
+default_data_dir = hook_io.default_data_dir  # $PSL_DATA, else the plugin's data folder, else a per-user folder
+HELP_DELIVERY_COLUMNS = ("ts", "session_id", "kind", "key", "held_back", "text_hash")
 
 
 def now() -> str:
@@ -124,7 +118,7 @@ def _tables_match(conn: sqlite3.Connection) -> bool:
 
 # Tables never dropped: L0, and what you decided or set. A column this code adds to one is added in place.
 KEPT_TABLES = ("source_file", "decision", "git_cache", "installed", "public_decision", "lock", "test_run", "setting",
-               "setup_change", "setup_state")
+               "setup_change", "setup_state", "help_delivery")
 
 
 def _add_kept_columns(conn: sqlite3.Connection) -> None:
@@ -526,6 +520,9 @@ def run(root: Path, data_dir: Path, quiet: bool = False) -> dict:
         if row["file_key"] not in seen and row["path"].startswith(str(root).rstrip("/") + "/"):
             conn.execute("UPDATE source_file SET gone_at = ? WHERE file_key = ?", (now(), row["file_key"]))
             totals["gone"] += 1
+    # Help hooks gave within turns since the last digest (they never write the store themselves; hook_io.py)
+    totals["help_delivered"] = hook_io.import_pending(conn, data_dir, "help_delivery", HELP_DELIVERY_COLUMNS,
+                                                      required=HELP_DELIVERY_COLUMNS[:4], defaults={"held_back": 0})
     stored_code = conn.execute("SELECT value FROM meta WHERE key = 'rollup_code'").fetchone()
     if not totals["changed"] and not totals["gone"] and stored_code and stored_code[0] == rollup_code(conn):
         totals["rolled_up"] = False  # nothing new: L4 to L6 are already current

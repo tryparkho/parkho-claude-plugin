@@ -23,6 +23,7 @@ from extract import KEEP_TYPES, LIMIT_TOOL_RESULT, SECRET_PATTERNS, _result_text
 from opportunities import RULES  # noqa: E402
 from rollup import UNPROVEN_GROUP  # noqa: E402
 from ingest import connect, default_data_dir, head_hash  # noqa: E402
+import lessons  # noqa: E402
 import scorecard  # noqa: E402
 import setup_changes  # noqa: E402
 
@@ -241,6 +242,35 @@ def verify_rollup(conn, c: Checks) -> None:
                 o["opportunity_key"])
     verify_setup_changes(conn, c)
     verify_scorecard(conn, c)
+    verify_lessons(conn, c)
+
+
+HELP_KINDS = {"fix_memory"}
+
+
+def verify_lessons(conn, c: Checks) -> None:
+    """lesson rows qualify and cite stored records; help_delivery rows are known kinds; the note keeps its limits."""
+    for r in conn.execute("SELECT * FROM lesson"):
+        ref = f"{r['lesson_key']} {r['command_class']}"
+        c.check("lesson key is its repo, family and command class",
+                r["lesson_key"] == lessons.key(r["repo"], r["family"], r["command_class"]), ref)
+        c.check("lesson qualifies: 2+ runs in 2+ sessions, fixed in 1+",
+                r["runs"] >= 2 and r["sessions"] >= 2 and 1 <= r["fixed_runs"] <= r["runs"]
+                and 1 <= len(json.loads(r["fix_steps"])) <= lessons.MAX_STEPS, ref)
+        refs = json.loads(r["refs"])
+        c.check("lesson refs point at stored records", bool(refs) and all(conn.execute(
+            "SELECT 1 FROM ev.record WHERE file_key = ? AND line_no = ?",
+            (x.rsplit(":", 1)[0], int(x.rsplit(":", 1)[1]))).fetchone()
+            for x in refs), ref)
+        c.check("lesson runs exist", all(conn.execute("SELECT 1 FROM run WHERE run_key = ?", (k,)).fetchone()
+                                         for k in json.loads(r["run_keys"])), ref)
+        text = lessons.note(dict(r))
+        c.check("lesson note is at most 4 lines and 600 characters, with no secret",
+                len(text.splitlines()) <= 1 + lessons.MAX_LINES and len(text) <= lessons.MAX_CHARS
+                and not any(p.search(text) for p in SECRET_PATTERNS), ref)
+    bad = conn.execute(f"SELECT count(*) FROM help_delivery WHERE kind NOT IN ({','.join('?' * len(HELP_KINDS))}) "
+                       "OR held_back NOT IN (0, 1)", tuple(HELP_KINDS)).fetchone()[0]
+    c.check("help_delivery kind and held_back are known values", not bad, f"{bad} rows")
 
 
 def verify_scorecard(conn, c: Checks) -> None:
