@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Parkho hook: at most one fix offer when a session starts (SessionStart, source `startup` only).
+"""Parkho hook: the lines Parkho shows when a session starts: at most one fix offer (source `startup` only), then
+the verdict line (lib/verdicts.py, #17; also after resume and clear, not after compaction): the first time a change's
+verdict became Helps, Hurts or No effect, once per change ever and at most one a day.
 
 It prints, as JSON, a short line for you (`systemMessage`) and the card for Claude (`additionalContext`), so Claude can
 answer "what's that?":
@@ -39,7 +41,7 @@ except Exception:  # noqa: BLE001 (rule 3: an import that fails is an error too:
     raise
 
 CHECKED = ".checked"   # ingest.CHECKED (not imported: ingest is heavy)
-MIN_SCHEMA = 17        # the first store with fix_forecast, fix_draft and offer
+MIN_SCHEMA = 18        # the first store with fix_forecast, fix_draft and offer
 CONTEXT = ("Parkho showed the user this offer as their session started. It is for your information: do not act on it "
            "unless the user asks about it. Only the user applies it, by typing the command it names.\n\n")
 
@@ -105,16 +107,32 @@ def offers_rank(r) -> tuple:
             (r["tokens_mid"] or 0), (r["seconds_mid"] or 0))
 
 
+def verdict(hook: dict, data: Path) -> str | None:
+    """At a session's start (not after a compaction, and once /parkho:check-opportunities has been run): the first
+    verdict on a change you have not been told about, at most one a day (lib/verdicts.py, #17)."""
+    if hook.get("hook_event_name") != "SessionStart" or hook.get("source") == "compact" or not (data / CHECKED).exists():
+        return None
+    import verdicts
+    return verdicts.show(data, str(hook.get("session_id") or "") or None)
+
+
 def main(hook: dict) -> dict | None:
+    data = hook_io.default_data_dir()
     try:
-        shown = check(hook, hook_io.default_data_dir())
+        shown = check(hook, data)
     except Exception:  # noqa: BLE001 (a store being rebuilt, a locked file: no offer this time, and nothing said)
         shown = None
-    if not shown:
+    try:
+        told = verdict(hook, data)  # after the fix offer, if there is one
+    except Exception:  # noqa: BLE001
+        told = None
+    line = "\n".join(x for x in (shown[0] if shown else None, told) if x)
+    if not line:
         return None
-    line, card = shown
-    return {"systemMessage": line,
-            "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": CONTEXT + card}}
+    out: dict = {"systemMessage": line}
+    if shown:
+        out["hookSpecificOutput"] = {"hookEventName": "SessionStart", "additionalContext": CONTEXT + shown[1]}
+    return out
 
 
 if __name__ == "__main__":

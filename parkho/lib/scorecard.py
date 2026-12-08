@@ -2,23 +2,30 @@
 
 At every rollup, each setup_change row (setup_changes.py) is scored into change_score:
 
-  matching runs   a fix applied through apply-fix: the runs its opportunity's matcher finds (opportunities.MATCHERS),
-                  before = the row's own runs plus earlier matches, after = matches since the change.
-                  Any other change (yours, a new model or Claude Code version), or a fix whose signal has no matcher:
-                  every run in the change's scope, labelled broad.
+  runs like it    method matched: a fix applied through apply-fix, the runs its opportunity's matcher finds
+                  (opportunities.MATCHERS), before = the row's own runs plus earlier matches, after = matches since
+                  the change. A hand edit that names an open opportunity's subject is scored as its fix (matched too).
+                  method inferred: other hand edits, runs inferred from the change (inferred.py). method broad: a
+                  change nothing can be inferred from, every run in its scope; shown as numbers only.
+                  Matched and inferred runs stay inside the change's scope.
+  other runs      runs in the same scope, not matched, in the same weeks (from the first matched run before to the
+                  change, and from the change to the last matched run after), on the same model: the control of a
+                  difference in differences (sequential.effect).
   one model       when the runs compared were on more than one model, only the runs on the model with the most runs
                   on both sides are compared, and the note says so (a model change itself is not filtered).
   measures        done right (the last check passed; runs with no check left out), your corrections, step-ins,
                   struggle, time, tokens, and cost at API prices when every run compared has a price (units.py),
                   plus the primary measure of the fix's signal (PRIMARY). Done right and cost are guards: cost in
-                  dollars when priced, else in tokens.
-  statistics      the difference in medians (in the share, for done right), after - before, with a 90% bootstrap
-                  interval from 2,000 resamples of a random.Random seeded by the change, so reruns give the same
-                  numbers. Each resample's median is drawn straight from its order statistic (the same distribution
-                  as resampling every run and taking the median), so 2,000 resamples cost milliseconds.
-  verdict         Not enough runs yet below 5 runs before or after. Hurts: a primary or a guard got worse, its
-                  interval excluding 0. Helps: a primary improved, its interval excluding 0. No effect: 15+ runs after
-                  and every primary's interval within ±10% of its before value. Otherwise Not enough runs yet.
+                  dollars when priced, else in tokens. Inferred and broad changes: every measure is a primary.
+  statistics      sequential.py: means capped at the 95th percentile, adjusted for difficulty (CUPED), and an
+                  always-valid range on the effect, its alpha shared between the measures the verdict reads. The old
+                  fixed 90% bootstrap interval of after - before medians stays in low/high for reference only.
+  verdict         Measuring below 5 runs before or after. Hurts / Helps when the range clears 0 (guards first); No
+                  effect with 15+ runs after and every primary's range within ±10% of before (TOST); else Measuring,
+                  with runs_left. Checks first (Kohavi, Tang & Xu, Trustworthy Online Controlled Experiments, 2020):
+                  matched runs per week fell by more than half after the change (and their share of your runs too):
+                  Matching changed, no verdict; changes whose runs after mostly overlap share the earliest one's
+                  verdict and are named together.
 
 "Done right" in the spec also asks that the run's files were not reverted within a day. The store has no such
 fact (it would need git history per file after each run), so done right is the last check passing, alone.
@@ -37,11 +44,15 @@ from collections import Counter, defaultdict
 from datetime import timedelta
 from pathlib import Path
 
+import sequential as sq
 import units
 from turns import parse_ts
 
 HELPS, NOT_ENOUGH, NO_EFFECT, HURTS = "Helps", "Not enough runs yet", "No effect", "Hurts"
-VERDICTS = (HELPS, NOT_ENOUGH, NO_EFFECT, HURTS)
+VERDICTS = (HELPS, NOT_ENOUGH, NO_EFFECT, HURTS)  # Parkho's own help (holdout.py), a fixed comparison
+MEASURING, MATCHING_CHANGED = sq.MEASURING, "Matching changed"
+CHANGE_VERDICTS = (HURTS, HELPS, MEASURING, NO_EFFECT, MATCHING_CHANGED)  # change_score, in the order shown
+MATCHED, INFERRED, BROAD = "matched", "inferred", "broad"  # change_score.method
 MIN_RUNS = 5            # matching runs before and after, each, before any verdict
 NO_EFFECT_RUNS = 15     # runs after before "No effect" can be said
 NO_EFFECT_BAND = 0.10   # the interval sits within ±10% of the before value
@@ -251,22 +262,56 @@ def _one_model(before: list[dict], after: list[dict]) -> tuple[list[dict], list[
             f"the model changed inside the window ({others}): only runs on {best or 'an unknown model'} compared")
 
 
+def _open_opportunities(conn, by_key, steps, commands, errors) -> list[dict]:
+    """Opportunities with no decision yet, each with `_ctx` (its matcher's context) and `_names` (the command classes
+    its runs' calls stand for), for hand edits that fix one (inferred.opportunity_for)."""
+    import opportunities
+    out = []
+    for o in conn.execute("SELECT o.* FROM opportunity o LEFT JOIN decision d ON d.opportunity_key = o.opportunity_key "
+                          "WHERE d.opportunity_key IS NULL AND o.signal IN (%s) ORDER BY o.runs DESC, o.opportunity_key"
+                          % ",".join("?" * len(opportunities.MATCHERS)), tuple(opportunities.MATCHERS)):
+        o = dict(o)
+        ctx = opportunities.match_context(o["signal"], o["subject"], o["repo"], json.loads(o["run_keys"] or "[]"),
+                                          by_key, steps, commands, errors)
+        if ctx is None:
+            continue
+        o["_ctx"] = ctx
+        o["_names"] = sorted({cls for _, cls in ctx.get("calls", ()) if cls})
+        out.append(o)
+    return out
+
+
+def _features(run: dict, es: list[dict]) -> tuple[tuple, tuple]:
+    """A run's inputs for the adjustment (sequential.adjust): request words and files touched (logged), and its
+    repository and workflow as categories."""
+    files = {p for e in es if e.get("kind") == "tool_call" and e.get("paths") for p in json.loads(e["paths"])}
+    return ((math.log1p(run.get("request_words") or 0), math.log1p(len(files))),
+            (run.get("repo") or "", run.get("workflow_key") or ""))
+
+
 def score(conn, runs: list[dict], steps: dict[str, list[dict]], commands: dict[int, str], errors: dict[int, str],
           stamp: str) -> list[dict]:
     """Scores every setup change into change_score (call inside the rollup, after setup_changes.record). Returns the
     Archive and Roll back opportunity rows for fixes with No effect or that Hurt."""
+    import inferred
     import opportunities
+    from setup_changes import FIX_KINDS
     models, tokens = run_models_and_tokens(conn)
     by_key = {}
     for r in runs:
         r = dict(r, _model=models.get(r["run_key"]), _tokens=tokens.get(r["run_key"], 0), _t=parse_ts(r["start_ts"]))
         if r["_t"]:
+            r["_x"] = _features(r, steps.get(r["run_key"], []))
             by_key[r["run_key"]] = r
     ordered = sorted(by_key.values(), key=lambda r: r["_t"])
     now = parse_ts(stamp)
     recent = now - timedelta(days=RECEIPT_DAYS) if now else None
+    if now and ordered and ordered[-1]["_t"] > now:  # a clock ahead of this machine's: the newest run is "now"
+        now = ordered[-1]["_t"]
     cache: dict = {}
     found: list[tuple[dict, dict]] = []  # (change, its result) for fixes, for the Archive and Roll back rows
+    scored: list[tuple[dict, dict]] = []  # every change and its result
+    open_opps = None
     changes = [dict(c) for c in conn.execute("SELECT * FROM setup_change ORDER BY ts, id")]
     for c in changes:
         t0 = parse_ts(c["ts"])
@@ -276,36 +321,148 @@ def score(conn, runs: list[dict], steps: dict[str, list[dict]], commands: dict[i
         opp = detail.get("opportunity") if c["source"] == "parkho_fix" else None
         ctx = opportunities.match_context(opp["signal"], opp["subject"], opp.get("repo"), opp.get("run_keys") or [],
                                           by_key, steps, commands, errors) if opp else None
-        broad = ctx is None
-        if broad:
+        match, method, signal, own = None, BROAD, None, set()
+        if ctx is not None:
+            match, method, signal, own = opportunities.MATCHERS[opp["signal"]], MATCHED, opp["signal"], \
+                set(opp.get("run_keys") or [])
+        elif c["source"] != "parkho_fix":
+            guess = inferred.infer(c, ordered, steps, t0)
+            if c["source"] == "you":
+                if open_opps is None:
+                    open_opps = _open_opportunities(conn, by_key, steps, commands, errors)
+                hit = inferred.opportunity_for(c, guess, open_opps, FIX_KINDS)
+                if hit:
+                    ctx, match, method, signal = hit["_ctx"], opportunities.MATCHERS[hit["signal"]], MATCHED, hit["signal"]
+                    own = set(json.loads(hit["run_keys"] or "[]"))
+            if match is None and guess is not None:
+                ctx, match, method = guess, inferred.matches, INFERRED
+        if method == BROAD:
             key = (c["scope"], c["ts"], c["kind"] == "model")
             if key not in cache:
                 scoped = [r for r in ordered if _in_scope(r, c["scope"])]
                 after = [r for r in scoped if r["_t"] >= t0 or _started_with(r, c, t0)]
                 before = [r for r in scoped if r["_t"] < t0 and not _started_with(r, c, t0)]
                 cache[key] = _score_runs(before, after, GENERAL, (), "|".join(map(str, key)),
-                                         c["kind"] != "model", None, steps, recent)
-            result = cache[key]
+                                         c["kind"] != "model", None, steps, recent, [], now, t0)
+            result = dict(cache[key], method=BROAD)
         else:
-            match = opportunities.MATCHERS[opp["signal"]]
-            own = set(opp.get("run_keys") or [])
-            hits = [r for r in ordered if match(r, steps.get(r["run_key"], []), ctx)
-                    or (r["run_key"] in own and r["_t"] < t0) or _used_fix(r, c)]
+            hit_keys = set()
+            for r in ordered:
+                if not _in_scope(r, c["scope"]):  # a repository's CLAUDE.md line or setting acts only there
+                    continue
+                if match(r, steps.get(r["run_key"], []), ctx) or (r["run_key"] in own and r["_t"] < t0) \
+                        or _used_fix(r, c):
+                    hit_keys.add(r["run_key"])
+            hits = [r for r in ordered if r["run_key"] in hit_keys]
             before = [r for r in hits if r["_t"] < t0]
             after = [r for r in hits if r["_t"] >= t0]
-            prim = primaries(opp["signal"])
+            others = [r for r in ordered if r["run_key"] not in hit_keys and _in_scope(r, c["scope"])]
+            # inferred: nothing says which measure the change is for, so every measure is a primary, as for broad
+            prim = primaries(signal) if signal else GENERAL
             result = _score_runs(before, after, prim, tuple(g for g in GUARDS if g not in prim), c["id"],
-                                 c["kind"] != "model", ctx, steps, recent)
-            found.append((c, result))
+                                 c["kind"] != "model", ctx, steps, recent, others, now, t0)
+            result["method"] = method
+            dropped = _matching_dropped(before, after, others, t0, now)
+            if dropped:
+                result.update(verdict=MATCHING_CHANGED, decided_by=None, note=_join(result["note"], dropped))
+            if c["source"] == "parkho_fix":
+                found.append((c, result))
+        scored.append((c, result))
+    _overlaps(scored)
+    for c, result in scored:
+        predicted = _predicted(conn, c["opportunity_key"]) if c["opportunity_key"] else None
         for m, row in result["rows"].items():
             conn.execute("INSERT INTO change_score (change_id, measure, role, n_before, n_after, before, after, low, high, "
-                         "verdict, broad, model, note, recent_after, computed_ts) VALUES "
-                         "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         "verdict, broad, model, note, recent_after, computed_ts, method, control_before, control_after, "
+                         "effect, cs_low, cs_high, runs_left, days_left, predicted, actual) VALUES "
+                         "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                          (c["id"], m, row["role"], result["n_before"], result["n_after"], row["before"], row["after"],
-                          row["low"], row["high"], result["verdict"], int(broad), result["model"], result["note"],
-                          len(result["recent_keys"]), stamp))
+                          row["low"], row["high"], result["verdict"], int(result["method"] == BROAD), result["model"],
+                          result["note"], len(result["recent_keys"]), stamp, result["method"], row["control_before"],
+                          row["control_after"], row["effect"], row["cs_low"], row["cs_high"], result["runs_left"],
+                          result["days_left"], predicted if m == "step_ins" else None,
+                          result["actual"] if m == "step_ins" else None))
     conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('receipt', ?)", (json.dumps(_saved(found, ordered, conn, recent)),))
     return _proposals(found, changes, by_key)
+
+
+def _join(*notes) -> str | None:
+    return "; ".join(n for n in notes if n) or None
+
+
+DROP_WINDOW = timedelta(days=28)  # matched runs per week before the change are counted over the 4 weeks before it
+DROP_AFTER = timedelta(days=7)    # and after it once a week has passed
+
+
+def _matching_dropped(before: list[dict], after: list[dict], others: list[dict], t0, now) -> str | None:
+    """Matched runs fell by more than half after the change, relative to your other runs in the same weeks: the fix
+    likely changed the very calls the matcher looks for, so a verdict would compare different work."""
+    if now is None or now - t0 < DROP_AFTER:
+        return None
+    nb = sum(1 for r in before if r["_t"] >= t0 - DROP_WINDOW)
+    ob = sum(1 for r in others if t0 - DROP_WINDOW <= r["_t"] < t0)
+    na, oa = len(after), sum(1 for r in others if r["_t"] >= t0)
+    if nb < MIN_RUNS or not na + oa:
+        return None
+    days_b = max(1.0, min(DROP_WINDOW, t0 - min(r["_t"] for r in before)).total_seconds() / 86400)
+    days_a = max(1.0, (now - t0).total_seconds() / 86400)
+    rate_b, rate_a = nb / days_b * 7, na / days_a * 7
+    share_b, share_a = nb / (nb + ob), na / (na + oa)
+    if rate_a < rate_b / 2 and share_a < share_b / 2:
+        return (f"matching changed: {rate_b:.1f} matched runs a week before, {rate_a:.1f} after; the change may have "
+                "changed the very calls Parkho looks for, so no verdict")
+    return None
+
+
+def _overlaps(scored: list[tuple[dict, dict]]) -> None:
+    """Changes (not broad) whose runs after are mostly the same runs share one verdict: the earliest one's numbers,
+    named together in each one's note."""
+    items = [(c, r) for c, r in scored if r["method"] != BROAD and r["after_keys"]]
+    parent = list(range(len(items)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    sets = [set(r["after_keys"]) for _, r in items]
+    for i in range(len(items)):
+        for j in range(i + 1, len(items)):
+            if len(sets[i] & sets[j]) * 2 >= min(len(sets[i]), len(sets[j])):
+                parent[root(j)] = root(i)
+    groups: dict[int, list[int]] = defaultdict(list)
+    for i in range(len(items)):
+        groups[root(i)].append(i)
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        first = min(members, key=lambda i: (items[i][0]["ts"], items[i][0]["id"]))
+        names = [what(items[i][0]) + f" ({items[i][0]['id'][:8]})" for i in members]
+        shared = items[first][1]
+        for i in members:
+            c, r = items[i]
+            together = "measured together with " + ", ".join(n for k, n in zip(members, names) if k != i) + \
+                ": their runs overlap, so they share one verdict"
+            keep = {k: r[k] for k in ("method", "recent_keys", "after_keys")}
+            r.update({k: v for k, v in shared.items() if k not in keep})
+            r["note"] = _join(shared["note"] if i != first else r["note"], together)
+            r["together"] = [items[k][0]["id"] for k in members]
+
+
+def _predicted(conn, opportunity_key: str) -> float | None:
+    """The step-ins a month #15's forecast predicted the fix would spare (fix_forecast.step_ins_mid, net gain a month):
+    as it stood when the fix was applied (kept in decision.opportunity), else the latest forecast; else None."""
+    try:
+        d = conn.execute("SELECT opportunity FROM decision WHERE opportunity_key = ? AND decision = 'applied'",
+                         (opportunity_key,)).fetchone()
+        kept = json.loads(d[0]).get("forecast_step_ins_month") if d and d[0] else None
+        if kept is not None:
+            return float(kept)
+        row = conn.execute("SELECT step_ins_mid FROM fix_forecast WHERE opportunity_key = ?",
+                           (opportunity_key,)).fetchone()
+        return float(row[0]) if row and row[0] is not None else None
+    except Exception:  # noqa: BLE001 (an older store: no prediction shown)
+        return None
 
 
 def _started_with(run: dict, change: dict, t0) -> bool:
@@ -319,38 +476,79 @@ def _used_fix(run: dict, change: dict) -> bool:
                                                        or change["name"] in json.loads(run["skills"] or "[]"))
 
 
-def _score_runs(before, after, prim, guards, seed_key, one_model, ctx, steps, recent) -> dict:
+def _score_runs(before, after, prim, guards, seed_key, one_model, ctx, steps, recent, others, now, t0) -> dict:
+    """One change's numbers and verdict (sequential.judge): matched runs before and after, against other runs in
+    the same scope, weeks and model."""
     model, note = None, None
     if one_model:
         before, after, model, note = _one_model(before, after)
-    priced = bool(before or after) and all(units.run_cost(r) is not None for r in before + after)
+        if model is not None or note:
+            others = [r for r in others if r["_model"] == model]
+    cb = [r for r in others if before and before[0]["_t"] <= r["_t"] < t0]
+    ca = [r for r in others if after and t0 <= r["_t"] <= after[-1]["_t"]]
+    priced = bool(before or after) and all(units.run_cost(r) is not None for r in before + after + cb + ca)
     if priced:
         guards = tuple("dollars" if g == "cost" else g for g in guards)
         prim = tuple(prim) + (("dollars",) if "cost" in prim else ())  # broad: every measure is a primary
     measures = list(dict.fromkeys(tuple(prim) + tuple(guards) + GENERAL + (("dollars",) if priced else ())))
-    results, rows = {}, {}
+    data = {}
     for m in measures:
-        vb = [v for r in before if (v := run_value(m, r, steps.get(r["run_key"], []), ctx)) is not None]
-        va = [v for r in after if (v := run_value(m, r, steps.get(r["run_key"], []), ctx)) is not None]
-        enough = len(before) >= MIN_RUNS and len(after) >= MIN_RUNS
-        b, a, low, high = compare(vb, va, MEASURES[m][1], _seed(f"{seed_key}\0{m}")) if enough else \
-            (median(vb) if vb and MEASURES[m][1] == "median" else (sum(vb) / len(vb) if vb else None),
-             median(va) if va and MEASURES[m][1] == "median" else (sum(va) / len(va) if va else None), None, None)
-        results[m] = (b, a, low, high)
+        data[m] = tuple([(v, r["_x"][0], r["_x"][1]) for r in g
+                         if (v := run_value(m, r, steps.get(r["run_key"], []), ctx)) is not None]
+                        for g in (before, after, cb, ca))
+    better = {m: MEASURES[m][2] for m in measures}
+    shares = {m for m in measures if MEASURES[m][1] == "share"}
+    v, decided, results, alpha = sq.judge(data, better, shares, tuple(prim), tuple(guards),
+                                          min_runs=MIN_RUNS, no_effect_runs=NO_EFFECT_RUNS,
+                                          n_before=len(before), n_after=len(after))
+    enough = len(before) >= MIN_RUNS and len(after) >= MIN_RUNS
+    rows = {}
+    for m in measures:
+        res = results[m]
+        vb, va = [x[0] for x in data[m][0]], [x[0] for x in data[m][1]]
+        low = high = None
+        if enough:  # the fixed 90% interval of before and after alone, kept for reference (not for the verdict)
+            _, _, low, high = compare(vb, va, MEASURES[m][1], _seed(f"{seed_key}\0{m}"))
         places = 6 if m == "dollars" else 4  # a run costs fractions of a cent
+        rnd = lambda x: None if x is None else round(x, places)  # noqa: E731
+        decides = enough and res["low"] is not None
         rows[m] = {"role": "primary" if m in prim else "guard" if m in guards else "measure",
-                   "before": None if b is None else round(b, places), "after": None if a is None else round(a, places),
-                   "low": low, "high": high}
-    v, decided = verdict(len(before), len(after), results, tuple(prim), tuple(guards))
+                   "before": rnd(res["before"]), "after": rnd(res["after"]), "low": low, "high": high,
+                   "control_before": rnd(res["control_before"]), "control_after": rnd(res["control_after"]),
+                   "effect": rnd(res["effect"]), "cs_low": rnd(res["low"]) if decides else None,
+                   "cs_high": rnd(res["high"]) if decides else None}
+    left = None
+    if v == sq.MEASURING:
+        found_left = [n for m in prim if (n := sq.runs_left(results[m], alpha, MIN_RUNS, NO_EFFECT_RUNS)) is not None]
+        left = max(min(found_left), MIN_RUNS - len(after), 1) if found_left else None
+    pace = _pace(before, after, t0, now)
+    step = results.get("step_ins") or {}
+    actual = None if step.get("effect") is None or pace is None else round(-step["effect"] * pace * 30, 2)
+    if cb or ca:
+        note = _join(note, None if results[prim[0]]["controlled"] else
+                     f"too few other runs to compare against ({len(cb)} before, {len(ca)} after)")
     return {"rows": rows, "verdict": v, "decided_by": decided, "n_before": len(before), "n_after": len(after),
             "model": model, "note": note, "after_keys": [r["run_key"] for r in after],
-            "recent_keys": [r["run_key"] for r in after if recent and r["_t"] >= recent]}
+            "recent_keys": [r["run_key"] for r in after if recent and r["_t"] >= recent],
+            "runs_left": left, "days_left": None if left is None or not pace else round(left / pace, 1),
+            "actual": actual}
+
+
+def _pace(before: list[dict], after: list[dict], t0, now) -> float | None:
+    """Matched runs a day: since the change when it has 2+ runs after, else over the 4 weeks before it."""
+    if now and len(after) >= 2:
+        return len(after) / max(1.0, (now - t0).total_seconds() / 86400)
+    recent = [r for r in before if r["_t"] >= t0 - DROP_WINDOW]
+    if len(recent) >= 2:
+        return len(recent) / max(1.0, (t0 - recent[0]["_t"]).total_seconds() / 86400)
+    return None
 
 
 def _gain(row: dict | None, runs: int) -> float | None:
-    if not row or row["before"] is None or row["after"] is None:
+    """What a fix spared over `runs` runs: minus its effect (after other runs and the adjustment) per run."""
+    if not row or row.get("effect") is None:
         return None
-    return (row["before"] - row["after"]) * runs
+    return -row["effect"] * runs
 
 
 def fix_tokens(conn, change: dict) -> int:
@@ -432,8 +630,100 @@ def numbers(measure: str, row: dict, n_before: int, n_after: int) -> str:
     f = lambda x: "-" if x is None else num(round(x * scale, 2)) + unit  # noqa: E731
     if measure == "dollars":
         f = lambda x: "-" if x is None else units.fmt_dollars(x).removesuffix(" at API prices")  # noqa: E731
-    interval = f"; 90% interval {f(row['low'])} to {f(row['high'])}" if row["low"] is not None else ""
-    return f"{MEASURES[measure][0]} {f(row['before'])} before, {f(row['after'])} after ({n_before} before, {n_after} after{interval})"
+    others = f"; other runs {f(row['control_before'])} → {f(row['control_after'])}" \
+        if row.get("control_before") is not None else ""
+    effect = f"; effect {f(row['effect'])}, range {f(row['cs_low'])} to {f(row['cs_high'])}" \
+        if row.get("cs_low") is not None else ""
+    return (f"{MEASURES[measure][0]} {f(row['before'])} before, {f(row['after'])} after ({n_before} before, "
+            f"{n_after} after{others}{effect})")
+
+
+# ---------------------------------------------------------------- "Your changes", in your words
+
+
+def show_order(rows: dict[str, dict], n: int) -> tuple:
+    """Where a change goes in Your changes: Hurts, Helps (most step-ins spared first, then cost, then time), Measuring,
+    No effect, Matching changed, then broad ones (numbers only), then those not scored yet; newest first within."""
+    if not rows:
+        return (7, 0, n)
+    any_row = next(iter(rows.values()))
+    if any_row["broad"]:
+        return (6, 0, n)
+    rank = CHANGE_VERDICTS.index(any_row["verdict"]) if any_row["verdict"] in CHANGE_VERDICTS else 5
+    benefit = (0.0, 0.0, 0.0)
+    if any_row["verdict"] == HELPS:
+        benefit = tuple(-((rows.get(m) or {}).get("effect") or 0) * max(1, any_row["recent_after"])
+                        for m in ("step_ins", "dollars" if "dollars" in rows else "cost", "time"))
+    return (rank, tuple(-b for b in benefit), n)
+
+
+def per_run(rows: dict[str, dict], cost_unit: str) -> str | None:
+    """The effect per run in the three units: "per run: 1.5 fewer step-ins · $0.02 less at API prices · 1 min less of
+    Claude's time". None when there is no effect to show."""
+    def eff(m):
+        return (rows.get(m) or {}).get("effect")
+    parts = []
+    s = eff("step_ins")
+    if s:
+        parts.append(f"{units.fmt_step_ins(abs(s))} {'fewer' if s < 0 else 'more'}")
+    d, t = eff("dollars"), eff("cost")
+    if d and cost_unit != "tokens":
+        parts.append(f"{units.fmt_dollars(abs(d)).removesuffix(' at API prices')} {'less' if d < 0 else 'more'} "
+                     "at API prices")
+    elif t:
+        parts.append(f"{units.fmt_tokens(abs(t))} {'fewer' if t < 0 else 'more'}")
+    sec = eff("time")
+    if sec and abs(sec) >= 1:
+        parts.append(units.fmt_time(abs(sec)).replace(" of Claude's time", f" {'less' if sec < 0 else 'more'} of "
+                                                                          "Claude's time"))
+    return "per run: " + " · ".join(parts) if parts else None
+
+
+def entry_lines(rows: dict[str, dict], scope: str, cost_unit: str = "dollars") -> list[str]:
+    """A change's lines under its heading in Your changes. Broad results show numbers only, never a verdict word."""
+    any_row = next(iter(rows.values()))
+    nb, na, verdict = any_row["n_before"], any_row["n_after"], any_row["verdict"]
+    out = []
+    if any_row["broad"]:
+        where = scope if scope != "global" else "every repository"
+        out.append(f"measured on every run in {where} ({nb} before, {na} after): numbers only, no verdict, since "
+                   "most of those runs have nothing to do with the change")
+    else:
+        how = "runs like the change" if any_row["method"] == INFERRED else "runs like the fix's"
+        head = f"{verdict} ({nb} before, {na} after, on {how})"
+        if verdict == MEASURING and any_row["runs_left"] is not None:
+            n = any_row["runs_left"]
+            days = any_row["days_left"]
+            head += f" · about {n} more run{'' if n == 1 else 's'}" + \
+                (f", around {max(1, round(days))} day{'' if round(days) <= 1 else 's'}" if days is not None else "")
+        elif verdict == MEASURING:
+            head += " · no verdict in sight at this spread"
+        out.append(head)
+        if verdict in (HELPS, HURTS):
+            line = per_run(rows, cost_unit)
+            if line:
+                out.append(line)
+        step = rows.get("step_ins") or {}
+        if step.get("predicted") is not None and step.get("actual") is not None:
+            out.append(f"predicted {num(round(step['predicted']))} fewer step-ins a month, so far {num(round(step['actual']))}")
+    if any_row["note"]:
+        out.append(f"note: {any_row['note']}")
+    for m, r in sorted(rows.items(), key=lambda kv: (kv[1]["role"] != "primary", kv[1]["role"] != "guard")):
+        if r["role"] in ("primary", "guard") and r["before"] is not None:
+            label = "guard" if r["role"] == "guard" else "measure"
+            out.append(f"{label:<8} {numbers(m, r, nb, na)}")
+    return out
+
+
+def track_record(conn) -> str | None:
+    """"Parkho's forecasts: within 20% for 4 of 5 fixes", over fixes with a forecast and a verdict."""
+    rows = conn.execute("SELECT predicted, actual FROM change_score WHERE measure = 'step_ins' AND predicted IS NOT NULL "
+                        "AND actual IS NOT NULL AND verdict IN (?, ?, ?) AND broad = 0",
+                        (HELPS, HURTS, NO_EFFECT)).fetchall()
+    if not rows:
+        return None
+    close = sum(1 for p, a in rows if abs(a - p) <= 0.2 * abs(p) if p) + sum(1 for p, a in rows if not p and not a)
+    return f"Parkho's forecasts: within 20% for {close} of {len(rows)} fix{'' if len(rows) == 1 else 'es'}"
 
 
 def _proposals(found: list[tuple[dict, dict]], changes: list[dict], by_key: dict) -> list[dict]:

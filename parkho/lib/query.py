@@ -226,13 +226,22 @@ def _changes_scored(conn, a) -> None:
     if not groups:
         print("no setup changes" + (" match" if a.change else " recorded yet: Parkho records them from the first digest on"))
         return
-    print("Your changes, each scored on your runs before and after it (newest first)")
-    for i, (_, cs) in enumerate(groups.items()):
+    entries = []
+    for n, cs in enumerate(groups.values()):
+        rows = {r["measure"]: dict(r) for r in conn.execute("SELECT * FROM change_score WHERE change_id = ?",
+                                                             (cs[0]["id"],))}
+        entries.append((scorecard.show_order(rows, n), cs, rows))
+    entries.sort(key=lambda e: e[0])
+    print("Your changes, each scored on runs like it before and after it: Hurts, then Helps (biggest benefit first), "
+          "then Measuring, then No effect; changes measured on every run show numbers only")
+    record = scorecard.track_record(conn)
+    if record and not a.change:
+        print(record)
+    for i, (_, cs, rows) in enumerate(entries):
         if i >= a.limit:
-            print(f"… {len(groups) - a.limit} older changes (scorecard with limit, or change <id>)")
+            print(f"… {len(entries) - a.limit} more changes (scorecard with limit, or change <id>)")
             break
         c = cs[0]
-        rows = {r["measure"]: dict(r) for r in conn.execute("SELECT * FROM change_score WHERE change_id = ?", (c["id"],))}
         detail = json.loads(c["detail"] or "{}")
         name = f"\"{detail['text']}\"" if detail.get("text") else c["name"]
         if c["kind"] in ("model", "claude_code_version") and detail.get("before"):
@@ -256,18 +265,9 @@ def _changes_scored(conn, a) -> None:
         if not rows:
             print("    not scored yet (scored at the next refresh)")
             continue
-        any_row = next(iter(rows.values()))
-        nb, na = any_row["n_before"], any_row["n_after"]
-        verdict = any_row["verdict"]
-        broad = " · broad: every run in " + (c["scope"] if c["scope"] != "global" else "every repository") + \
-            ", not only runs like the fix's" if any_row["broad"] else ""
-        print(f"    {verdict} ({nb} before, {na} after){broad}")
-        if any_row["note"]:
-            print(f"    note: {any_row['note']}")
-        for m, r in sorted(rows.items(), key=lambda kv: (kv[1]["role"] != "primary", kv[1]["role"] != "guard")):
-            if r["role"] in ("primary", "guard") and (verdict != scorecard.NOT_ENOUGH or r["before"] is not None):
-                label = "guard" if r["role"] == "guard" else "measure"
-                print(f"    {label:<8} {scorecard.numbers(m, r, nb, na)}")
+        import units
+        for line in scorecard.entry_lines(rows, c["scope"], units.cost_unit(conn)):
+            print(f"    {line}")
 
 
 # ---------------------------------------------------------------- L5 and L6

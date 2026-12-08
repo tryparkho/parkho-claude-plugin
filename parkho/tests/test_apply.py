@@ -42,6 +42,11 @@ class ApplyTest(LabTestCase):
         self.assertEqual((dec["opportunity_key"], dec["decision"], dec["fix_type"], dec["target"]),
                          (self.key, "applied", "claude_md", str(self.claude_md)))
         self.assertEqual(json.loads(dec["opportunity"])["signal"], "same_commands")
+        # the forecast at the time of applying, which the scorecard sets beside what happened (#17)
+        mid = self.rows("SELECT step_ins_mid FROM fix_forecast WHERE opportunity_key = ?", self.key)[0]["step_ins_mid"]
+        self.assertEqual(json.loads(dec["opportunity"])["forecast_step_ins_month"], mid)
+        import scorecard
+        self.assertEqual(scorecard._predicted(self.conn(), self.key), mid)
         self.assertIn("already applied", self.apply("apply"))
         self.assertIn("restored", self.apply("undo"))
         self.assertEqual(self.claude_md.read_text(), before)

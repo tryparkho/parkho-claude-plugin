@@ -206,10 +206,23 @@ def patch(current: str | None, diff: str) -> str:
 # ---------------------------------------------------------------- decisions (shared with the MCP `decide`)
 
 
-def snapshot(row) -> str:
-    """What the scorecard needs to find runs like these after the fix, when the row itself is long gone."""
-    return json.dumps({"signal": row["signal"], "subject": row["subject"], "repo": row["repo"],
-                       "run_keys": json.loads(row["run_keys"]) if isinstance(row["run_keys"], str) else row["run_keys"]})
+def snapshot(row, predicted: float | None = None) -> str:
+    """What the scorecard needs to find runs like these after the fix, when the row itself is long gone, and the
+    step-ins a month the forecast said it would spare (scorecard compares it with what happened, #17)."""
+    out = {"signal": row["signal"], "subject": row["subject"], "repo": row["repo"],
+           "run_keys": json.loads(row["run_keys"]) if isinstance(row["run_keys"], str) else row["run_keys"]}
+    if predicted is not None:
+        out["forecast_step_ins_month"] = predicted
+    return json.dumps(out)
+
+
+def forecast_step_ins(conn, key: str) -> float | None:
+    """The forecast's middle step-ins gain a month for an opportunity, when there is one (forecast.py)."""
+    try:
+        row = conn.execute("SELECT step_ins_mid FROM fix_forecast WHERE opportunity_key = ?", (key,)).fetchone()
+    except Exception:  # noqa: BLE001 (an older store)
+        return None
+    return float(row[0]) if row and row[0] is not None else None
 
 
 def record_decision(conn, key: str, decision: str, fix_type: str | None, target: str | None, note: str | None,
@@ -219,7 +232,8 @@ def record_decision(conn, key: str, decision: str, fix_type: str | None, target:
     conn.execute("INSERT OR REPLACE INTO decision (opportunity_key, decision, fix_type, target, note, ts, opportunity) "
                  "VALUES (?, ?, ?, ?, ?, ?, ?)",
                  (key, decision, fix_type or (opportunity or {}).get("fix_type"), target, note, now(),
-                  snapshot(opportunity) if decision == "applied" and opportunity else None))
+                  snapshot(opportunity, forecast_step_ins(conn, key))
+                  if decision == "applied" and opportunity else None))
 
 
 # ---------------------------------------------------------------- apply and undo

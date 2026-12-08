@@ -1,5 +1,5 @@
 {
-  "description": "Keeps the Parkho store current: the first session after install builds it from your history, later sessions add what is new, in the background. Until you first run /parkho:check-opportunities, each session also shows one line naming it, at its start or first message; after that, messages cost one file check. When a new session starts (not on resume, clear or compaction), shows at most one fix offer: a qualifying opportunity, what it costs you and what its fix would gain, with /parkho:apply (a fix drafted in the background) or /parkho:apply-fix to draft it; the same one at most once in 7 days. When Claude finishes a turn whose work is a qualifying opportunity, shows one line offering /parkho:apply-fix, then adds the session's new lines to the store in the background. Those two offers together: at most one a day. With a weekly limit of test sessions set (/parkho:settings), a digest may draft one fix in the background with claude -p (no tools, a budget cap), using one session of that limit; drafting writes no file. When a shell command fails with an error you hit before in this repository, gives Claude what fixed it in your past runs (read-only, once per session per error). At every session start (also after resume, clear, compaction and fork), gives Claude up to 5 lines on where the work on the current branch stands, from your runs on it in the past 7 days (read-only; none once its commits are merged). 1 in 10 past fixes and session notes is held back at random and only recorded, to measure them (/parkho:settings holdout off stops that). /parkho:settings proactive_help off stops the offers, the past fixes and the session notes.",
+  "description": "Keeps the Parkho store current: the first session after install builds it from your history, later sessions add what is new, in the background. Until you first run /parkho:check-opportunities, each session also shows one line naming it, at its start or first message; after that, messages cost one file check. When a new session starts (not on resume, clear or compaction), shows at most one fix offer: a qualifying opportunity, what it costs you and what its fix would gain, with /parkho:apply (a fix drafted in the background) or /parkho:apply-fix to draft it; the same one at most once in 7 days. When Claude finishes a turn whose work is a qualifying opportunity, shows one line offering /parkho:apply-fix, then adds the session's new lines to the store in the background. Those two offers together: at most one a day. With a weekly limit of test sessions set (/parkho:settings), a digest may draft one fix in the background with claude -p (no tools, a budget cap), using one session of that limit; drafting writes no file. When a change to your setup first gets a verdict (Helps, Hurts or No effect), says so in one line at the next session start, once per change and at most one a day. When a shell command fails with an error you hit before in this repository, gives Claude what fixed it in your past runs (read-only, once per session per error). At every session start (also after resume, clear, compaction and fork), gives Claude up to 5 lines on where the work on the current branch stands, from your runs on it in the past 7 days (read-only; none once its commits are merged). 1 in 10 past fixes and session notes is held back at random and only recorded, to measure them (/parkho:settings holdout off stops that). /parkho:settings proactive_help off stops all of these lines and notes.",
   "hooks": {
     "PostToolUseFailure": [
       {
@@ -46,7 +46,6 @@
         ]
       },
       {
-        "matcher": "startup",
         "hooks": [
           {
             "type": "command",
@@ -54,7 +53,7 @@
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/hooks/offer.py"
             ],
-            "timeout": 2
+            "timeout": 3
           }
         ]
       }

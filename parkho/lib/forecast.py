@@ -224,6 +224,8 @@ def build(conn, stamp: str, keys: list[str] | None = None) -> int:
     opps = conn.execute(f"SELECT * FROM opportunity WHERE {where}", tuple(keys or ())).fetchall()
     if keys:
         conn.execute(f"DELETE FROM fix_forecast WHERE opportunity_key IN ({','.join('?' * len(keys))})", tuple(keys))
+    else:
+        conn.execute("DELETE FROM fix_forecast")  # rebuilt in full: a row that no longer qualifies goes
     if not opps:
         return 0
     runs = [dict(r) for r in conn.execute(f"SELECT {', '.join(RUN_COLUMNS)} FROM run WHERE investigation = 0")]

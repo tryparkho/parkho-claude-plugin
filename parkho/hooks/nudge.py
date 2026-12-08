@@ -8,10 +8,11 @@ Claude Code calls it on Stop (Claude finished a turn). It prints at most one lin
 
 when a qualifying opportunity has a run from this session, you have made no decision on it, it was never offered at
 the end of a task before nor in the last 7 days at a session start, and no offer was shown today (this line and the
-session-start offer, hooks/offer.py, share one a day: offers.py). Session start belongs to hooks/offer.py; this hook
-says nothing there. It never uses Stop's `decision: "block"` or `additionalContext`: both make Claude carry on working.
+session-start offer, hooks/offer.py, share one a day: offers.py). The fix offer at session start belongs to
+hooks/offer.py, and so does the verdict line (#17); this hook says nothing there. It never uses Stop's
+`decision: "block"` or `additionalContext`: both make Claude carry on working.
 
-It then starts a digest of this session only (lib/ingest.py --session), detached, so the next Stop sees this turn's
+At Stop it then starts a digest of this session only (lib/ingest.py --session), detached, so the next Stop sees this turn's
 work. The check before it reads the store only (a read-only connection, a short timeout) and records a line shown by
 appending to pending/nudge.jsonl in the data folder (lib/hook_io.py, under the file's lock); the next digest moves it
 into the `nudge` table (lib/nudges.py). A line that could not be recorded is not shown. Off when the `proactive_help`
@@ -64,7 +65,7 @@ def sessions_to_check(conn, hook: dict) -> list[str]:
 
 def check(hook: dict, data: Path, record: bool = True) -> str | None:
     """The line to show for this hook call, or None. With record, notes the line in pending/nudge.jsonl."""
-    conn = hook_io.open_store(data, min_schema=17)  # the first store with the session-start offers (offer table)
+    conn = hook_io.open_store(data, min_schema=18)  # the first store with the session-start offers (offer table)
     if conn is None:
         return None
     try:

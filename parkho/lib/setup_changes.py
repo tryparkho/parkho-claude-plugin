@@ -224,8 +224,9 @@ def _locks(conn) -> list[dict]:
 
 
 def settings_items(root: str) -> tuple[dict[str, str], dict[str, str]]:
-    """({"<file>\\t<event>\\t<hash>": ""} for each hook, {"<file>\\t<list>\\t<rule>": ""} for each permission rule)
-    in one place's settings files. A hook is kept as a hash of its matcher and definition, never its command."""
+    """({"<file>\\t<event>\\t<hash>": its matcher} for each hook, {"<file>\\t<list>\\t<rule>": ""} for each permission
+    rule) in one place's settings files. A hook is kept as a hash of its matcher and definition, never its command;
+    the matcher (which tools it runs on) is kept so the scorecard can measure it on those runs."""
     hooks, rules = {}, {}
     for f in claude_setup.settings_files(None if root == GLOBAL else Path(root)):
         data = claude_setup.read_json(f)
@@ -234,7 +235,8 @@ def settings_items(root: str) -> tuple[dict[str, str], dict[str, str]]:
                 if not isinstance(g, dict):
                     continue
                 for hook in g.get("hooks") or []:
-                    hooks[f"{f}\t{event}\t{h(json.dumps([g.get('matcher'), hook], sort_keys=True))}"] = ""
+                    key = f"{f}\t{event}\t{h(json.dumps([g.get('matcher'), hook], sort_keys=True))}"
+                    hooks[key] = redact(str(g.get("matcher") or ""))[:LINE_CHARS]
         perms = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
         for kind in ("allow", "deny", "ask"):
             for rule in perms.get(kind) or [] if isinstance(perms.get(kind), list) else []:
@@ -246,11 +248,14 @@ def _settings(conn, root: str, stamp: str) -> list[dict]:
     hooks, rules = settings_items(root)
     out = []
     for kind, now in (("hook", hooks), ("permission", rules)):
+        before = _state(conn, kind, root) or {}
         added, removed, _ = _diff(conn, kind, root, now)
         for action, keys in (("added", added), ("removed", removed)):
             for k in keys:
                 path, a, b = k.split("\t", 2)
                 detail = {"file": path, "before" if action == "removed" else "after": b if kind == "hook" else h(k)}
+                if kind == "hook":
+                    detail["matcher"] = (now if action == "added" else before).get(k) or ""
                 out.append(change(stamp, kind, f"{a} {b}", action, scope_of(root), detail))
     return out
 
