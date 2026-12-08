@@ -40,3 +40,7 @@ Running and reading:
 Hooks: set `PSL_HOOK_NO_SPAWN=1` so `hooks/nudge.py` does not start its background digest (test_nudge.py does, except where it tests that digest). Run them with `subprocess.run([sys.executable, "parkho/hooks/<hook>.py"], input=json.dumps(payload), env=dict(os.environ), capture_output=True, timeout=5)` inside a test, so they see the temp store.
 
 Replays: no test starts a real `claude -p`. Set `PSL_REPLAY_NO_SPAWN=1` so `replay.start` records the test without starting its background job, then call `replay.run_job(data, ids, runner=fake, rng=random.Random(seed))`; the fake runner takes `(args, cwd, timeout, stop=None)` and returns `(stream-json events, how it ended)` (see `test_replay_paired.py`).
+
+## Live checks (not run in CI)
+
+`tests/live/` holds scripts that start real `claude -p` runs and spend a few cents; `unittest discover` skips them (they are not named `test_*.py`). `python3 parkho/tests/live/live_sandbox_budget.py` repeats issue #13 checks 2 and 3: the sandbox settings background runs use (no writes outside the worktree, no network, writes inside work, plus a control run with the sandbox off) and how `--max-budget-usd` and `--max-turns` stop a run (exit 1; json `subtype` `error_max_budget_usd` / `error_max_turns`). Runs use `--safe-mode --no-session-persistence`, so no plugin hook or transcript touches your store.
