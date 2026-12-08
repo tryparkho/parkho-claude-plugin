@@ -287,6 +287,18 @@ class WhenJobsRunTest(QueueTestCase):
         conn.execute("DELETE FROM job WHERE id = 'j3'")
         self.assertEqual(lab.next_job(conn)["id"], "j2")
 
+    def test_at_the_same_priority_jobs_run_in_the_order_they_were_queued(self):
+        self.store()
+        conn = self.conn()
+        for jid in ("jz", "ja", "jm"):  # ids are random: never the order
+            conn.execute("INSERT INTO job (id, kind, opportunity_key, started, sessions, status) "
+                         "VALUES (?, 'draft', 'k-' || ?, '2026-12-08T00:00:00+00:00', 1, 'queued')", (jid, jid))
+        order = []
+        while (j := lab.next_job(conn)) is not None:
+            order.append(j["id"])
+            conn.execute("DELETE FROM job WHERE id = ?", (j["id"],))
+        self.assertEqual(order, ["jz", "ja", "jm"])
+
     def test_the_worker_runs_at_low_priority(self):
         cmd = lab.worker_command(self.data)
         if sys.platform == "darwin" and Path("/usr/sbin/taskpolicy").exists():

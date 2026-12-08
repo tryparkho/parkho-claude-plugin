@@ -89,6 +89,7 @@ class RunTest(AblateTestCase):
         self.assertGreaterEqual(len(after), 3)
         before = (git(self.repo_path, "status", "--porcelain"), (self.repo_path / "CLAUDE.md").read_text())
         used, calls = replay.used_this_week(self.conn()), len(self.calls())
+        before_jobs = {j["id"] for j in self.rows("SELECT id FROM job")}
         self.work()
         [t] = self.ablations()
         self.assertEqual(t["result"], "helps")
@@ -99,9 +100,12 @@ class RunTest(AblateTestCase):
             self.assertIn("noise", c)
         [job] = self.rows("SELECT * FROM job WHERE kind = 'ablate'")
         self.assertEqual((job["status"], job["sessions"], job["opportunity_key"]), ("done", t["sessions"], key))
-        self.assertEqual(replay.used_this_week(self.conn()), used + job["sessions"])  # one counter, counted once
-        arms = self.calls()[calls:]
-        self.assertEqual(len(arms), job["sessions"])
+        # the worker may also run other jobs it found (a draft of another row): each session counts once, on one counter
+        ran = [j for j in self.rows("SELECT * FROM job") if j["id"] not in before_jobs]
+        self.assertEqual(replay.used_this_week(self.conn()), used + sum(j["sessions"] for j in ran))
+        self.assertEqual(len(self.calls()) - calls, sum(j["sessions"] for j in ran))
+        arms = [c for c in self.calls()[calls:] if "--json-schema" not in c["argv"]]  # replays, not drafts
+        self.assertEqual(len(arms), sum(j["sessions"] for j in ran if j["kind"] != "draft"))
         for c in arms:
             argv = c["argv"]
             sandbox = json.loads(argv[argv.index("--settings") + 1])["sandbox"]

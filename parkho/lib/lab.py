@@ -277,13 +277,15 @@ RUNNERS = ("draft", "test", "ablate")  # kinds this code can run
 
 
 def next_job(conn):
-    """The queued job to run next: the largest forecast gain first; at the same gain a test, an ablation, a draft."""
+    """The queued job to run next: the largest forecast gain first; at the same gain a test, an ablation, a draft;
+    then the order they were queued in (never the random id)."""
     kinds = ",".join("?" * len(RUNNERS))
     return conn.execute(
         "SELECT j.* FROM job j LEFT JOIN fix_forecast f ON f.opportunity_key = j.opportunity_key "
         f"WHERE j.status = 'queued' AND j.kind IN ({kinds}) "
         "ORDER BY coalesce(f.step_ins_mid, 0) DESC, coalesce(f.dollars_mid, 0) DESC, coalesce(f.seconds_mid, 0) DESC, "
-        "CASE j.kind WHEN 'test' THEN 0 WHEN 'ablate' THEN 1 ELSE 2 END, j.started, j.id LIMIT 1", RUNNERS).fetchone()
+        "CASE j.kind WHEN 'test' THEN 0 WHEN 'ablate' THEN 1 ELSE 2 END, j.started, j.rowid LIMIT 1",
+        RUNNERS).fetchone()
 
 
 # ---------------------------------------------------------------- when it may run
