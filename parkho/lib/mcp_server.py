@@ -885,7 +885,8 @@ TOOLS = {
     "test_plan": ("What testing a fix on the user's own past requests would do and cost: which runs, how many "
                   "Claude Code sessions, what the replay may run, and the weekly limit left. Starts nothing. A paired "
                   "test runs each past request with and without the fix (a public skill's entry, or the drafted fix), "
-                  "plus a second run without it for the noise band.",
+                  "plus a second run without it for the noise band (every case when the weekly limit allows, else the first); "
+                  "it stops early once the answer is clear.",
                   _schema({"ref": REF, "entry": {"type": "string", "description": "the public skill's catalog id"},
                            "fix": FIX, "kinds": KINDS_SCHEMA}, ["ref"]), tool_test_plan),
     "test_start": ("Start the test test_plan showed, with the same arguments, only after the user agreed to its cost. "

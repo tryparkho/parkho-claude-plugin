@@ -23,7 +23,7 @@ def git(repo: Path, *args: str) -> str:
 
 class FakeClaude:
     """Stands in for `claude -p`. A worktree whose CLAUDE.md has the fix line gets fixed.txt (so `make test`
-    passes) and 0 failed calls; without it, 3 failed calls (`noise` sets the second without-run's count).
+    passes) and 0 failed calls; without it, 3 failed calls (`noise_failed` sets each noise run's count).
     `noise_fixes` makes the second without-run pass the test too.
     A judge prompt is answered with `judge_answer`."""
 
@@ -36,7 +36,7 @@ class FakeClaude:
         self.without_runs = 0
 
     def __call__(self, args, cwd, timeout, stop=None):
-        prompt = args[args.index("-p") + 1]
+        prompt = args[-1] if args[-2] == "--" else args[args.index("-p") + 1]
         cwd = Path(cwd)
         md = cwd / "CLAUDE.md"
         seen = {"cwd": str(cwd), "prompt": prompt, "args": list(args),
@@ -55,8 +55,9 @@ class FakeClaude:
             failed = self.with_failed
         else:
             self.without_runs += 1
-            failed = self.without_failed if self.without_runs != 2 else self.noise_failed
-            if self.without_runs == 2 and self.noise_fixes:  # the noise run happens to pass the test
+            noise = cwd.name.endswith("-noise")  # the second run without the fix (replay names its folder so)
+            failed = self.noise_failed if noise else self.without_failed
+            if noise and self.noise_fixes:  # the noise run happens to pass the test
                 (cwd / "fixed.txt").write_text("ok\n")
         events = []
         for i in range(failed + 1):
@@ -105,14 +106,14 @@ class PairedReplayTest(StoreTestCase):
 
     # ------------------------------------------------------------ the plan and its cost
 
-    def test_the_plan_needs_two_sessions_per_case_plus_one_and_puts_runs_with_a_check_first(self):
+    def test_the_plan_needs_three_sessions_per_case_and_puts_runs_with_a_check_first(self):
         repo, key = self.store_with_runs(checks=2, plain=2)
         p = self.replay().plan(self.conn(), key, fix={"claude_md": FIX_LINE})
         paired = p["paired"]
         self.assertEqual(len(paired["cases"]), 3)
-        self.assertEqual(paired["sessions"], 7)
+        self.assertEqual((paired["sessions"], paired["noise"]), (9, "every"))  # with, without and noise, per case
         self.assertEqual(p["kinds"], ["paired"])
-        self.assertEqual(p["sessions"], 7)
+        self.assertEqual(p["sessions"], 9)
         self.assertEqual([bool(c["check"]) for c in paired["cases"]], [True, True, False])
         self.assertEqual(paired["cases"][0]["check"], "make test")
         self.assertFalse(paired["judge"])
@@ -152,21 +153,22 @@ class PairedReplayTest(StoreTestCase):
     def test_with_without_and_noise_runs_are_recorded_with_their_grading_and_the_verdict(self):
         repo, key = self.store_with_runs()
         t = self.run_paired(key, FakeClaude(without_failed=3, noise_failed=4))
-        self.assertEqual((t["kind"], t["sessions"], t["result"]), ("paired", 7, "helps"))
+        self.assertEqual((t["kind"], t["sessions"], t["result"]), ("paired", 6, "helps"))  # stopped after 2 cases
         cases = t["details"]["results"]
-        self.assertEqual(len(cases), 3)
+        self.assertEqual(len(cases), 2)
         self.assertEqual(sorted(cases[0]), ["noise", "run", "with", "without"])
-        self.assertNotIn("noise", cases[1])
+        self.assertEqual(sorted(cases[1]), ["noise", "run", "with", "without"])
         w, wo, noise = cases[0]["with"], cases[0]["without"], cases[0]["noise"]
         self.assertEqual((w["check_ok"], w["failed_calls"], w["turns"], w["tokens"]), (True, 0, 2, 110))
         self.assertEqual((wo["check_ok"], wo["failed_calls"], wo["turns"]), (False, 3, 5))
         self.assertEqual(noise["failed_calls"], 4)
         self.assertNotIn("answer", w)  # the replay's own words stay out of the store
         self.assertEqual(t["details"]["text"],
-                         "With the fix: 3 of 3 passed your tests, 0 failed calls. Without: 0 of 3, 9 failed calls. "
-                         "The two runs without it differed by 1 failed call, so this is beyond noise.")
+                         "Fixed in 2 of 2 tries. With the fix: 2 of 2 passed your tests, 0 failed calls. Without: 0 of "
+                         "2, 6 failed calls. The two runs without it differed by 1 failed call on average over 2 cases, "
+                         "so this is beyond noise. Stopped after 2 of 3 cases: the answer was clear.")
         self.assertNotIn("judge", t["details"])
-        self.assertEqual(self.replay().used_this_week(self.conn()), 7)
+        self.assertEqual(self.replay().used_this_week(self.conn()), 6)  # only the sessions that ran count
         out = self.verify()
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
 
@@ -175,7 +177,9 @@ class PairedReplayTest(StoreTestCase):
         t = self.run_paired(key, FakeClaude(without_failed=1, noise_failed=5, with_failed=0,
                                                        noise_fixes=True))
         self.assertEqual(t["result"], "within noise")
-        self.assertIn("The two runs without it differed by 4 failed calls, so this is within noise.",
+        self.assertEqual(len(t["details"]["results"]), 3)  # not clear: every case ran
+        self.assertIn("The two runs without it differed by 4 failed calls on average over 3 cases, so this is within "
+                      "noise.",
                       t["details"]["text"])
 
     def test_the_fix_is_placed_only_in_the_worktree_and_the_checkout_is_untouched(self):
@@ -188,7 +192,7 @@ class PairedReplayTest(StoreTestCase):
         self.assertNotEqual(t["result"], "error", t["details"].get("error"))
         withs = [c for c in fake.calls if FIX_LINE in (c["claude_md"] or "")]
         withouts = [c for c in fake.calls if FIX_LINE not in (c["claude_md"] or "")]
-        self.assertEqual((len(withs), len(withouts)), (3, 4))
+        self.assertEqual((len(withs), len(withouts)), (2, 4))  # 2 cases (stopped early), each with a noise run
         for c in withs:
             self.assertEqual(c["claude_md"], "# api\n" + FIX_LINE + "\n")
             self.assertEqual(c["skills"], ["upload-tests"])
@@ -214,16 +218,41 @@ class PairedReplayTest(StoreTestCase):
         with self.assertRaises(self.replay().Refused):
             self.replay().start(self.conn(), self.data, key, None, ["paired"], fix=fix)
 
+    # ------------------------------------------------------------ noise from every case, and stopping early (#16)
+
+    def test_it_stops_once_two_cases_are_beyond_noise_the_same_way(self):
+        repo, key = self.store_with_runs()
+        fake = FakeClaude(without_failed=3, noise_failed=3)
+        t = self.run_paired(key, fake)
+        self.assertEqual(t["result"], "helps")
+        self.assertEqual(len(t["details"]["results"]), 2)
+        self.assertTrue(t["details"]["stopped_early"])
+        self.assertEqual(len(fake.calls), 6)  # the third case never ran
+        self.assertEqual(t["sessions"], 6)
+
+    def test_with_too_few_sessions_left_only_the_first_case_gets_a_noise_run_and_the_result_says_so(self):
+        repo, key = self.store_with_runs()
+        self.set_limit(7)  # 9 would be needed for a noise run per case
+        r = self.replay()
+        p = r.plan(self.conn(), key, fix={"claude_md": FIX_LINE})
+        self.assertEqual((p["paired"]["noise"], p["paired"]["sessions"], p["fits"]), ("first", 7, True))
+        [tid] = r.start(self.conn(), self.data, key, None, ["paired"], fix={"claude_md": FIX_LINE})
+        r.run_job(self.data, [tid], runner=FakeClaude(without_failed=1, noise_failed=1, with_failed=1),
+                  rng=random.Random(1))
+        d = json.loads(self.rows("SELECT details FROM test_run")[0]["details"])
+        self.assertEqual(["noise" in c for c in d["results"]], [True, False])  # clear after 2 cases
+        self.assertIn("for the first case only", d["text"])
+
     # ------------------------------------------------------------ the judge, only with no check
 
     def test_with_no_check_a_blind_judge_in_random_order_is_recorded_as_weaker_evidence(self):
         repo, key = self.store_with_runs(checks=0, plain=3)
         p = self.replay().plan(self.conn(), key, fix={"claude_md": FIX_LINE})
         self.assertTrue(p["paired"]["judge"])
-        self.assertEqual(p["paired"]["sessions"], 10)  # 2 x 3 + 1, plus 3 judge runs
+        self.assertEqual(p["paired"]["sessions"], 12)  # 3 x 3, plus 3 judge runs
         fake = FakeClaude(judge_answer="A")
         t = self.run_paired(key, fake, rng=random.Random(7))
-        self.assertEqual(t["sessions"], 10)
+        self.assertEqual(t["sessions"], 12)  # a judged test never stops early
         judge = t["details"]["judge"]
         self.assertEqual(judge["evidence"], "weaker")
         self.assertEqual({c["with_was"] for c in judge["cases"]}, {"A", "B"})  # this seed uses both orders
@@ -243,8 +272,8 @@ class PairedReplayTest(StoreTestCase):
         repo, key = self.store_with_runs()
         t = self.run_paired(key, FakeClaude())
         shown = self.mcp().TOOLS["test_status"][2]({"ref": t["id"]})
-        self.assertIn("paired · helps · 7 session(s)", shown)
-        self.assertIn("With the fix: 3 of 3 passed your tests", shown)
+        self.assertIn("paired · helps · 6 session(s)", shown)
+        self.assertIn("Fixed in 2 of 2 tries. With the fix: 2 of 2 passed your tests", shown)
         self.assertIn("without: check failed, 3 failed calls", shown)
         self.assertIn("with: check passed, 0 failed calls", shown)
         self.assertIn("noise: check failed, 4 failed calls", shown)
@@ -258,7 +287,7 @@ class PairedReplayTest(StoreTestCase):
         self.digest()
         shown = self.mcp().TOOLS["scorecard"][2]({"change": key})
         self.assertIn("paired test before it shipped: helps", shown)
-        self.assertIn("differed by 1 failed call, so this is beyond noise", shown)
+        self.assertIn("differed by 1 failed call on average over 2 cases, so this is beyond noise", shown)
 
     def test_the_judge_is_not_used_when_a_case_has_a_check(self):
         repo, key = self.store_with_runs(checks=1, plain=2)
@@ -266,4 +295,4 @@ class PairedReplayTest(StoreTestCase):
         t = self.run_paired(key, fake)
         self.assertFalse([c for c in fake.calls if c.get("judge")])
         self.assertNotIn("judge", t["details"])
-        self.assertEqual(t["sessions"], 7)
+        self.assertEqual(t["sessions"], 6)

@@ -55,7 +55,7 @@ class ReplaySafetyTest(StoreTestCase):
         repo, key = self.store_with_check("cd {repo} && make test")
         t = self.run_paired(key, FakeClaude())
         self.assertEqual(t["result"], "helps", t["details"].get("error"))
-        self.assertEqual([c["with"]["check_ok"] for c in t["details"]["results"]], [True, True, True])
+        self.assertEqual({c["with"]["check_ok"] for c in t["details"]["results"]}, {True})
         self.assertFalse((repo / "ran.txt").exists(), "the check ran in your checkout")
         self.assertEqual(git(repo, "status", "--porcelain"), "")
 
@@ -167,5 +167,5 @@ class ReplaySafetyTest(StoreTestCase):
     def test_a_piped_check_fails_when_its_tests_fail(self):
         repo, key = self.store_with_check("make test | tail -5")
         t = self.run_paired(key, FakeClaude())
-        self.assertEqual([c["without"]["check_ok"] for c in t["details"]["results"]], [False, False, False])
-        self.assertEqual([c["with"]["check_ok"] for c in t["details"]["results"]], [True, True, True])
+        self.assertEqual({c["without"]["check_ok"] for c in t["details"]["results"]}, {False})
+        self.assertEqual({c["with"]["check_ok"] for c in t["details"]["results"]}, {True})

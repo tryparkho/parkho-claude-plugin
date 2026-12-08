@@ -11,19 +11,25 @@
                  without it" means a skill is not needed for this; "struggled without it" means it may be.
   paired test    a text fix (a public skill, or the drafted skill, CLAUDE.md line, hook or permission rule) on up to
                  3 of the row's runs, those that struggled first, then those with a check. Each runs once without the
-                 fix and once with it placed in its own worktree; the first runs once more without it, for the noise
-                 band (sessions: 2 x cases + 1). Graded by code: the check re-run, failed calls, turns, tokens. "helps"
-                 or "hurts" only when the mean with-minus-without difference per case is larger than the two
-                 without-runs' difference on the same measure and at least 2 cases move the same way; otherwise
-                 "within noise". Only when no case has a check, a blind judge (`claude -p`, the two answers in random
-                 order, one session per case) says which better completes the request: weaker evidence.
+                 fix and once with it placed in its own worktree, and once more without it for the noise band: every
+                 case when the sessions left allow it (3 x cases), else the first only (2 x cases + 1), and the result
+                 says so. Graded by code: the check re-run, failed calls, turns, tokens. "helps" or "hurts" only when
+                 the mean with-minus-without difference per case is larger than the mean gap between the two
+                 without-runs on the same measure and at least 2 cases move the same way; otherwise "within noise". It
+                 stops early once 2 cases are beyond noise the same way, and says "fixed in k of n tries" (pass^k),
+                 never one lucky run. Only when no case has a check, a blind judge (`claude -p`, the two answers in
+                 random order, one session per case) says which better completes the request: weaker evidence.
 
 Each replay runs `claude -p` in a git worktree at the commit the run started from, inside the store's replays/
 folder, so your checkout is never touched; the worktree is removed afterwards. Sessions are not saved
 (--no-session-persistence), and ingest skips the replays/ folder in any case, so a replay never becomes one of your
 runs. Pushing, publishing, deploying and the network clients are denied; the agent may run only the programs the
-original run ran. A recorded check is re-run only inside the replay's folder (confine_check: paths into your
-checkout point at the folder; a check reaching anywhere else is not re-run), with bash -o pipefail. Every session and
+original run ran. Every replay session runs in Claude Code's sandbox (writes only in its folder and temp folder, no
+network), with a budget and turn cap, no web tools, and none of your user or local settings (claude_args); its edits are
+allowed only inside its folder. A recorded check is re-run only inside the replay's folder (confine_check: paths into
+your checkout point at the folder; a check reaching anywhere else is not re-run), with bash -o pipefail, in an OS
+sandbox that can write only there (check_sandbox). Still open: a replay can read files outside its folder (it cannot
+send them anywhere), and a fix's own hooks run outside the sandbox (only programs the original run ran). Every session and
 check a replay starts has PARKHO_REPLAY=1, so Parkho's own hooks do nothing there. Your weekly limit of test sessions (/parkho:settings) is checked before anything starts: no limit
 set, no test. Standard library only.
 """
@@ -40,6 +46,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import uuid
 import zlib
@@ -59,7 +66,7 @@ LOAD_TIMEOUT_S = 180
 RUN_TIMEOUT_S = 15 * 60
 CHECK_TIMEOUT_S = 10 * 60
 STRUGGLE_ERRORS = 2             # failed calls in a replay that count as struggling, as in a run (rollup)
-READ_ONLY = ["Read", "Grep", "Glob", "Skill", "WebFetch", "WebSearch", "TodoWrite"]
+READ_ONLY = ["Read", "Grep", "Glob", "Skill", "TodoWrite"]  # no web tools: a replay never reaches the network
 # Never run by a replay, whatever the original run did: they change things outside the worktree.
 DENY = ["Bash(git push:*)", "Bash(git remote:*)", "Bash(gh:*)", "Bash(npm publish:*)", "Bash(pnpm publish:*)",
         "Bash(yarn publish:*)", "Bash(cargo publish:*)", "Bash(docker push:*)", "Bash(kubectl:*)", "Bash(helm:*)",
@@ -73,7 +80,14 @@ PAIRED_CASES = 3                # past requests a paired test replays, each with
 JUDGE_TIMEOUT_S = 5 * 60
 SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 # What a replay that edits may use, besides the programs the original run ran (edits only inside its folder).
-ARM_TOOLS = ["Read", "Grep", "Glob", "Edit", "Write", "WebFetch", "WebSearch", "TodoWrite", "Skill"]
+ARM_TOOLS = ["Read", "Grep", "Glob", "Edit", "Write", "TodoWrite", "Skill"]
+# Caps on every claude -p a replay starts (#16). Claude Code checks the budget against its own estimate, so a run can
+# pass it a little (#13): Settings show the most a test can cost as sessions x the arm cap.
+ARM_BUDGET_USD = 1.00
+ARM_MAX_TURNS = 30
+LOAD_BUDGET_USD, LOAD_MAX_TURNS = 0.30, 8
+JUDGE_BUDGET_USD, JUDGE_MAX_TURNS = 0.25, 2
+NOISE_MODES = ("every", "first")  # a second run without the fix for every case, or for the first case only
 
 
 class Refused(Exception):
@@ -95,9 +109,11 @@ def weekly_limit(conn) -> int | None:
 
 def used_this_week(conn) -> int:
     since = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(timespec="seconds")
-    tests = conn.execute("SELECT coalesce(sum(sessions), 0) FROM test_run WHERE started >= ?", (since,)).fetchone()[0]
-    jobs = conn.execute("SELECT coalesce(sum(sessions), 0) FROM job WHERE started >= ?", (since,)).fetchone()[0]
-    return int(tests) + int(jobs)  # tests you started, and Parkho's own background work (lab.py)
+    tests = conn.execute("SELECT coalesce(sum(sessions), 0) FROM test_run WHERE started >= ? "
+                         "AND json_extract(details, '$.job') IS NULL", (since,)).fetchone()[0]
+    jobs = conn.execute("SELECT coalesce(sum(sessions), 0) FROM job WHERE started >= ? AND status != 'queued'",
+                        (since,)).fetchone()[0]
+    return int(tests) + int(jobs)  # tests you started, and Parkho's own background work (lab.py), counted once
 
 
 # ---------------------------------------------------------------- what a test needs from the store
@@ -172,19 +188,53 @@ def confine_check(check: str, repo: str | None, folder: Path) -> str:
     return out
 
 
+def _sbpl(path: str) -> str:
+    return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def check_sandbox(folder: Path, tmp: Path) -> list[str] | None:
+    """The command prefix that runs a check in an OS sandbox: it may write only inside the replay's folder and its own
+    temp folder, and reach no host but this computer. macOS: sandbox-exec; Linux: bwrap. None when there is neither
+    (then the check is not re-run). The check runs the repository's own scripts, which the replay may have edited, so
+    confining its command line (confine_check) is not enough on its own."""
+    where, temp = os.path.realpath(folder), os.path.realpath(tmp)
+    if sys.platform == "darwin" and Path("/usr/bin/sandbox-exec").exists():
+        writable = " ".join(f"(subpath {_sbpl(p)})" for p in (where, temp))
+        profile = ("(version 1)(allow default)"
+                   "(deny network-outbound)(allow network-outbound (remote unix-socket))"
+                   '(allow network-outbound (remote ip "localhost:*"))'
+                   f"(deny file-write*)(allow file-write* {writable} "
+                   '(literal "/dev/null") (literal "/dev/stdout") (literal "/dev/stderr") (literal "/dev/tty") '
+                   '(literal "/dev/dtracehelper") (regex #"^/dev/fd/"))')
+        return ["/usr/bin/sandbox-exec", "-p", profile]
+    bwrap = shutil.which("bwrap")
+    if bwrap:
+        return [bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--bind", where, where,
+                "--bind", temp, temp, "--unshare-net", "--die-with-parent", "--chdir", where, "--"]
+    return None
+
+
 def run_check(check: str, folder: Path) -> bool:
-    """Runs the (confined) check in the folder with bash -o pipefail, so `npm test | tail` fails when the tests fail.
-    On timeout its whole process group is killed, so a test runner it started cannot keep the replay waiting."""
-    proc = subprocess.Popen(["bash", "-o", "pipefail", "-c", check], cwd=folder, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
-                            env=replay_env())
+    """Runs the (confined) check in the folder with bash -o pipefail, so `npm test | tail` fails when the tests fail,
+    inside check_sandbox (Refused when this computer has none). On timeout its whole process group is killed, so a
+    test runner it started cannot keep the replay waiting."""
+    tmp = Path(tempfile.mkdtemp(prefix="parkho-check-"))
     try:
-        return proc.wait(timeout=CHECK_TIMEOUT_S) == 0
-    except subprocess.TimeoutExpired:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGKILL)
-        proc.wait()
-        return False
+        prefix = check_sandbox(folder, tmp)
+        if prefix is None:
+            raise Refused("no sandbox on this computer to re-run the check in (macOS sandbox-exec or Linux bwrap)")
+        proc = subprocess.Popen([*prefix, "bash", "-o", "pipefail", "-c", check], cwd=folder, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                                env={**replay_env(), "TMPDIR": os.path.realpath(tmp)})
+        try:
+            return proc.wait(timeout=CHECK_TIMEOUT_S) == 0
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            return False
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def replay_env() -> dict:
@@ -330,6 +380,10 @@ def unsafe_settings(settings: dict | None, may_run: list[str]) -> str | None:
             progs = programs(m.group(1).replace(":*", " ").replace("*", " "))
             if not progs or any(p not in may_run or p in NEVER_ALLOWED for p in progs):
                 return f"its rule {rule} allows more than the replayed run ran"
+        elif str(rule).split("(")[0] in ("Edit", "Write"):  # Claude's own edits are outside the Bash sandbox
+            m = re.fullmatch(r"(?:Edit|Write)\((\./[^)]*)\)", str(rule))
+            if not m or ".." in Path(m.group(1)).parts:
+                return f"its rule {rule} would let edits reach outside the replay's folder"
         elif str(rule).split("(")[0] not in ARM_TOOLS:
             return f"its rule {rule} allows a tool a replay never gets"
     return None
@@ -341,8 +395,17 @@ def default_kinds(entry: dict | None, fix: dict | None) -> list[str]:
     return ["load_check", "paired"] if entry else ["no_skill"]
 
 
-def plan(conn, ref: str, entry_id: str | None = None, fix: dict | None = None, kinds: list[str] | None = None) -> dict:
-    """What a test would do and cost, for the user to agree to before test_start."""
+def paired_sessions(cases: int, judge: bool, noise: str) -> int:
+    """Sessions a paired test may use: with and without per case, a noise run per case (or the first only), a judge
+    per case when no case has a check. Stopping early (stop_early) uses fewer; only those run are counted."""
+    return 2 * cases + (cases if noise == "every" else min(cases, 1)) + (cases if judge else 0)
+
+
+def plan(conn, ref: str, entry_id: str | None = None, fix: dict | None = None, kinds: list[str] | None = None,
+         left: int | None = None) -> dict:
+    """What a test would do and cost, for the user to agree to before test_start. `left`: the sessions it may use
+    (Parkho's background tests pass their own; else what the weekly limit leaves). A noise run for every case when that
+    fits, else for the first case only (said in the result)."""
     row = row_of(conn, ref)
     entry = entry_of(conn, entry_id, row)
     fix = normalise_fix(fix)
@@ -365,10 +428,13 @@ def plan(conn, ref: str, entry_id: str | None = None, fix: dict | None = None, k
         paired_not = next((f"not safe to replay: {u}" for c in cases
                            for u in [unsafe_settings(fix.get("settings"), c["may_run"])] if u), None)
     kinds = [k for k in (kinds or default_kinds(entry, fix)) if k in KINDS]
-    per = {"load_check": len(loads), "no_skill": 1, "paired": 2 * len(cases) + 1 + (len(cases) if judge else 0)}
+    if left is None:
+        left = None if limit is None else max(0, limit - used)
+    others = (len(loads) if "load_check" in kinds else 0) + (1 if "no_skill" in kinds else 0)
+    noise = "every" if left is None or others + paired_sessions(len(cases), judge, "every") <= left else "first"
+    per = {"load_check": len(loads), "no_skill": 1, "paired": paired_sessions(len(cases), judge, noise)}
     first_check, first_refused = plan_check(last_check_command(conn, first), first["repo"])
     sessions = sum(per[k] for k in kinds)
-    left = None if limit is None else max(0, limit - used)
     return {
         "opportunity_key": row["opportunity_key"], "entry": entry["id"] if entry else None, "kinds": kinds,
         "load_check": {"runs": [r["run_key"] for r in loads], "sessions": len(loads), "not_possible": why_not},
@@ -376,7 +442,8 @@ def plan(conn, ref: str, entry_id: str | None = None, fix: dict | None = None, k
                      "repo": first["repo"], "commit": first["start_commit"],
                      "check": first_check, "may_run": allowed_programs(conn, first),
                      **({"check_refused": first_refused} if first_refused else {})},
-        "paired": {"cases": cases, "sessions": per["paired"], "judge": judge, "fix": fix, "not_possible": paired_not},
+        "paired": {"cases": cases, "sessions": per["paired"], "judge": judge, "fix": fix, "not_possible": paired_not,
+                   "noise": noise},
         "sessions": sessions, "weekly_limit": limit, "used_this_week": used, "left_this_week": left,
         "fits": left is not None and sessions <= left,
     }
@@ -405,6 +472,19 @@ def start(conn, data_dir: Path, ref: str, entry_id: str | None, kinds: list[str]
     if need > p["left_this_week"]:
         raise Refused(f"this test needs {need} sessions; {p['left_this_week']} of the weekly limit of "
                       f"{p['weekly_limit']} are left")
+    ids = record(conn, p, kinds)
+    if os.environ.get("PSL_REPLAY_NO_SPAWN"):  # tests run the job themselves, with a fake claude
+        return ids
+    log = (replays_dir(data_dir) / "replay.log")
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a") as fh:
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "run", *ids, "--data", str(data_dir)],
+                         stdout=fh, stderr=fh, stdin=subprocess.DEVNULL, start_new_session=True)
+    return ids
+
+
+def record(conn, p: dict, kinds: list[str], job: str | None = None) -> list[str]:
+    """One running test_run per kind of the plan; `job`: the background job (lab.py) whose sessions count them."""
     ids = []
     for k in kinds:
         tid = f"t{uuid.uuid4().hex[:10]}"
@@ -413,18 +493,14 @@ def start(conn, data_dir: Path, ref: str, entry_id: str | None, kinds: list[str]
         elif k == "no_skill":
             details = {"runs": [p["no_skill"]["run"]], "check": p["no_skill"]["check"], "may_run": p["no_skill"]["may_run"]}
         else:
-            details = {"cases": p["paired"]["cases"], "fix": p["paired"]["fix"], "use_judge": p["paired"]["judge"]}
+            details = {"cases": p["paired"]["cases"], "fix": p["paired"]["fix"], "use_judge": p["paired"]["judge"],
+                       "noise": p["paired"]["noise"]}
+        if job:
+            details["job"] = job
         conn.execute("INSERT INTO test_run (id, opportunity_key, entry_id, kind, started, sessions, result, details) "
                      "VALUES (?, ?, ?, ?, ?, ?, 'running', ?)",
                      (tid, p["opportunity_key"], p["entry"], k, now(), p[k]["sessions"], json.dumps(details)))
         ids.append(tid)
-    if os.environ.get("PSL_REPLAY_NO_SPAWN"):  # tests run the job themselves, with a fake claude
-        return ids
-    log = (replays_dir(data_dir) / "replay.log")
-    log.parent.mkdir(parents=True, exist_ok=True)
-    with log.open("a") as fh:
-        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "run", *ids, "--data", str(data_dir)],
-                         stdout=fh, stderr=fh, stdin=subprocess.DEVNULL, start_new_session=True)
     return ids
 
 
@@ -439,18 +515,30 @@ def claude_bin() -> str:
 
 
 def make_folder(run, where: Path) -> tuple[Path, Path | None]:
-    """A worktree of the run's repository at the commit it started from, or an empty folder when there is none."""
+    """A worktree of the run's repository at the commit it started from, or an empty folder when there is none, with
+    its temp folder beside it (temp_of). The repository's own Claude Code settings files are taken out of the
+    worktree: they could widen what a replay may do (allow rules, sandbox exclusions), and both arms run without them."""
     where.parent.mkdir(parents=True, exist_ok=True)
+    temp_of(where).mkdir(parents=True, exist_ok=True)
     repo = Path(run["repo"]) if run["repo"] else None
     if repo and (repo / ".git").exists():
         commit = run["start_commit"] or "HEAD"
         out = subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", str(where), commit],
                              capture_output=True, text=True, timeout=120)
-        if out.returncode == 0:
-            return where, repo
-        raise Refused(f"could not check out {commit[:10]} of {repo.name}: {out.stderr.strip()[:200]}")
+        if out.returncode != 0:
+            raise Refused(f"could not check out {commit[:10]} of {repo.name}: {out.stderr.strip()[:200]}")
+        for name in ("settings.json", "settings.local.json"):
+            f = where / ".claude" / name
+            if f.is_file() or f.is_symlink():
+                f.unlink()
+        return where, repo
     where.mkdir(parents=True, exist_ok=True)
     return where, None
+
+
+def temp_of(folder: Path) -> Path:
+    """The replay's own temp folder, beside its worktree: the sandbox lets nothing else outside the folder be written."""
+    return folder.with_name(folder.name + ".tmp")
 
 
 def remove_folder(folder: Path, repo: Path | None) -> None:
@@ -458,15 +546,33 @@ def remove_folder(folder: Path, repo: Path | None) -> None:
         subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(folder)],
                        capture_output=True, text=True, timeout=120)
     shutil.rmtree(folder, ignore_errors=True)
+    shutil.rmtree(temp_of(folder), ignore_errors=True)
 
 
-def claude_args(request: str, allow: list[str]) -> list[str]:
-    """claude -p with the request, its events as JSON lines, no saved session, none of your MCP servers, and only the
-    tools allowed."""
-    settings = {"permissions": {"deny": DENY}}
-    return [claude_bin(), "-p", request, "--output-format", "stream-json", "--verbose", "--no-session-persistence",
-            "--strict-mcp-config", "--permission-mode", "dontAsk", "--settings", json.dumps(settings),
-            "--allowedTools", *allow]
+def sandbox_settings(folder: Path) -> dict:
+    """Claude Code's sandbox for every Bash command of a replay (#13, checked live): writes only inside the replay's
+    folder and its temp folder, no network at all (strictAllowlist with no domain), and no command outside it."""
+    where, temp = os.path.realpath(folder), os.path.realpath(temp_of(folder))
+    return {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
+            "filesystem": {"allowWrite": [where, temp]},
+            "network": {"allowedDomains": [], "strictAllowlist": True}}
+
+
+def claude_args(request: str, allow: list[str], folder: Path, tools: list[str], budget: float = ARM_BUDGET_USD,
+                turns: int = ARM_MAX_TURNS) -> list[str]:
+    """claude -p for one replay: its events as JSON lines, no saved session, none of your MCP servers, Claude Code's
+    sandbox, a budget and turn cap, only `tools` (no web tools) and only `allow`ed without asking.
+
+    Settings come from the worktree (project) and --settings only: your user and local settings, with their allow
+    rules, plugins and sandbox exclusions, are not read (--setting-sources project). Not --safe-mode, --restricted or
+    --setting-sources "": all three also turn off the worktree's CLAUDE.md and skills, the fix under test (checked live
+    on 2.1.339). The fix's own .claude/settings.json is project settings, so it still applies."""
+    settings = {"permissions": {"deny": DENY}, "sandbox": sandbox_settings(folder),
+                "env": {"TMPDIR": os.path.realpath(temp_of(folder))}}
+    return [claude_bin(), "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+            "--strict-mcp-config", "--setting-sources", "project", "--permission-mode", "dontAsk",
+            "--settings", json.dumps(settings), "--tools", ",".join(tools),
+            "--max-budget-usd", f"{budget:.2f}", "--max-turns", str(turns), "--allowedTools", *allow, "--", request]
 
 
 def stream(args: list[str], cwd: Path, timeout: int, stop=None) -> tuple[list[dict], str]:
@@ -536,8 +642,8 @@ def load_check(conn, run, entry: dict, folder: Path, runner=None) -> dict:
 
     def first_skill(ev: dict) -> bool:
         return any(skill_read(b) for b in tool_uses([ev]))
-    events, ended = (runner or stream)(claude_args(request_text(conn, run), READ_ONLY), folder, LOAD_TIMEOUT_S,
-                                       first_skill)
+    events, ended = (runner or stream)(claude_args(request_text(conn, run), READ_ONLY, folder, READ_ONLY,
+                                                   LOAD_BUDGET_USD, LOAD_MAX_TURNS), folder, LOAD_TIMEOUT_S, first_skill)
     read = next((s for b in tool_uses(events) for s in [skill_read(b)] if s), None)
     loaded = read == normalise_skill(entry["name"])
     before = json.loads(run["skills"]) if run["skills"] else []
@@ -545,10 +651,20 @@ def load_check(conn, run, entry: dict, folder: Path, runner=None) -> dict:
             "original_skills": before, "displaced": [s for s in before if loaded and normalise_skill(s) != read]}
 
 
+def arm_tools(may_run: list[str]) -> list[str]:
+    return ARM_TOOLS + (["Bash"] if may_run else [])
+
+
+def arm_allow(may_run: list[str]) -> list[str]:
+    """What a replay that edits may do without asking: read, edit only inside its folder, and run the programs the
+    original run ran (in the sandbox)."""
+    return [t for t in ARM_TOOLS if t not in ("Edit", "Write")] + ["Edit(./**)", "Write(./**)"] + \
+        [f"Bash({p}:*)" for p in may_run]
+
+
 def no_skill_run(conn, run, folder: Path, check: str | None, may_run: list[str], runner=None) -> dict:
-    allow = ["Read", "Grep", "Glob", "Edit(./**)", "Write(./**)", "WebFetch", "WebSearch", "TodoWrite"] + \
-        [f"Bash({p}:*)" for p in may_run]  # edits only inside the replay's folder
-    events, ended = (runner or stream)(claude_args(request_text(conn, run), allow), folder, RUN_TIMEOUT_S)
+    events, ended = (runner or stream)(claude_args(request_text(conn, run), arm_allow(may_run), folder,
+                                                   arm_tools(may_run)), folder, RUN_TIMEOUT_S)
     failed = failed_calls(events)
     result = {"run": run["run_key"], "ended": ended, "tool_calls": len(tool_uses(events)), "failed_calls": failed,
               "check": check, "check_ok": None}
@@ -647,9 +763,12 @@ def _changes(folder: Path) -> str:
 def arm_run(conn, run, folder: Path, case: dict, runner) -> dict:
     """One replay of a case's request, graded by code: its check re-run in the folder, failed calls, turns, tokens.
     `answer` and `changes` are for the judge only, and are dropped before anything is stored."""
-    allow = [t for t in ARM_TOOLS if t not in ("Edit", "Write")] + ["Edit(./**)", "Write(./**)"] + \
-        [f"Bash({p}:*)" for p in case.get("may_run", [])]  # edits only inside the replay's folder
-    events, ended = runner(claude_args(request_text(conn, run), allow), folder, RUN_TIMEOUT_S)
+    may_run = case.get("may_run", [])
+    events, ended = runner(claude_args(request_text(conn, run), arm_allow(may_run), folder, arm_tools(may_run)),
+                           folder, RUN_TIMEOUT_S)
+    limit = usage_limit(events)
+    if limit:
+        raise limit
     turns, tokens = _turns_tokens(events)
     result = {"ended": ended, "tool_calls": len(tool_uses(events)), "failed_calls": failed_calls(events),
               "turns": turns, "tokens": tokens, "check_ok": None}
@@ -662,9 +781,10 @@ def arm_run(conn, run, folder: Path, case: dict, runner) -> dict:
 def judge_args(prompt: str) -> list[str]:
     """claude -p for the judge: no tools at all (its prompt holds the replays' own words and diffs, so nothing in them
     can make it act), none of your MCP servers, no saved session."""
-    return [claude_bin(), "-p", prompt, "--output-format", "stream-json", "--verbose", "--no-session-persistence",
-            "--tools", "", "--strict-mcp-config", "--permission-mode", "dontAsk",
-            "--settings", json.dumps({"permissions": {"deny": DENY}})]
+    return [claude_bin(), "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+            "--tools", "", "--strict-mcp-config", "--safe-mode", "--permission-mode", "dontAsk",
+            "--settings", json.dumps({"permissions": {"deny": DENY}}), "--max-budget-usd", f"{JUDGE_BUDGET_USD:.2f}",
+            "--max-turns", str(JUDGE_MAX_TURNS), "--", prompt]
 
 
 def judge_prompt(request: str, a: dict, b: dict) -> str:
@@ -689,10 +809,11 @@ def judge_case(conn, run, arms: dict, folder: Path, runner, rng) -> dict:
 
 
 # (measure, higher is better, how the noise sentence names a difference of k)
-MEASURES = (("failed_calls", False, lambda k: f"differed by {k:g} failed call{'' if k == 1 else 's'}"),
-            ("check_ok", True, lambda k: "gave the same test result" if k == 0 else "differed in their test result"),
-            ("turns", False, lambda k: f"differed by {k:g} turn{'' if k == 1 else 's'}"),
-            ("tokens", False, lambda k: f"differed by {k:,.0f} tokens"))
+MEASURES = (("failed_calls", False, lambda k: f"differed by {_num(k)} failed call{'' if k == 1 else 's'}"),
+            ("check_ok", True, lambda k: "gave the same test result" if k == 0 else
+             ("differed in their test result" if k == 1 else f"differed in their test result in {_num(k * 100)}% of cases")),
+            ("turns", False, lambda k: f"differed by {_num(k)} turn{'' if k == 1 else 's'}"),
+            ("tokens", False, lambda k: f"differed by {_num(round(k))} tokens"))
 WORDS = {"failed_calls": ("fewer failed calls", "more failed calls"), "check_ok": ("more tests passed", "fewer tests passed"),
          "turns": ("fewer turns", "more turns"), "tokens": ("fewer tokens", "more tokens")}
 AGREE = 2  # cases whose direction must agree
@@ -701,20 +822,23 @@ PAIRED_RESULTS = ("helps", "hurts", "mixed", "within noise", "too few cases")
 
 def grade(cases: list[dict]) -> dict:
     """The verdict, by code. A measure is beyond noise when the mean with-minus-without difference per case is larger
-    than the difference between the two without-runs of the first case, and at least 2 cases move the same way."""
+    than the mean difference between the two without-runs of the cases that have both, and at least 2 cases move the
+    same way."""
     measures: dict[str, dict] = {}
-    base = cases[0] if cases and "noise" in cases[0] else None
     for name, higher, _ in MEASURES:
         pairs = [(c["with"].get(name), c["without"].get(name)) for c in cases]
         pairs = [(float(w), float(wo)) for w, wo in pairs if w is not None and wo is not None]
-        if not pairs or base is None or base["without"].get(name) is None or base["noise"].get(name) is None:
+        gaps = [abs(float(c["without"][name]) - float(c["noise"][name])) for c in cases
+                if "noise" in c and c["without"].get(name) is not None and c["noise"].get(name) is not None]
+        if not pairs or not gaps:
             continue
         diffs = [w - wo for w, wo in pairs]
         mean = sum(diffs) / len(diffs)
-        noise = abs(float(base["without"][name]) - float(base["noise"][name]))
+        noise = sum(gaps) / len(gaps)  # the mean gap between two runs without the fix, over the cases that have one
         agree = sum(1 for d in diffs if d and (d > 0) == (mean > 0)) if mean else 0
         measures[name] = {"with": sum(w for w, _ in pairs), "without": sum(wo for _, wo in pairs), "cases": len(pairs),
-                          "mean_difference": round(mean, 3), "noise": noise, "agree": agree,
+                          "mean_difference": round(mean, 3), "noise": round(noise, 3), "noise_cases": len(gaps),
+                          "agree": agree,
                           "beyond_noise": bool(mean) and abs(mean) > noise and agree >= AGREE,
                           "better": None if not mean else (mean > 0) == higher}
     beyond = [n for n, *_ in MEASURES if measures.get(n, {}).get("beyond_noise")]
@@ -726,11 +850,32 @@ def grade(cases: list[dict]) -> dict:
         result = "mixed"
     else:
         result = "helps" if measures[beyond[0]]["better"] else "hurts"
-    return {"result": result, "measures": measures, "deciding": beyond[0] if beyond else
-            next((n for n, *_ in MEASURES if n in measures), None)}
+    deciding = beyond[0] if beyond else next((n for n, *_ in MEASURES if n in measures), None)
+    return {"result": result, "measures": measures, "deciding": deciding, "tries": tries(cases, deciding)}
 
 
-def verdict_text(cases: list[dict], g: dict, judge: dict | None) -> str:
+def tries(cases: list[dict], name: str | None) -> dict | None:
+    """Fixed in k of n tries (pass^k, as in tau-bench, Yao et al. 2024): the cases where the run with the fix did better
+    than the run without it on the deciding measure, so one lucky run is never the whole story."""
+    if not name:
+        return None
+    higher = next(h for n, h, _ in MEASURES if n == name)
+    pairs = [((c.get("with") or {}).get(name), (c.get("without") or {}).get(name)) for c in cases]
+    pairs = [(float(w), float(wo)) for w, wo in pairs if w is not None and wo is not None]
+    return {"fixed": sum(1 for w, wo in pairs if (w > wo if higher else w < wo)), "of": len(pairs)}
+
+
+def stop_early(cases: list[dict], planned: int) -> bool:
+    """Whether the answer is already clear: 2 cases beyond noise in the same direction (helps or hurts), with cases
+    still to run."""
+    return len(cases) < planned and len(cases) >= AGREE and grade(cases)["result"] in ("helps", "hurts")
+
+
+def _num(k: float) -> str:
+    return f"{k:.1f}".rstrip("0").rstrip(".") if k != int(k) else f"{int(k):,}"
+
+
+def verdict_text(cases: list[dict], g: dict, judge: dict | None, notes: list[str] | None = None) -> str:
     def total(arm: str, name: str) -> float:
         return sum(c[arm][name] or 0 for c in cases)
     checked = [c for c in cases if c["with"]["check_ok"] is not None and c["without"]["check_ok"] is not None]
@@ -742,13 +887,18 @@ def verdict_text(cases: list[dict], g: dict, judge: dict | None) -> str:
         wo = f"{sum(c['without']['check_ok'] for c in checked)} of {len(checked)}, {fc(total('without', 'failed_calls'))}"
     else:
         w, wo = fc(total("with", "failed_calls")), fc(total("without", "failed_calls"))
-    text = f"With the fix: {w}. Without: {wo}."
+    t = g.get("tries")
+    text = (f"Fixed in {t['fixed']} of {t['of']} tr{'y' if t['of'] == 1 else 'ies'}. " if t and t["of"] else "") + \
+        f"With the fix: {w}. Without: {wo}."
     name = g["deciding"]
     if g["result"] == "too few cases":
         text += " One case is too few to tell a real effect from noise."
     elif name:
-        k = g["measures"][name]["noise"]
+        m = g["measures"][name]
+        k = m["noise"]
         phrase = next(f(k) for n, _, f in MEASURES if n == name)
+        if m.get("noise_cases", 1) > 1:
+            phrase += f" on average over {m['noise_cases']} cases"
         tail = {"helps": "so this is beyond noise.", "within noise": "so this is within noise.",
                 "hurts": "so this is beyond noise, and worse with the fix."}.get(g["result"])
         if g["result"] == "mixed":
@@ -756,6 +906,8 @@ def verdict_text(cases: list[dict], g: dict, judge: dict | None) -> str:
             worse = [WORDS[n][1] for n, m in g["measures"].items() if m["beyond_noise"] and not m["better"]]
             tail = f"so this is beyond noise but mixed: {', '.join(better)}, and {', '.join(worse)}."
         text += f" The two runs without it {phrase}, {tail}"
+    for note in notes or []:
+        text += f" {note}"
     if judge:
         k = sum(1 for c in judge["cases"] if c["preferred"] == "with")
         text += (f" A blind model judge preferred the run with the fix in {k} of {len(judge['cases'])} cases "
@@ -778,23 +930,57 @@ def latest_paired(conn, opportunity_key: str):
                         "ORDER BY started DESC LIMIT 1", (opportunity_key,)).fetchone()
 
 
+class UsageLimit(Exception):
+    """claude -p said the plan's usage limit is reached: stop, and wait for the next window (lab.py)."""
+
+    def __init__(self, message: str, resets: datetime | None = None):
+        super().__init__(message)
+        self.resets = resets
+
+
+USAGE_LIMIT = re.compile(r"usage limit|limit reached|hit your (?:\w+ )?limit|rate[ _]limit|limit will reset|"
+                         r"resets? (?:at|in) ", re.I)
+
+
+def usage_limit(events: list[dict]) -> UsageLimit | None:
+    """The usage limit a claude -p run stopped at, from its result event, or None. Claude Code words it as text (for
+    example `Claude AI usage limit reached|1765400000` or `You've hit your limit · resets 3pm`); a trailing |epoch is
+    read as the reset time. Not confirmed live: the wording is matched loosely."""
+    done = next((ev for ev in reversed(events) if ev.get("type") == "result"), None)
+    if not done or not (done.get("is_error") or done.get("subtype") not in (None, "success")):
+        return None
+    text = " ".join(str(x) for x in [done.get("result"), *(done.get("errors") or [])] if x)
+    if done.get("subtype") in ("error_max_budget_usd", "error_max_turns") or not USAGE_LIMIT.search(text):
+        return None
+    m = re.search(r"\|(\d{9,11})\b", text)
+    resets = datetime.fromtimestamp(int(m.group(1)), timezone.utc) if m else None
+    return UsageLimit(text[:200], resets)
+
+
 def paired_test(conn, t, details: dict, data_dir: Path, runner, rng) -> tuple[str, dict]:
-    """Each case without the fix, then with it; the first case once more without it, for the noise band. Then the
-    judge, only when no case has a check. Returns (result, details to store)."""
+    """Each case without the fix, then with it, then once more without it for the noise band (every case, or the first
+    only when the plan said so). Stops early once 2 cases are beyond noise the same way. Then the judge, only when no
+    case has a check. Returns (result, details to store); details["sessions"] is how many sessions ran. A usage limit
+    raises UsageLimit."""
     entry = catalog.by_id(catalog.load(conn)).get(t["entry_id"]) if t["entry_id"] else None
-    cases, judged, error = [], [], None
-    for n, case in enumerate(details.get("cases", [])):
+    every = details.get("noise", "first") == "every"
+    planned = details.get("cases", [])
+    cases, judged, error, sessions = [], [], None, 0
+    for n, case in enumerate(planned):
         run = conn.execute("SELECT * FROM run WHERE run_key = ?", (case["run"],)).fetchone()
         if not run:
             error = f"run {case['run']} is no longer in the store"
             break
         arms = {}
-        for arm in ("without", "with", "noise") if n == 0 else ("without", "with"):
+        for arm in ("without", "with", "noise") if n == 0 or every else ("without", "with"):
             folder, repo = make_folder(run, replays_dir(data_dir) / t["id"] / f"{n}-{arm}")
             try:
                 if arm == "with":
                     place_fix(folder, details.get("fix"), entry)
+                sessions += 1
                 arms[arm] = arm_run(conn, run, folder, case, runner)
+            except UsageLimit:
+                raise
             except Exception as e:  # recorded, so test_status can say what went wrong
                 error = f"{type(e).__name__}: {e}"
             finally:
@@ -804,15 +990,25 @@ def paired_test(conn, t, details: dict, data_dir: Path, runner, rng) -> tuple[st
         if error:
             break
         if details.get("use_judge"):
+            sessions += 1
             judged.append(judge_case(conn, run, arms, replays_dir(data_dir) / t["id"] / f"{n}-judge", runner, rng))
-        cases.append({"run": case["run"], **{k: {f: v for f, v in a.items() if f not in ("answer", "changes")}
+        cases.append({"run": case["run"], **{k: {f: v for f, v in a.items() if f not in ("answer", "changes", "limit")}
                                               for k, a in arms.items()}})
-    out = {**details, "results": cases, "error": error}
+        if not judged and stop_early(cases, len(planned)):
+            break
+    out = {**details, "results": cases, "error": error, "sessions": sessions}
     if error:
         return "error", out
     g = grade(cases)
     judge = {"cases": judged, "evidence": "weaker"} if judged else None
-    out.update(verdict=g, text=verdict_text(cases, g, judge), **({"judge": judge} if judge else {}))
+    notes = []
+    if len(cases) < len(planned):
+        out["stopped_early"] = True
+        notes.append(f"Stopped after {len(cases)} of {len(planned)} cases: the answer was clear.")
+    if not every and len(cases) > 1:
+        notes.append("The second run without the fix was made for the first case only: the weekly limit left too "
+                     "few sessions for every case.")
+    out.update(verdict=g, text=verdict_text(cases, g, judge, notes), **({"judge": judge} if judge else {}))
     return g["result"], out
 
 
@@ -828,12 +1024,18 @@ def run_job(data_dir: Path, ids: list[str], runner=None, rng=None) -> None:
         if t["kind"] == "paired":
             try:
                 result, stored = paired_test(conn, t, details, data_dir, runner, rng)
+            except UsageLimit as e:
+                conn.execute("UPDATE test_run SET ended = ?, result = 'error', details = ? WHERE id = ?",
+                             (now(), json.dumps({**details, "error": f"usage limit: {e}"}), tid))
+                shutil.rmtree(replays_dir(data_dir) / tid, ignore_errors=True)
+                conn.close()
+                raise
             except Exception as e:
                 result, stored = "error", {**details, "error": f"{type(e).__name__}: {e}"}
             finally:
                 shutil.rmtree(replays_dir(data_dir) / tid, ignore_errors=True)
-            conn.execute("UPDATE test_run SET ended = ?, result = ?, details = ? WHERE id = ?",
-                         (now(), result, json.dumps(stored), tid))
+            conn.execute("UPDATE test_run SET ended = ?, result = ?, details = ?, sessions = coalesce(?, sessions) "
+                         "WHERE id = ?", (now(), result, json.dumps(stored), stored.get("sessions"), tid))
             continue
         entry = catalog.by_id(catalog.load(conn)).get(t["entry_id"]) if t["entry_id"] else None
         results, error = [], None
