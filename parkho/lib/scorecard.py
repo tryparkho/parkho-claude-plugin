@@ -758,7 +758,47 @@ def tested_without(conn, opportunity_key: str | None) -> str | None:
     t = conn.execute("SELECT started, details FROM test_run WHERE kind = 'ablate' AND opportunity_key = ? "
                      "AND result NOT IN ('running', 'error') ORDER BY started DESC LIMIT 1", (opportunity_key,)).fetchone()
     said = json.loads(t["details"] or "{}").get("without_it") if t else None
-    return f"tested without it on {str(t['started'])[:10]}: {said} (the live verdict stands)" if said else None
+    if said:
+        return f"tested without it on {str(t['started'])[:10]}: {said} (the live verdict stands)"
+    if ablate_due(conn, opportunity_key) and not ablatable(conn, opportunity_key):
+        return ("not tested without it: Parkho replays a fix without it only when it knows the fix's exact text (a "
+                "fix applied with /parkho:apply, or CLAUDE.md lines it can read back whole)")
+    return None
+
+
+ABLATE_AFTER = timedelta(days=14)   # an applied fix still Measuring this long after it was applied (#19)
+ABLATE_RUNS_LEFT = 5                # ... with more runs than this left (or none in sight)
+
+
+def ablate_due(conn, opportunity_key: str, now=None) -> bool:
+    """Whether a fix you applied is due a test without it (#19): still Measuring 14 days after it was applied, on runs
+    like it, with more than 5 runs left or none in sight."""
+    from datetime import datetime, timezone
+    r = conn.execute("SELECT min(c.ts) AS ts FROM setup_change c JOIN change_score s ON s.change_id = c.id AND "
+                     "s.measure = 'step_ins' WHERE c.source = 'parkho_fix' AND c.opportunity_key = ? AND s.broad = 0 "
+                     "AND s.verdict = ? AND (s.runs_left IS NULL OR s.runs_left > ?)",
+                     (opportunity_key, MEASURING, ABLATE_RUNS_LEFT)).fetchone()
+    when = parse_ts(r["ts"]) if r and r["ts"] else None
+    return bool(when) and (now or datetime.now(timezone.utc)) - when >= ABLATE_AFTER
+
+
+def ablatable(conn, opportunity_key: str) -> dict | None:
+    """The fix a test without it removes and places again: the applied draft's CLAUDE.md line or skill (/parkho:apply),
+    else CLAUDE.md lines applied with /parkho:apply-fix whose exact text the store has (setup_changes.exact_claude_md).
+    None when Parkho does not know it exactly."""
+    draft = conn.execute("SELECT * FROM fix_draft WHERE opportunity_key = ? AND applied_ts IS NOT NULL "
+                         "ORDER BY version DESC LIMIT 1", (opportunity_key,)).fetchone()
+    if draft is not None and draft["fix"]:
+        fix = json.loads(draft["fix"])
+        if fix.get("fix_type") in ("claude_md", "use_what_you_have"):
+            return {"claude_md": fix["text"]}
+        if fix.get("fix_type") in ("skill", "skill_edit"):
+            name = Path(draft["target"] or fix["target"]).parent.name
+            return {"skill": {"name": name, "text": fix["text"]}} if name else None
+        return None
+    import setup_changes
+    text = setup_changes.exact_claude_md(conn, opportunity_key)
+    return {"claude_md": text} if text else None
 
 
 def track_record(conn) -> str | None:

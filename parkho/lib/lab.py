@@ -51,6 +51,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import applier  # noqa: E402
 import offers  # noqa: E402
+import scorecard  # noqa: E402
 from ingest import DEFAULT_ROOT, connect, now  # noqa: E402
 
 KINDS = ("draft", "test", "ablate")
@@ -156,26 +157,14 @@ def test_candidates(conn) -> list[tuple[str, dict]]:
     return out
 
 
-ABLATE_AFTER = timedelta(days=14)   # an applied fix still Measuring this long after it was applied
-ABLATE_RUNS_LEFT = 5                # ... with more runs than this left (or none in sight)
-
-
-def fix_of_applied(draft) -> dict | None:
-    """The fix an ablation removes and places, from the applied draft: a CLAUDE.md line or a skill."""
-    if not draft or not draft["applied_ts"] or not draft["fix"]:
-        return None
-    fix = json.loads(draft["fix"])
-    if fix.get("fix_type") in ("claude_md", "use_what_you_have"):
-        return {"claude_md": fix["text"]}
-    if fix.get("fix_type") in ("skill", "skill_edit"):
-        name = Path(draft["target"] or fix["target"]).parent.name
-        return {"skill": {"name": name, "text": fix["text"]}} if name else None
-    return None
+ABLATE_AFTER = scorecard.ABLATE_AFTER      # an applied fix still Measuring this long after it was applied
+ABLATE_RUNS_LEFT = scorecard.ABLATE_RUNS_LEFT  # ... with more runs than this left (or none in sight)
 
 
 def ablate_candidates(conn) -> list[tuple[str, str, dict, list[str]]]:
     """(opportunity, change id, fix, runs after it) for applied fixes still Measuring 14 days after they were applied,
-    with more than 5 runs left, never tested without them (a failed one is tried again after RETRY_AFTER)."""
+    with more than 5 runs left, never tested without them (a failed one is tried again after RETRY_AFTER), whose exact
+    text Parkho knows (scorecard.ablatable); the rest are skipped, and Your changes says so."""
     t = datetime.now(timezone.utc)
     rows = conn.execute(
         "SELECT c.opportunity_key, min(c.id) AS change_id, min(c.ts) AS ts, s.after_runs FROM setup_change c "
@@ -193,9 +182,7 @@ def ablate_candidates(conn) -> list[tuple[str, str, dict, list[str]]]:
         when = _parse(r["ts"])
         if not when or t - when < ABLATE_AFTER:
             continue
-        draft = conn.execute("SELECT * FROM fix_draft WHERE opportunity_key = ? AND applied_ts IS NOT NULL "
-                             "ORDER BY version DESC LIMIT 1", (r["opportunity_key"],)).fetchone()
-        fix = fix_of_applied(draft)
+        fix = scorecard.ablatable(conn, r["opportunity_key"])  # a /parkho:apply draft, or exact apply-fix lines
         if fix:
             out.append((r["opportunity_key"], r["change_id"], fix, json.loads(r["after_runs"] or "[]")))
     return out

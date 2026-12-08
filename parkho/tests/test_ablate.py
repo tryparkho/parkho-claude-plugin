@@ -37,6 +37,27 @@ class AblateTestCase(QueueTestCase):
         self.digest()
         return key
 
+    def applied_with_apply_fix(self, days_ago: int, line: str = LINE) -> str:
+        """A fix applied through /parkho:apply-fix (no stored draft): the line written to CLAUDE.md and `decide`
+        applied, dated days_ago, with one more run of the same request since. Returns its key."""
+        key = self.store()
+        md = self.repo_path / "CLAUDE.md"
+        md.write_text(md.read_text() + line + "\n")
+        self.mcp().tool_decide({"ref": key, "decision": "applied", "fix_type": "claude_md", "target": str(md)})
+        self.digest()
+        when = (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat(timespec="seconds")
+        conn = self.conn()
+        self.assertEqual(conn.execute("UPDATE setup_change SET ts = ? WHERE opportunity_key = ? AND source = "
+                                      "'parkho_fix'", (when, key)).rowcount, 1)
+        conn.execute("UPDATE decision SET ts = ? WHERE opportunity_key = ?", (when, key))
+        conn.commit()
+        today = datetime.now(timezone.utc)
+        self.session(self.repo_path, ts=today.strftime("%Y-%m-%dT08:00:00Z"), prompt=REQUEST, command="make test",
+                     error="Error: missing fixed.txt")
+        self.digest()
+        self.allow(40)
+        return key
+
     def score(self, key: str) -> dict:
         return self.rows("SELECT s.* FROM change_score s JOIN setup_change c ON c.id = s.change_id "
                          "WHERE c.opportunity_key = ? AND s.measure = 'step_ins'", key)[0]
@@ -133,6 +154,26 @@ class RunTest(AblateTestCase):
         import card
         [entry] = [c for c in card.changes(self.conn()) if c["verdict"] == "Measuring"]
         self.assertTrue(any("Removing it brings the problem back" in x for x in entry["lines"]), entry["lines"])
+
+    def test_a_claude_md_line_applied_with_apply_fix_is_tested_without_it_when_its_exact_text_is_known(self):
+        key = self.applied_with_apply_fix(days_ago=20)
+        self.assertEqual(self.score(key)["verdict"], "Measuring")
+        self.assertEqual(self.rows("SELECT * FROM fix_draft WHERE applied_ts IS NOT NULL"), [])  # no draft applied
+        self.work()
+        [t] = self.ablations()
+        self.assertEqual((t["opportunity_key"], t["result"]), (key, "helps"))
+        self.assertEqual(json.loads(t["details"])["fix"], {"claude_md": LINE})
+
+    def test_an_apply_fix_line_whose_exact_text_is_not_known_is_skipped_and_your_changes_says_so(self):
+        long = "Create fixed.txt before running make test; " + "keep the release notes short and plain. " * 8
+        self.assertGreater(len(long), 300)  # the store keeps 300 characters of a line: not its exact text
+        key = self.applied_with_apply_fix(days_ago=20, line=long)
+        self.work()
+        self.assertEqual(self.ablations(), [])
+        self.assertEqual(self.rows("SELECT * FROM job WHERE kind = 'ablate'"), [])
+        import card
+        [entry] = [c for c in card.changes(self.conn()) if c["verdict"] == "Measuring"]
+        self.assertTrue(any(x.startswith("not tested without it:") for x in entry["lines"]), entry["lines"])
 
     def test_it_runs_once_per_fix(self):
         self.applied(days_ago=20)

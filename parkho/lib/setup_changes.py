@@ -133,6 +133,21 @@ def _claude_md(conn, root: str, stamp: str) -> list[dict]:
     return out
 
 
+def exact_claude_md(conn, opportunity_key: str) -> str | None:
+    """The CLAUDE.md lines a fix applied through /parkho:apply-fix added, when the store knows their exact text: every
+    change it made is a CLAUDE.md line added, and each line's kept text (redacted, cut at LINE_CHARS) still hashes to
+    the line's own hash, so nothing was masked or cut. None otherwise (#19: such a fix is not tested without it)."""
+    rows = conn.execute("SELECT kind, action, name, detail FROM setup_change WHERE opportunity_key = ? AND "
+                        "source = 'parkho_fix' ORDER BY ts, name", (opportunity_key,)).fetchall()
+    lines = []
+    for kind, action, name, detail in rows:
+        text = json.loads(detail or "{}").get("text") or ""
+        if kind != "claude_md_line" or action != "added" or h(_norm(text)) != name.rpartition(":")[2]:
+            return None
+        lines.append(text)
+    return "\n".join(lines) or None
+
+
 def line_times(conn, repos, stamp: str) -> dict[tuple[str, str], str]:
     """{(CLAUDE.md file, line hash): since when the line is there} for every line in your CLAUDE.md files now, for
     #9's stale-line checks. "" means there all along (the baseline: on the first look, or with no added row); a line
