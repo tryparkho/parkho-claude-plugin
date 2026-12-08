@@ -134,3 +134,17 @@ class RunUnitsTest(StoreTestCase):
         t.call()
         first, again = self.run_row(t)
         self.assertEqual((first["step_ins"], again["asked_again"], again["step_ins"]), (0, 1, 1))
+
+    # ------------------------------------------------------------ the cost_unit setting
+
+    def test_cost_is_shown_in_dollars_unless_you_choose_tokens(self):
+        import units
+        self.digest()
+        mcp = self.mcp()
+        self.assertIn("cost_unit: dollars (default)", mcp.tool_settings({}))
+        self.assertEqual(units.cost_unit(mcp.store()), "dollars")
+        self.assertIn("cost_unit → tokens", mcp.tool_settings({"cost_unit": "tokens"}))
+        self.assertEqual(units.cost_unit(mcp.store()), "tokens")
+        with self.assertRaises(mcp.ToolError):
+            mcp.tool_settings({"cost_unit": "euros"})
+        self.assertIn("cost_unit", mcp.TOOLS["settings"][1]["properties"])

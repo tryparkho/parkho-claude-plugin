@@ -544,7 +544,7 @@ CREATE TABLE IF NOT EXISTS test_run (
 -- Not rebuilt: your Parkho settings (/parkho:settings).
 CREATE TABLE IF NOT EXISTS setting (
   key   TEXT PRIMARY KEY,   -- internet (on | off) | weekly_test_sessions (a number) | proactive_help (on | off)
-                          -- | holdout (on | off)
+                          -- | holdout (on | off) | cost_unit (dollars | tokens)
   value TEXT
 );
 

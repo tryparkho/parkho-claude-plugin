@@ -470,6 +470,9 @@ SETTINGS = {
     "holdout": ("on", "on | off. On (the default): 1 in 10 of those past fixes and session-start notes, chosen at "
                       "random, is held back and only recorded, so the scorecard can compare your runs with and "
                       "without them. Off: every one is given."),
+    "cost_unit": ("dollars", "dollars | tokens. Dollars (the default): cost is shown in dollars at API prices "
+                             "(on a subscription plan, what the same tokens would cost on the API, not a bill); a "
+                             "model with no known price is shown in tokens. Tokens: cost is always shown in tokens."),
 }
 ON_OFF = ("internet", "proactive_help", "holdout")  # settings that are on or off
 
@@ -493,6 +496,13 @@ def tool_settings(args: dict) -> str:
             raise ToolError("weekly_test_sessions must be a whole number from 0 to 200")
         conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('weekly_test_sessions', ?)", (str(int(n)),))
         changed.append(f"weekly test sessions → {int(n)}")
+    if args.get("cost_unit") is not None:
+        import units
+        value = str(args["cost_unit"]).lower()
+        if value not in units.COST_UNITS:
+            raise ToolError("cost_unit must be dollars or tokens")
+        conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('cost_unit', ?)", (value,))
+        changed.append(f"cost_unit → {value}")
     lines = [("changed: " + ", ".join(changed)) if changed else "Parkho settings:"]
     for key, (default, what) in SETTINGS.items():
         value = replay.setting(conn, key)
@@ -779,12 +789,14 @@ TOOLS = {
     "settings": ("Parkho's settings: internet access for the catalog download (off by default), the weekly limit "
                  "of test sessions (not set by default: no tests), and proactive help, past fixes given to Claude "
                  "after a failed command and a fix offered at the end of a task (on by default), and holdout, 1 in 10 of "
-                 "that help held back at random to measure it (on by default). Without arguments it only shows them; change one only "
+                 "that help held back at random to measure it (on by default), and cost_unit, cost shown in dollars "
+                 "at API prices (the default) or in tokens. Without arguments it only shows them; change one only "
                  "after the user said so.",
                  _schema({"internet": {"type": "string", "enum": ["on", "off"]},
                           "weekly_test_sessions": {"type": "integer", "minimum": 0, "maximum": 200},
                           "proactive_help": {"type": "string", "enum": ["on", "off"]},
-                          "holdout": {"type": "string", "enum": ["on", "off"]}}), tool_settings),
+                          "holdout": {"type": "string", "enum": ["on", "off"]},
+                          "cost_unit": {"type": "string", "enum": ["dollars", "tokens"]}}), tool_settings),
     "test_plan": ("What testing a fix on the user's own past requests would do and cost: which runs, how many "
                   "Claude Code sessions, what the replay may run, and the weekly limit left. Starts nothing. A paired "
                   "test runs each past request with and without the fix (a public skill's entry, or the drafted fix), "
