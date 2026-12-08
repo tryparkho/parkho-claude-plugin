@@ -44,7 +44,17 @@ Your store, what you chose (**Dismiss**, **Never**) and your settings carry over
 |---|---|
 | `/parkho:check-opportunities` | Reads what is new in your history, then lists what is worth fixing, numbered, each with how often it happened and its cheapest fix, as code found them. Changes no file. Whether your setup already covers one, or conflicts with it, `apply-fix` checks for the one you pick. Below the list, **Your changes**: each change to your setup with its verdict (see below). |
 | `/parkho:apply-fix <number>` | Drafts the fix for one opportunity from your own past sessions, shows it with the exact change, and applies it only after you choose **Apply**. **Dismiss** hides it for now; **Never** stops it for good. For a text fix (a skill, a text-only public skill, a CLAUDE.md line, a hook or a permission rule) it can first test it on your past requests, with and without it ([Tests](#tests-before-a-fix-ships)). |
-| `/parkho:settings` | Shows and changes Parkho's settings: internet access for the catalog download (off until you turn it on), the weekly limit on test sessions (unset until you choose one), past fixes for Claude after a failed command and the session-start note (`proactive_help`, on until you turn it off), and holding back 1 in 10 of those to measure them (`holdout`, on until you turn it off). |
+| `/parkho:settings` | Shows and changes Parkho's settings: internet access for the catalog download (off until you turn it on), the weekly limit on test sessions (unset until you choose one), past fixes for Claude after a failed command and the session-start note (`proactive_help`, on until you turn it off), and holding back 1 in 10 of those to measure them (`holdout`, on until you turn it off), and whether cost is shown in dollars at API prices or in tokens (`cost_unit`, dollars until you choose tokens). |
+
+## Step-ins, cost and Claude's time
+
+Parkho counts what a problem costs, and what a fix saves, in three units, always in this order: "12 step-ins · $3.40 at API prices · 25 min of Claude's time".
+
+1. **Step-ins** come first: the times you had to act in a run. A step-in is asking again, saying no to a call, interrupting, running a command yourself (`!`), or approving a permission prompt (in a subagent too). Parkho counts each exactly. Each opportunity names its step-in in its own words: "stepping in to fix it" for a recurring error, "approving the same call" when calls are blocked again and again, "retyping the same instruction" for a repeated instruction, "running them yourself" for commands you run by hand, and "stepping in" for a struggle with a workflow.
+2. **Cost**, "at API prices": dollars from each API request's tokens, split into input, cache writes, cache reads and output, at the prices in [`lib/prices.json`](lib/prices.json). That file names the date and the Anthropic pricing page its prices came from, and is updated with each release. A request split over several transcript lines is counted once. On a subscription plan this is what the same tokens would cost on the API, not a bill; it tells you how fast you reach your plan's limits. A model with no price in the file (and fast mode, or any pricing the file does not hold) is shown in tokens, never priced by guess. `/parkho:settings cost_unit tokens` shows tokens everywhere.
+3. **Claude's time**: the run's active seconds (gaps over 5 minutes not counted). While Claude works you may be doing something else, so this is Claude's time, never yours.
+
+**A fix's own cost.** A CLAUDE.md line, or a skill's name and description, is loaded into every session in its scope. Parkho estimates its cost as its tokens (about 4 characters each) × the sessions in that scope × the cache-read price, plus one cache write per session. Every gain Parkho shows is net of it.
 
 ## Public skills
 
@@ -62,7 +72,7 @@ A public skill is a skill, plugin or MCP server someone else wrote and published
 
 Parkho scores every change to your setup on your own runs: the runs before it against the runs after it. Each change gets one verdict, shown under **Your changes** in `/parkho:check-opportunities` and in `/parkho:apply-fix`:
 
-- **Helps**: its main measure got better, beyond the noise, and neither guard (done right, tokens) got worse.
+- **Helps**: its main measure got better, beyond the noise, and neither guard (done right, cost) got worse. Cost is guarded at API prices when every run compared has a price, otherwise in tokens.
 - **Hurts**: its main measure or a guard got worse, beyond the noise.
 - **No effect**: 15 or more runs after it, and the difference stays within 10% of before.
 - **Not enough runs yet (5 before, 3 after)**: fewer than 5 runs on either side, or not clear yet.
@@ -70,10 +80,10 @@ Parkho scores every change to your setup on your own runs: the runs before it ag
 Each verdict comes with its numbers: runs before and after, the measure, its value before and after, and a 90% interval (a bootstrap, seeded, so the same runs always give the same numbers).
 
 - **Which runs.** For a fix applied through `/parkho:apply-fix`, the runs where its problem could happen: the same commands, the same request, the calls that hit the same error, in the same repository. For any other change (your own edit, a new model or Claude Code version), every run in its repository, or everywhere for a global change; these are marked **broad**.
-- **Measures.** Done right (the run's last test, lint or build passed; runs with no check are left out), your corrections (asked again, said no, interrupted), struggle (errors, the same error again, the longest error chain), time (active seconds) and tokens. A fix's main measure follows what it was for: that error per run for a recurring error, the commands you ran yourself and time for a script or hook, asking again for a repeated request, done right and struggle for a skill.
+- **Measures.** Done right (the run's last test, lint or build passed; runs with no check are left out), your corrections (asked again, said no, interrupted), step-ins, struggle (errors, the same error again, the longest error chain), Claude's time (active seconds), tokens, and cost at API prices. A fix's main measure follows what it was for: that error per run for a recurring error, the commands you ran yourself and time for a script or hook, asking again for a repeated request, done right and struggle for a skill.
 - **One model.** When your model changed inside the window, only runs on one model are compared, and the verdict says so.
 - **Proposals, never actions.** A fix with **No effect** becomes an **Archive** row, and one that **Hurts** a **Roll back** row, in `/parkho:check-opportunities`. Each takes one **Apply** in `/parkho:apply-fix`; nothing is removed by itself. Broad results are shown but never become a row.
-- **Receipt.** At most once a month, the list starts with what your fixes saved: "Your fixes saved about 2 hours over 40 runs this month" (median time saved per run, times runs in the last 30 days, over fixes you applied through Parkho that Help, each scored on its matching runs; a run after two such fixes counts once).
+- **Receipt.** At most once a month, the list starts with what your fixes spared you: "Your fixes spared you 40 step-ins this month, about $12 at API prices and 2 hours of Claude's time" (the median saved per run in each unit, times runs in the last 30 days, over fixes you applied through Parkho that Help, each scored on its matching runs; a run after two such fixes counts once). Cost is net of the fixes' own cost over those 30 days, and a unit with nothing saved is left out.
 
 ### Parkho's own help, held back 1 in 10
 
@@ -204,3 +214,5 @@ The plugin starts an MCP server, `transcript-store`, that the three commands use
 Tests use `unittest` with synthetic transcripts and a store in a temp folder; they never read your real store or `~/.claude`. From the repository root: `python3 -m unittest discover -s parkho/tests -t parkho`. See [tests/README.md](tests/README.md). After changing the store, also run `python3 parkho/lib/verify.py --data <a test store>`.
 
 Hooks that answer within a turn (`hooks/fix_memory.py`, `hooks/session_note.py`) use `lib/hook_io.py`: they open the store read-only, never write SQLite, append what they must record to `<store>/pending/<table>.jsonl` (the digest imports it into the kept table of that name with `hook_io.import_pending`), and print nothing and exit 0 on any error. Keep their imports light (`lib/lessons.py` imports only `extract`).
+
+Anything that shows step-ins, cost or time uses `lib/units.py` (pure, standard library): `step_ins(run)`, `request_cost`, `tally`, `fix_own_cost`, `net_gain`, `fmt(...)` for "N step-ins · $X at API prices · M min of Claude's time", and `cost_unit(conn)` for the setting. Never word minutes as the developer's time. Update `lib/prices.json` (its `date` and `source` too) with each release.
