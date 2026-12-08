@@ -556,6 +556,10 @@ CREATE TABLE IF NOT EXISTS test_run (
 CREATE TABLE IF NOT EXISTS setting (
   key   TEXT PRIMARY KEY,   -- internet (on | off) | weekly_test_sessions (a number) | proactive_help (on | off)
                           -- | holdout (on | off) | cost_unit (dollars | tokens)
+                          -- | background_tests_per_week (a number; 0 off) | background_tests_config_seen (the
+                          -- userConfig value last taken in) | background_consent (allow | not_now) and its _ts
+                          -- | background_consent_asked (JSON surfaces) | background_on_battery (on | off)
+                          -- | lab_paused_until (UTC: a usage limit pauses background work)
   value TEXT
 );
 
@@ -656,18 +660,19 @@ CREATE TABLE IF NOT EXISTS fix_forecast (
   computed_ts       TEXT NOT NULL
 ) WITHOUT ROWID;
 
--- Not rebuilt: background work Parkho starts on its own (lab.py): drafting a fix now; tests later (#16). Each job
--- counts its sessions against your weekly limit (weekly_test_sessions), together with test_run.
+-- Not rebuilt: background work Parkho starts on its own (lab.py), a queue: drafting a fix (#15), testing a drafted fix
+-- (#16), testing an applied fix without it (#19). Each job counts its sessions once against the weekly counter, with
+-- test_run (a test job's own test_run, details.job, is not counted again); a queued job only reserves them.
 CREATE TABLE IF NOT EXISTS job (
   id              TEXT PRIMARY KEY,
-  kind            TEXT NOT NULL,     -- draft
+  kind            TEXT NOT NULL,     -- draft | test | ablate
   opportunity_key TEXT,
-  started         TEXT NOT NULL,
+  started         TEXT NOT NULL,     -- when queued; when it started running, once it does
   ended           TEXT,
-  sessions        INTEGER NOT NULL,  -- Claude Code sessions it started
-  status          TEXT NOT NULL,     -- running | done | error
+  sessions        INTEGER NOT NULL,  -- Claude Code sessions it started (queued: the most it may use; cancelled: 0)
+  status          TEXT NOT NULL,     -- queued | running | done | error | cancelled
   cost_usd        REAL,              -- total_cost_usd that claude -p reported
-  details         TEXT               -- JSON: how it ended, an error
+  details         TEXT               -- JSON: how it ended, an error; test: fix, test_id, result; usage_limit 1
 );
 
 -- Not rebuilt: fixes drafted in the background (lab.py), one row per version. Never written to a file until you

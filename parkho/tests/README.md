@@ -46,3 +46,7 @@ Background drafts (`lab.py`): `StoreTestCase` points `PSL_CLAUDE_BIN` at a file 
 ## Live checks (not run in CI)
 
 `tests/live/` holds scripts that start real `claude -p` runs and spend a few cents; `unittest discover` skips them (they are not named `test_*.py`). `python3 parkho/tests/live/live_sandbox_budget.py` repeats issue #13 checks 2 and 3: the sandbox settings background runs use (no writes outside the worktree, no network, writes inside work, plus a control run with the sandbox off) and how `--max-budget-usd` and `--max-turns` stop a run (exit 1; json `subtype` `error_max_budget_usd` / `error_max_turns`). Runs use `--safe-mode --no-session-persistence`, so no plugin hook or transcript touches your store.
+
+`python3 parkho/tests/live/live_replay_args.py` (#16) starts one replay with exactly the arguments `replay.claude_args` builds (about $0.01 on haiku, capped at $0.10) and checks the disk: the worktree's CLAUDE.md and skills load, your installed plugins do not, no web tool is offered, Write and Bash cannot write outside the worktree, the network is unreachable, and a write inside works. Last run 2026-12-08 on Claude Code 2.1.339: all pass.
+
+Background work in unit tests: `tests/test_lab_queue.py` puts a fake `claude` on `PSL_CLAUDE_BIN` (it answers a draft and stream-json replays; a mode file makes it show no effect or a usage limit) and drives `lab.work(wait=False)`. `PSL_LAB_NO_SPAWN=1` stops any process from starting; `PSL_LAB_IDLE_S`, `PSL_LAB_MAX_WAIT_S` and `PSL_LAB_POWER` (ac | battery) stand in for the idle wait and the power source.
