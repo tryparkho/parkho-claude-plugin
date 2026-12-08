@@ -18,7 +18,7 @@ claude plugin marketplace add tryparkho/parkho-claude-plugin
 claude plugin install parkho@parkho
 ```
 
-Then start a new session: its first start builds your store, and the three commands appear as `/parkho:check-opportunities`, `/parkho:apply-fix` and `/parkho:settings`.
+Then start a new session: its first start builds your store, and the commands appear as `/parkho:check-opportunities`, `/parkho:apply-fix`, `/parkho:apply` and `/parkho:settings`.
 
 ## Updating
 
@@ -44,6 +44,7 @@ Your store, what you chose (**Dismiss**, **Never**) and your settings carry over
 |---|---|
 | `/parkho:check-opportunities` | Reads what is new in your history, then lists what is worth fixing, numbered, each with how often it happened and its cheapest fix, as code found them. Changes no file. Whether your setup already covers one, or conflicts with it, `apply-fix` checks for the one you pick. Below the list, **Your changes**: each change to your setup with its verdict (see below). |
 | `/parkho:apply-fix <number>` | Drafts the fix for one opportunity from your own past sessions, shows it with the exact change, and applies it only after you choose **Apply**. **Dismiss** hides it for now; **Never** stops it for good. For a text fix (a skill, a text-only public skill, a CLAUDE.md line, a hook or a permission rule) it can first test it on your past requests, with and without it ([Tests](#tests-before-a-fix-ships)). |
+| `/parkho:apply <key>` | Applies a fix Parkho drafted in the background: shows the card (what it costs you, what you'd gain, how it was tested) and the exact change, then **Apply**, **Not now** or **Never**. Writes exactly that change. `/parkho:apply <key> undo` puts the file back ([A fix ready when a session starts](#a-fix-ready-when-a-session-starts)). |
 | `/parkho:settings` | Shows and changes Parkho's settings: internet access for the catalog download (off until you turn it on), the weekly limit on test sessions (unset until you choose one), past fixes for Claude after a failed command and the session-start note (`proactive_help`, on until you turn it off), and holding back 1 in 10 of those to measure them (`holdout`, on until you turn it off), and whether cost is shown in dollars at API prices or in tokens (`cost_unit`, dollars until you choose tokens). |
 
 ## Step-ins, cost and Claude's time
@@ -160,16 +161,37 @@ Where this work stands (Parkho, from your last 2 sessions on branch feat/x), not
 - **Speed.** It reads the store only and runs `git` with short timeouts, well under 300 ms.
 - **Turn it off** with `/parkho:settings proactive_help off`, which also stops past fixes and the end-of-task line.
 
+## A fix ready when a session starts
+
+When you start a new session (not on resume, `/clear` or compaction), Parkho shows at most one fix offer: one line for you, and a card that Claude also gets, so you can ask it "what's that?":
+
+```
+Parkho · fix ready · myapp
+Jest "cannot find module" keeps coming back
+Happens      9 runs a month
+Costs you    2 step-ins a run · $0.40 at API prices · 4 min of Claude's time
+You'd gain   ~18 fewer step-ins a month (likely 12 to 25) · ~$3.00 at API prices · ~35 min of Claude's time
+Not tested yet: the gain is a forecast from your history alone.
+Apply with /parkho:apply 3f2a
+```
+
+- **Which one.** A qualifying opportunity you have not decided, not snoozed, not offered in the last 7 days, and with something to gain. A fix already drafted and ready comes first, then the largest expected gain a month. One with no draft yet says "fix found" and `/parkho:apply-fix <key>` drafts it with you, as before. At most one offer a day, counting the [end-of-task line](#a-fix-when-you-finish-a-task). Only once you have run `/parkho:check-opportunities`, and not with `proactive_help` off.
+- **The numbers** (`forecast.py`). *Happens*: its runs in the last 4 weeks, as a month. *Costs you*: per run, its step-ins, cost and Claude's time over your similar runs without the problem (the same repository). *You'd gain*: runs a month × cost per run × the chance the fix works, less the fix's own cost (a CLAUDE.md line or skill listing is loaded into every session of its scope). The chance comes from the fix's paired test when there is one, else from how your past fixes of the same type scored ([Does each change help?](#does-each-change-help)), pulled towards an even chance when there are few: (helps + 1) / (scored + 2). The range ("likely 12 to 25") is the 10th to 90th percentile of a simulation of the rate and the per-run cost, with a fixed seed.
+- **Tested or not.** Until a fix has a paired test, the card says **Not tested yet** and its gain is a forecast from your history alone. With one, the line reads "Tested on 3 of your past requests: …" with the test's own sentence.
+- **Drafted in the background.** With a weekly limit of test sessions set (`/parkho:settings`), the digest at a session's start or end drafts one fix at a time for a qualifying opportunity whose fix is a text file (a CLAUDE.md line, a skill, a slash command, a subagent or a script). It runs `claude -p` with the opportunity's brief and your CLAUDE.md files in the prompt and nothing that can change anything: no tools, none of your MCP servers or settings (`--safe-mode`), no saved session, a $0.50 budget and a 3-turn cap, in an empty folder. It uses one session of your weekly limit. Code then checks the draft against your setup: one your setup already has is dropped; one that may contradict a line already there is kept and the line is shown with the change. The draft and its exact diff are stored; **no file is written**. With no limit set, nothing is drafted in the background.
+- **Apply.** `/parkho:apply <key>` shows the card and the exact change, then asks **Apply**, **Not now** (not offered again for 7 days) or **Never**. Apply writes exactly the change shown, with no model call, keeps a copy of the file as it was, and records the decision as `/parkho:apply-fix` does, so the scorecard measures it. `/parkho:apply <key> undo` puts the file back (if it has not changed since). If the file changed since drafting and the change no longer fits, nothing is written and Parkho sends you to `/parkho:apply-fix <key>`. Parkho never writes a Claude Code settings file this way: permission rules, hooks and MCP servers still go through `/parkho:apply-fix`.
+- **Speed.** The hook reads the store only and answers in under 150 ms on a store with 10,000 runs; any error prints nothing.
+
 ## A fix when you finish a task
 
 You don't have to run `/parkho:check-opportunities` to hear about an opportunity. When Claude finishes a turn and the work in this session is part of an opportunity that qualifies, Parkho shows you one line:
 
 > Parkho: The same 3 commands, values aside, in 4 runs: npm run build → npm version patch → npm publish. Fix: a script or Makefile target that runs these commands. `/parkho:apply-fix cb28` drafts it.
 
-- **Limits.** At most one line a day. Each opportunity is offered once, ever. Never one you applied, dismissed or marked Never. Never while Claude is still working: only when it has finished a turn, with no background task still running.
+- **Limits.** At most one offer a day, counting the [session-start offer](#a-fix-ready-when-a-session-starts). Each opportunity is offered here once, ever, and not within 7 days of a session-start offer of it. Never one you applied, dismissed or marked Never. Never while Claude is still working: only when it has finished a turn, with no background task still running.
 - **The words** are the opportunity's own summary and fix, written by code from counts and command templates, with secrets removed. No transcript text.
 - **The reference** (`cb28`) is the shortest start of the opportunity's key that no other row has. `/parkho:apply-fix` takes it like a key.
-- **When.** Parkho adds this session's new lines to the store in the background after each turn, so a line about this turn's work shows at the end of your next turn. If the session ends first, the line shows at the start of your next session (within a day), once you have run `/parkho:check-opportunities` at least once.
+- **When.** Parkho adds this session's new lines to the store in the background after each turn, so a line about this turn's work shows at the end of your next turn. If the session ends first, the session-start offer can show it at your next session.
 - **What it keeps.** Each line shown, and what came of it: applied, dismissed or never when you decided in `/parkho:apply-fix`, ignored after 7 days with no decision.
 - **Off.** `/parkho:settings proactive_help off` stops the lines and the after-turn reading.
 
@@ -190,7 +212,8 @@ Claude Code has no install-time step for plugins, so the first digest runs at th
 - Transcripts are read from `~/.claude/projects/`. Parkho also reads your Claude Code setup (settings, skills, plugins, agents, MCP servers) and, in each repository you worked in, the package names in its manifests (`package.json`, `pyproject.toml`, `requirements.txt`, `Cargo.toml`, `go.mod`, `Package.swift`), to match needs to public skills, and which lockfiles are at its top (`pnpm-lock.yaml`, `uv.lock`, …) with the date git first saw one, to catch a CLAUDE.md that names the old package manager. Secrets found in transcripts are redacted before they are stored.
 - **Changes to your setup.** At each digest Parkho notes what changed since the last one, and when: CLAUDE.md lines (yours and each repository's), hooks and permission rules in your settings files, skills, plugins, MCP servers, agents, commands, your model and your Claude Code version. A fix you applied through `/parkho:apply-fix` is marked with its opportunity. It keeps line text (redacted), rule text and hashes only, never settings values; hooks are kept as hashes. What your setup had when Parkho first looked counts as always there, so it starts with no changes except those with a known date (a plugin's install date, a fix you applied, a public skill it copied). Ask Claude "what changed in my setup this month?" to see them.
 - Public skills you add are copied to `~/.claude/skills/<name>/`; archived ones go to `~/.claude/parkho-archive/`.
-- Lines offered at the end of a task wait in `pending/nudge.jsonl` in the store folder until the next digest moves them into the store.
+- Lines offered at the end of a task wait in `pending/nudge.jsonl`, and offers at session start in `pending/offer.jsonl`, in the store folder until the next digest moves them into the store.
+- Fixes drafted in the background are kept in the store (`fix_draft`), never in your files until you apply one. A file `/parkho:apply` changed is copied first to `undo/` in the store folder. Background jobs log to `lab/lab.log` there.
 
 ## Internet access
 
@@ -207,7 +230,7 @@ Claude Code deletes CLI transcripts after 30 days by default. To give the digest
 
 ## Tools Claude gets
 
-The plugin starts an MCP server, `transcript-store`, that the three commands use. Claude can also use it directly: `opportunities`, `opportunity`, `workflows`, `runs`, `run`, `turn`, `event`, `brief`, `errors`, `find`, `changes` (what changed in your setup, and when), `scorecard` (each change's verdict and numbers), `sql` (read-only), and setup tools (`claude_md`, `permissions`, `hooks`, `skills`, `commands`, `agents`, `mcp_servers`, `memory`) that never return secret values, and public skill tools (`public_skill`, `public_install`), test tools (`test_plan`, `test_start`, `test_status`: a load check, a run without a skill, or a paired test of a drafted fix), and `settings`. `refresh`, `decide`, `settings` and `test_start` write only to the plugin's own store; `public_install` copies a reviewed skill into `~/.claude/skills/`, and the commands call it only after you choose **Apply**.
+The plugin starts an MCP server, `transcript-store`, that the three commands use. Claude can also use it directly: `opportunities`, `opportunity`, `workflows`, `runs`, `run`, `turn`, `event`, `brief`, `errors`, `find`, `changes` (what changed in your setup, and when), `scorecard` (each change's verdict and numbers), `sql` (read-only), and setup tools (`claude_md`, `permissions`, `hooks`, `skills`, `commands`, `agents`, `mcp_servers`, `memory`) that never return secret values, and public skill tools (`public_skill`, `public_install`), test tools (`test_plan`, `test_start`, `test_status`: a load check, a run without a skill, or a paired test of a drafted fix), and `settings`. `refresh`, `decide`, `settings` and `test_start` write only to the plugin's own store; `public_install` copies a reviewed skill into `~/.claude/skills/`, and `apply` writes a drafted fix's exact change into its one file (never a settings file); the commands call them only after you choose **Apply**.
 
 ## Development
 

@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """MCP server: lets Claude investigate your transcript store and your current Claude Code setup.
-Read-only for your files: only refresh and decide write, and only to the store.
+Read-only for your files, except public_install (a public skill you accepted) and apply (a drafted fix you chose to
+apply: exactly its stored diff, never a settings file). refresh, decide, settings and test_start write the store only.
 
 Store tools  opportunities · opportunity · workflows · workflow · runs · run · turns · turn · event · raw ·
-             errors · find · sessions · tasks · changes · scorecard · sql · schema · brief · git_outcome
+             errors · find · sessions · tasks · changes · scorecard · sql · schema · brief · git_outcome · apply
 Setup tools  claude_md · permissions · hooks · skills · skill · commands · agents · mcp_servers · memory
 Prompts      investigate <ref> · create_fix <ref>
 
 Every store answer is short and carries refs for the next level down: <session>@<turn> for a run,
 <session>#<turn> for a turn, <session>:<line> for a record. Evidence is the trimmed, redacted copy (L1); the
 original transcript lines are never returned. Setup tools return instructions, permission rules, hooks and skill
-text, never environment values or secrets. Nothing here writes a file.
+text, never environment values or secrets.
 
 Speaks MCP over stdio (newline-delimited JSON-RPC 2.0) with the standard library only. To register it:
   claude mcp add --scope user transcript-store -- python3 /absolute/path/to/mcp_server.py
@@ -529,14 +530,17 @@ SETTINGS = {
     "internet": ("off", "on | off. Off (the default): Parkho uses only the reviewed catalog shipped in this release. "
                         "On: at most once a day it downloads the reviewed catalog and the pinned files of text-only "
                         "public skills from raw.githubusercontent.com. Nothing about you is sent either way."),
-    "weekly_test_sessions": (None, "How many Claude Code sessions tests on your past requests may use in 7 days. "
-                                   "Not set: no tests run. A test of one public skill uses 1 to 4 sessions."),
+    "weekly_test_sessions": (None, "How many Claude Code sessions tests on your past requests, and fixes Parkho "
+                                   "drafts in the background, may use in 7 days. Not set: no tests run and nothing "
+                                   "is drafted in the background. A test of one public skill uses 1 to 4 sessions; "
+                                   "a background draft uses 1 (no tools, writes no file)."),
     "proactive_help": ("on", "on | off. On (the default): when a command fails with an error you hit before in this "
                              "repository, Parkho gives Claude up to 3 lines from your past runs: what fixed it and "
                              "what did not help; at each session start, Claude gets up to 5 lines on where the work "
-                             "on this branch stands (past 7 days); and when Claude finishes a task that is a "
-                             "qualifying opportunity, you see one line offering its fix (at most one a day). "
-                             "Off: none of these."),
+                             "on this branch stands (past 7 days); when a new session starts, you see at most one "
+                             "fix offer with what it would gain (/parkho:apply); and when Claude finishes a task "
+                             "that is a qualifying opportunity, you see one line offering its fix (offers: at most "
+                             "one a day). Off: none of these."),
     "holdout": ("on", "on | off. On (the default): 1 in 10 of those past fixes and session-start notes, chosen at "
                       "random, is held back and only recorded, so the scorecard can compare your runs with and "
                       "without them. Off: every one is given."),
@@ -867,8 +871,9 @@ TOOLS = {
     "memory": ("Claude's auto-memory for a project (repository path or name); without project, which projects have memory.",
                _schema({"project": {"type": "string"}}), tool_memory),
     "settings": ("Parkho's settings: internet access for the catalog download (off by default), the weekly limit "
-                 "of test sessions (not set by default: no tests), and proactive help, past fixes given to Claude "
-                 "after a failed command and a fix offered at the end of a task (on by default), and holdout, 1 in 10 of "
+                 "of test sessions (not set by default: no tests and no background drafts), and proactive help, past "
+                 "fixes given to Claude after a failed command and fixes offered at session start and at the end of a "
+                 "task (on by default), and holdout, 1 in 10 of "
                  "that help held back at random to measure it (on by default), and cost_unit, cost shown in dollars "
                  "at API prices (the default) or in tokens. Without arguments it only shows them; change one only "
                  "after the user said so.",

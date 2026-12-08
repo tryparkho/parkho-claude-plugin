@@ -302,6 +302,7 @@ def verify_lessons(conn, c: Checks) -> None:
     c.check("help_delivery kind and held_back are known values", not bad, f"{bad} rows")
     verify_help_score(conn, c)
     verify_nudges(conn, c)
+    verify_offers(conn, c)
 
 
 def verify_help_score(conn, c: Checks) -> None:
@@ -335,6 +336,36 @@ def verify_nudges(conn, c: Checks) -> None:
                 or n["decision"] is not None and n["response"] == n["decision"], k)
     per_day = conn.execute("SELECT substr(ts, 1, 10) day, count(*) n FROM nudge GROUP BY day HAVING n > 2").fetchall()
     c.check("nudge at most one a day (two where UTC and local days differ)", not per_day, [tuple(r) for r in per_day])
+
+
+OFFER_ANSWERS = (None, "applied", "dismissed", "never", "not_now", "ignored")
+DRAFT_STATUSES = ("ready", "duplicate", "refused", "error")
+
+
+def verify_offers(conn, c: Checks) -> None:
+    """#15: offers, drafts, background jobs and forecasts hold known values; a draft never names a settings file;
+    a forecast's range is ordered, and only qualifying opportunities have one."""
+    for o in conn.execute("SELECT * FROM offer"):
+        k = o["opportunity_key"]
+        c.check("offer surface and answer are known values", o["surface"] in ("session_start", "apply")
+                and o["answer"] in OFFER_ANSWERS, k)
+        c.check("offer snooze only for Not now", (o["snooze_until"] is None) == (o["answer"] != "not_now"), k)
+    for d in conn.execute("SELECT * FROM fix_draft"):
+        k = f"{d['opportunity_key']} v{d['version']}"
+        c.check("fix_draft status is known; a ready draft has a diff and a target", d["status"] in DRAFT_STATUSES
+                and (d["status"] != "ready" or (d["diff"] and d["target"])), k)
+        c.check("fix_draft never targets a settings file", not d["target"] or not Path(d["target"]).name.endswith(".json"), k)
+        c.check("fix_draft keeps its opportunity's copy", bool(json.loads(d["opportunity"]).get("signal")), k)
+    for j in conn.execute("SELECT * FROM job"):
+        c.check("job kind and status are known", j["kind"] == "draft" and j["status"] in ("running", "done", "error")
+                and j["sessions"] >= 0, j["id"])
+    for f in conn.execute("SELECT f.*, o.qualifies FROM fix_forecast f LEFT JOIN opportunity o USING (opportunity_key)"):
+        k = f["opportunity_key"]
+        c.check("fix_forecast only for a qualifying opportunity", f["qualifies"] == 1, k)
+        c.check("fix_forecast ranges are ordered", f["runs_low"] <= f["runs_month"] <= f["runs_high"]
+                and f["step_ins_low"] <= f["step_ins_mid"] <= f["step_ins_high"]
+                and f["seconds_low"] <= f["seconds_mid"] <= f["seconds_high"] and 0 <= f["chance"] <= 1, k)
+        c.check("fix_forecast is tested only with a test", (f["chance_basis"] == "paired test") == bool(f["test_id"]), k)
 
 
 def verify_scorecard(conn, c: Checks) -> None:

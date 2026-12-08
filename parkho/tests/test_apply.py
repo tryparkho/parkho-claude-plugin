@@ -46,6 +46,7 @@ class ApplyTest(LabTestCase):
         self.assertIn("restored", self.apply("undo"))
         self.assertEqual(self.claude_md.read_text(), before)
         self.assertEqual(self.rows("SELECT decision FROM decision")[0]["decision"], "dismissed")
+        self.assertEqual(self.verify().returncode, 0, self.verify().stdout)
 
     def test_a_new_file_is_removed_again_by_undo(self):
         self.claude_md.unlink()
