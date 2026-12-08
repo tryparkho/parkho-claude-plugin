@@ -23,6 +23,7 @@ from typing import Callable
 PENDING = "pending"         # folder in the store for records hooks append
 LOCK_WAIT_S = 0.2           # how long a hook waits for the pending file while a digest imports it
 MIN_SCHEMA = 14             # the first store schema with lesson and help_delivery
+REPLAY_ENV = "PARKHO_REPLAY"  # set by replay.py for every session it starts: Parkho's hooks stay silent there
 
 
 def default_data_dir() -> Path:
