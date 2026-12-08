@@ -83,11 +83,12 @@ def shown_today(records: list[dict]) -> bool:
 
 
 def held(records: list[dict], now: datetime) -> set[str]:
-    """Keys not to offer now: shown in the last 7 days, or snoozed."""
+    """Keys not to offer now: shown in the last 7 days, snoozed, or answered Never (on the band, before the digest
+    records it as a decision)."""
     out = set()
     for r in records:
         t, until = parse(r.get("ts")), parse(r.get("snooze_until"))
-        if (t and now - t < AGAIN_AFTER) or (until and until > now):
+        if (t and now - t < AGAIN_AFTER) or (until and until > now) or r.get("answer") == "never":
             out.add(r.get("opportunity_key"))
     return out
 
@@ -187,6 +188,17 @@ def record(conn, data: Path) -> int:
     n = hook_io.import_pending(conn, data, TABLE, FIELDS, required=("opportunity_key", "ts", "surface"))
     conn.execute("BEGIN IMMEDIATE")
     try:
+        import applier  # Never on the band (lib/card.py) is the same decision /parkho:apply records
+        for r in conn.execute("SELECT DISTINCT o.opportunity_key FROM offer o LEFT JOIN decision d ON "
+                              "d.opportunity_key = o.opportunity_key WHERE o.answer = 'never' AND o.surface = 'band' "
+                              "AND d.opportunity_key IS NULL").fetchall():
+            key = r[0]
+            row = conn.execute("SELECT * FROM opportunity WHERE opportunity_key = ?", (key,)).fetchone()
+            draft = conn.execute("SELECT fix, opportunity FROM fix_draft WHERE opportunity_key = ? ORDER BY version "
+                                 "DESC LIMIT 1", (key,)).fetchone()
+            opp = dict(row) if row else json.loads(draft["opportunity"]) if draft else None
+            fix_type = json.loads(draft["fix"] or "{}").get("fix_type") if draft else None
+            applier.record_decision(conn, key, "never", fix_type, None, "declined on Parkho's band", opp)
         conn.execute("""UPDATE offer SET
                           answer = (SELECT decision FROM decision d WHERE d.opportunity_key = offer.opportunity_key),
                           answer_ts = (SELECT ts FROM decision d WHERE d.opportunity_key = offer.opportunity_key)

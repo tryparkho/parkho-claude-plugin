@@ -363,7 +363,7 @@ def verify_offers(conn, c: Checks) -> None:
     a forecast's range is ordered, and only qualifying opportunities have one."""
     for o in conn.execute("SELECT * FROM offer"):
         k = o["opportunity_key"]
-        c.check("offer surface and answer are known values", o["surface"] in ("session_start", "apply")
+        c.check("offer surface and answer are known values", o["surface"] in ("session_start", "apply", "band")
                 and o["answer"] in OFFER_ANSWERS, k)
         c.check("offer snooze only for Not now", (o["snooze_until"] is None) == (o["answer"] != "not_now"), k)
     for d in conn.execute("SELECT * FROM fix_draft"):
