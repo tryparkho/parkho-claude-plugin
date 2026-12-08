@@ -10,6 +10,7 @@ from collections import Counter
 from datetime import datetime
 
 from extract import EXTRACTOR_VERSION, similarity
+from units import approved_by_you
 
 OPENERS = ("prompt", "slash", "notice")
 IDLE_GAP_S = 300            # a gap longer than this is not counted as active time
@@ -21,7 +22,7 @@ MAX_COMMAND_SEQ = 40
 TURN_COLUMNS = (
     "seq", "opened_by", "opener_line", "start_line", "end_line", "start_ts", "end_ts", "duration_ms", "active_s",
     "tool_calls", "errors", "soft_errors", "same_call_failed_again", "same_error_again", "blocked", "rejected_by_you", "interrupts",
-    "own_commands", "replies", "compactions", "subagents", "files_touched", "skills", "command_seq",
+    "own_commands", "approved_by_you", "replies", "compactions", "subagents", "files_touched", "skills", "command_seq",
     "tokens_in", "tokens_out", "asked_again_of", "extractor_version",
 )
 
@@ -40,7 +41,8 @@ def _new(seq: int, opener: str, e: dict) -> dict:
         "seq": seq, "opened_by": opener, "opener_line": e["line_no"] if opener != "start" else None,
         "start_line": e["line_no"], "end_line": e["line_no"], "duration_ms": None,
         "tool_calls": 0, "errors": 0, "soft_errors": 0, "blocked": 0, "rejected_by_you": 0, "interrupts": 0,
-        "own_commands": 0, "replies": 0, "compactions": 0, "subagents": 0, "tokens_in": 0, "tokens_out": 0,
+        "own_commands": 0, "approved_by_you": 0, "replies": 0, "compactions": 0, "subagents": 0, "tokens_in": 0,
+        "tokens_out": 0,
         "_ts": [], "_paths": set(), "_skills": [], "_cmds": [], "_failed": Counter(), "_templates": Counter(),
         "_fp": e.get("fingerprint") if opener in ("prompt", "slash") else None, "_words": e.get("words") or 0,
     }
@@ -67,6 +69,8 @@ def _add(t: dict, e: dict) -> None:
             t["blocked"] += 1
         elif status == "rejected_by_you":
             t["rejected_by_you"] += 1
+        if approved_by_you(e):
+            t["approved_by_you"] += 1
         if e.get("tool") in ("Agent", "Task"):
             t["subagents"] += 1
         if e.get("command_class") and (not t["_cmds"] or t["_cmds"][-1] != e["command_class"]):

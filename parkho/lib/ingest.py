@@ -37,7 +37,7 @@ from turns import build_turns, parse_ts  # noqa: E402
 SCHEMA = (Path(__file__).resolve().parent / "schema.sql").read_text()
 # Bump when the event, turn or error_template tables change. Those tables are then dropped and re-derived
 # from L1; source_file (L0) and record (L1) are never dropped.
-SCHEMA_VERSION = 15  # 4: event.copied_from; 5: run.investigation; 6: command templates, hosts, opportunity;
+SCHEMA_VERSION = 16  # 4: event.copied_from; 5: run.investigation; 6: command templates, hosts, opportunity;
                      # 7: word hashes, error chains, run endings and starting commit, repeated-work route
                      # 8: event.arg_files and rule_source, opportunity.also; 9: event.quoted_chars,
                      # session.mcp_servers; 10: public skills (profile, manifest_dep, opportunity_candidate, and the
@@ -47,13 +47,14 @@ SCHEMA_VERSION = 15  # 4: event.copied_from; 5: run.investigation; 6: command te
                      # 13: the kept table nudge (fixes offered at the end of a task)
                      # 14: lesson (past fixes for an error), the kept table help_delivery
                      # 15: help_score (Parkho's own help, with and held back)
+                     # 16: units (#14): the token split per request, approved_by_you, step-ins and cost per run
 DERIVED_TABLES = ("event", "turn", "error_template", "command_template", "session", "task", "run", "run_turn",
                   "workflow", "workflow_run", "opportunity", "opportunity_candidate", "profile", "manifest_dep", "change_score",
                   "lesson", "help_score")
 # The code that builds L4 to L6: a change to any of it rebuilds them on the next run (rollup_code).
 ROLLUP_MODULES = ("rollup.py", "opportunities.py", "work_profile.py", "catalog.py", "claude_setup.py",
                   "setup_changes.py", "scorecard.py", "lessons.py",
-                  "holdout.py")
+                  "holdout.py", "units.py", "prices.json")
 DEFAULT_ROOT = Path(os.environ.get("PSL_ROOT") or "~/.claude/projects").expanduser()
 # Files in the data folder that the plugin's welcome reads (hooks/digest.py; hooks.json names CHECKED too):
 CHECKED = ".checked"    # the user has listed opportunities once: the welcome stops for good
@@ -62,7 +63,8 @@ EVENT_COLUMNS = (
     "origin", "words", "pasted_chars", "images", "via_button", "fingerprint", "tool", "tool_use_id", "input_hash",
     "input_chars", "command_class", "skill", "subagent_type", "paths", "status", "attribution_skill", "chars",
     "stop_reason", "request_id", "model", "tokens_in", "tokens_out", "trigger", "pre_tokens", "post_tokens",
-    "duration_ms", "hosts", "word_hashes", "arg_files", "quoted_chars",
+    "duration_ms", "hosts", "word_hashes", "arg_files", "quoted_chars", "tokens_input", "tokens_cache_write_5m",
+    "tokens_cache_write_1h", "tokens_cache_read", "usage_mode",
 )
 
 

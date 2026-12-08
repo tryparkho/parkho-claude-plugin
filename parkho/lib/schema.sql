@@ -123,8 +123,13 @@ CREATE TABLE IF NOT EXISTS event (
   -- usage: one row per API request
   request_id        TEXT,
   model             TEXT,
-  tokens_in         INTEGER,
+  tokens_in         INTEGER,            -- input + cache writes + cache reads
   tokens_out        INTEGER,
+  tokens_input      INTEGER,            -- the split, priced with prices.json (units.py): uncached input,
+  tokens_cache_write_5m INTEGER,        -- cache writes (5-minute and 1-hour) and cache reads
+  tokens_cache_write_1h INTEGER,
+  tokens_cache_read INTEGER,
+  usage_mode        TEXT,               -- NULL: standard pricing; else what prices.json does not hold ("fast")
   -- compaction
   trigger           TEXT,
   pre_tokens        INTEGER,
@@ -161,6 +166,7 @@ CREATE TABLE IF NOT EXISTS turn (
   rejected_by_you        INTEGER NOT NULL,
   interrupts             INTEGER NOT NULL,
   own_commands           INTEGER NOT NULL,  -- commands you ran yourself with !
+  approved_by_you        INTEGER NOT NULL,  -- permission prompts you answered yes
   replies                INTEGER NOT NULL,
   compactions            INTEGER NOT NULL,
   subagents              INTEGER NOT NULL,
@@ -253,6 +259,14 @@ CREATE TABLE IF NOT EXISTS run (
   interrupts             INTEGER NOT NULL,
   own_commands           INTEGER NOT NULL,
   asked_again            INTEGER NOT NULL,
+  approved_by_you        INTEGER NOT NULL,  -- permission prompts you answered yes, including subagents'
+  step_ins               INTEGER NOT NULL,  -- asked_again + rejected_by_you + interrupts + own_commands + approved_by_you
+  tokens_input           INTEGER NOT NULL,  -- the run's API requests (subagents too), each counted once
+  tokens_cache_write     INTEGER NOT NULL,
+  tokens_cache_read      INTEGER NOT NULL,
+  tokens_output          INTEGER NOT NULL,
+  cost_usd               REAL,              -- at API prices (prices.json), the requests that have a price
+  unpriced_tokens        INTEGER NOT NULL,  -- tokens of requests with no price (unknown model, fast mode)
   subagents              INTEGER NOT NULL,
   subagent_tool_calls    INTEGER NOT NULL,
   repo                   TEXT,

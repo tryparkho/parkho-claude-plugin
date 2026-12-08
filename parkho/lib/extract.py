@@ -19,13 +19,16 @@ import shlex
 from typing import Any
 from urllib.parse import urlsplit
 
+import units
+
 # Bump when extract() changes what it produces; ingest then re-derives L2 and L3 from L1.
-EXTRACTOR_VERSION = 10  # 2: heredocs, shell functions; 3: investigation marker; 4: command templates, hosts;
+EXTRACTOR_VERSION = 11  # 2: heredocs, shell functions; 3: investigation marker; 4: command templates, hosts;
                         # 5: hosts only from network commands, never from heredoc text; 6: hashed request words;
                         # 7: files a shell command names, the settings a blocking rule came from, a Python
                         #    traceback's error named by its last line; 8: "rejected"/"interrupted" wording read
                         #    only in failed results; 9: pasted text that repeats the session's own output;
                         # 10: a WebFetch of an article (blog, news, press, customer stories) reaches no host
+                        # 11: the token split per API request (input, cache writes, cache read) and its pricing mode
 
 # A prompt carrying this text was written for the investigating agent (mcp_server.py), not by you doing
 # your own work; its runs are kept out of workflows so the agent's sessions never count as repeated work.
@@ -664,10 +667,13 @@ def extract(ev: dict, line_no: int, said: SessionText | None = None) -> tuple[li
     if t == "assistant":
         usage = msg.get("usage")
         if ev.get("requestId") and isinstance(usage, dict):
-            tin = sum(v for k, v in usage.items() if k in ("input_tokens", "cache_creation_input_tokens",
-                                                             "cache_read_input_tokens") and isinstance(v, int))
+            split = units.split_of(usage)
+            tin = sum(v for k, v in split.items() if k != "output")
             events.append({**base, "block": -1, "kind": "usage", "request_id": ev["requestId"],
-                           "model": msg.get("model"), "tokens_in": tin, "tokens_out": usage.get("output_tokens")})
+                           "model": msg.get("model"), "tokens_in": tin, "tokens_out": usage.get("output_tokens"),
+                           "tokens_input": split["input"], "tokens_cache_write_5m": split["cache_write_5m"],
+                           "tokens_cache_write_1h": split["cache_write_1h"], "tokens_cache_read": split["cache_read"],
+                           "usage_mode": units.mode_of(usage)})
         for i, b in enumerate(content):
             if b.get("type") == "text" and (b.get("text") or "").strip():
                 events.append({**base, "block": i, "kind": "reply", "chars": b.get("_chars"),

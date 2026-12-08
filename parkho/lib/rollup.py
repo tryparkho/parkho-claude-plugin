@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from itertools import combinations
 from pathlib import Path
 
+import units
 import work_profile
 from extract import server_of_tool, similarity, word_overlap
 from lessons import git_root  # noqa: F401 (rollup.git_root: the hook needs it without importing rollup)
@@ -228,6 +229,8 @@ def build_run(session_id: str, main: list[dict], subs: list[dict], openers: dict
         "interrupts": sum(t["interrupts"] for t in main),
         "own_commands": sum(t["own_commands"] for t in main),
         "asked_again": sum(1 for t in main if t["asked_again_of"]),
+        "approved_by_you": sum(t["approved_by_you"] for t in every),  # a subagent's prompt asks you too
+        **run_cost([]),
         "subagents": sum(t["subagents"] for t in main),
         "subagent_tool_calls": sum(t["tool_calls"] for t in subs),
         "repo": repo,
@@ -241,7 +244,20 @@ def build_run(session_id: str, main: list[dict], subs: list[dict], openers: dict
         **(facts or {"error_chains": 0, "longest_error_chain": 0, "steps_before_edit": None, "commits_made": 0,
                      "pushed": 0, "pr_created": 0, "files_changed": 0, "last_check": None, "last_check_ok": None}),
     }
+    run["step_ins"] = units.step_ins(run)
     return run
+
+
+def run_cost(requests: list[tuple], prices: dict | None = None) -> dict:
+    """A run's token split and cost at API prices from its (model, split, mode) requests: cost_usd covers the
+    requests with a price (None when none has one), unpriced_tokens the rest."""
+    t = units.tally(requests, prices)
+    s = t["split"]
+    priced_any = t["tokens"] > t["unpriced_tokens"]
+    return {"tokens_input": s["input"], "tokens_cache_write": s["cache_write_5m"] + s["cache_write_1h"],
+            "tokens_cache_read": s["cache_read"], "tokens_output": s["output"],
+            "cost_usd": round(t["dollars"], 6) if priced_any or not t["tokens"] else None,
+            "unpriced_tokens": t["unpriced_tokens"]}
 
 
 def mark_struggle(runs: list[dict]) -> float:
@@ -452,6 +468,15 @@ def rebuild(conn) -> dict:
     for e in conn.execute("SELECT file_key, turn_seq, soft_error, error_template_id, input_hash FROM event "
                           "WHERE kind = 'tool_call' AND status = 'error' AND copied_from IS NULL"):
         errors_by_turn[(e["file_key"], e["turn_seq"])].append(dict(e))
+    requests_by_turn: dict[tuple, list[tuple]] = defaultdict(list)  # each API request once (deduped at ingest)
+    for e in conn.execute("SELECT file_key, turn_seq, model, usage_mode, tokens_input, tokens_cache_write_5m, "
+                          "tokens_cache_write_1h, tokens_cache_read, tokens_out FROM event "
+                          "WHERE kind = 'usage' AND copied_from IS NULL"):
+        requests_by_turn[(e["file_key"], e["turn_seq"])].append(
+            (e["model"], {"input": e["tokens_input"] or 0, "cache_write_5m": e["tokens_cache_write_5m"] or 0,
+                          "cache_write_1h": e["tokens_cache_write_1h"] or 0, "cache_read": e["tokens_cache_read"] or 0,
+                          "output": e["tokens_out"] or 0}, e["usage_mode"]))
+    prices = units.load_prices()
     tools_by_turn: dict[tuple, Counter] = defaultdict(Counter)
     areas_by_turn: dict[tuple, set] = defaultdict(set)
     sub_parent: dict[str, tuple[str, int]] = {}
@@ -517,6 +542,7 @@ def rebuild(conn) -> dict:
                              key=lambda e: (e["ts"] or "", e["file_key"], e["line_no"], e["block"]))
             facts, procedure = run_facts(ordered, fk, commands)
             run = build_run(f["session_id"], seg, subs, openers, errors, tools, areas, repo, facts)
+            run.update(run_cost([r for k in keys for r in requests_by_turn.get(k, [])], prices))
             run["start_commit"], run["start_commit_basis"] = start_commit(conn, repo, f["git_branch"], run["start_ts"])
             steps[run["run_key"]] = ordered
             procedures[run["run_key"]] = procedure
