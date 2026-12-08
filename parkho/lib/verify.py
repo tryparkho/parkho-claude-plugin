@@ -345,13 +345,21 @@ def verify_scorecard(conn, c: Checks) -> None:
                 bool(conn.execute("SELECT 1 FROM setup_change WHERE id = ?", (r["change_id"],)).fetchone()), ref)
         c.check("change_score measure, role and verdict are known values",
                 r["measure"] in scorecard.MEASURES and r["role"] in ("primary", "guard", "measure")
-                and r["verdict"] in scorecard.VERDICTS, ref)
+                and r["verdict"] in scorecard.CHANGE_VERDICTS
+                and r["method"] in (scorecard.MATCHED, scorecard.INFERRED, scorecard.BROAD), ref)
+        c.check("change_score broad is method broad", bool(r["broad"]) == (r["method"] == scorecard.BROAD), ref)
         c.check("change_score n before and after are 0 or more", r["n_before"] >= 0 and r["n_after"] >= 0, ref)
-        c.check("change_score interval is low <= high, and none below the minimum sample",
-                (r["low"] is None) == (r["high"] is None) and (r["low"] is None or r["low"] <= r["high"])
-                and (r["low"] is None or min(r["n_before"], r["n_after"]) >= scorecard.MIN_RUNS), ref)
+        for lo, hi in (("low", "high"), ("cs_low", "cs_high")):
+            c.check("change_score intervals and ranges are low <= high, and none below the minimum sample",
+                    (r[lo] is None) == (r[hi] is None) and (r[lo] is None or r[lo] <= r[hi])
+                    and (r[lo] is None or min(r["n_before"], r["n_after"]) >= scorecard.MIN_RUNS), ref)
+        c.check("change_score range holds its effect",
+                r["cs_low"] is None or r["cs_low"] - 1e-6 <= r["effect"] <= r["cs_high"] + 1e-6, ref)
         c.check("change_score gives a verdict only with enough runs",
-                r["verdict"] == scorecard.NOT_ENOUGH or min(r["n_before"], r["n_after"]) >= scorecard.MIN_RUNS, ref)
+                r["verdict"] in (scorecard.MEASURING, scorecard.MATCHING_CHANGED)
+                or min(r["n_before"], r["n_after"]) >= scorecard.MIN_RUNS, ref)
+        c.check("change_score runs left only while Measuring",
+                r["runs_left"] is None or r["verdict"] == scorecard.MEASURING and r["runs_left"] >= 1, ref)
     split = conn.execute("SELECT change_id FROM change_score GROUP BY change_id HAVING count(DISTINCT verdict) > 1").fetchall()
     c.check("change_score has one verdict per change", not split, f"{len(split)} changes")
     for o in conn.execute("SELECT * FROM opportunity WHERE signal IN ('no_effect', 'hurts')"):

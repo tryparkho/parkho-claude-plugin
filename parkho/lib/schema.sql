@@ -418,16 +418,27 @@ CREATE TABLE IF NOT EXISTS change_score (
   role         TEXT NOT NULL,      -- primary (decides the verdict) | guard (can stop a Helps) | measure (shown)
   n_before     INTEGER NOT NULL,   -- matching runs before the change (on the one model compared)
   n_after      INTEGER NOT NULL,   -- matching runs after it
-  before       REAL,               -- median before (the share, for done_right); NULL with no runs to measure
+  before       REAL,               -- mean before, capped at the 95th percentile (the share, for done_right); NULL
+                                   -- with no runs to measure
   after        REAL,
-  low          REAL,               -- 90% bootstrap interval of after - before; NULL below the minimum sample
-  high         REAL,
-  verdict      TEXT NOT NULL,      -- Helps | Not enough runs yet | No effect | Hurts
-  broad        INTEGER NOT NULL,   -- 1: all runs in the change's scope, not runs matching a fix's opportunity
+  low          REAL,               -- fixed 90% bootstrap interval of after - before medians, for reference only
+  high         REAL,               -- (looked at every digest it is not fit for a verdict); NULL below 5 a side
+  verdict      TEXT NOT NULL,      -- Hurts | Helps | Measuring | No effect | Matching changed (sequential.py)
+  broad        INTEGER NOT NULL,   -- 1: method broad
   model        TEXT,               -- the model the runs compared were on
-  note         TEXT,               -- e.g. the model changed inside the window
+  note         TEXT,               -- e.g. the model changed inside the window; measured together with ...
   recent_after INTEGER NOT NULL,   -- runs after the change in the 30 days before this rollup (the receipt)
   computed_ts  TEXT NOT NULL,
+  method       TEXT,               -- matched (an opportunity's matcher) | inferred (from the change) | broad
+  control_before REAL,             -- other runs (same scope, weeks and model, not matched): mean before, after;
+  control_after  REAL,             -- NULL when too few to compare against
+  effect       REAL,               -- (after - before) - (control_after - control_before), on adjusted values
+  cs_low       REAL,               -- always-valid range of the effect (the verdict's); NULL below 5 a side
+  cs_high      REAL,
+  runs_left    INTEGER,            -- Measuring: about this many more matched runs until a verdict; NULL not in sight
+  days_left    REAL,               -- the same at your pace of matched runs
+  predicted    REAL,               -- step_ins row: step-ins a month the fix's forecast predicted (#15), else NULL
+  actual       REAL,               -- step_ins row: step-ins a month spared so far (-effect x matched runs a month)
   PRIMARY KEY (change_id, measure)
 ) WITHOUT ROWID;
 
@@ -588,6 +599,14 @@ CREATE TABLE IF NOT EXISTS help_delivery (
   held_back  INTEGER NOT NULL DEFAULT 0, -- 1: chosen for the comparison and not shown to Claude (#8)
   text_hash  TEXT,                       -- sha1 of the text given, first 16 hex
   PRIMARY KEY (session_id, kind, key, ts)
+) WITHOUT ROWID;
+-- Not rebuilt: verdicts Parkho told you about at a session's start (verdicts.py), one row per change, ever. The
+-- hook appends to pending/verdict_seen.jsonl; each digest imports those lines here.
+CREATE TABLE IF NOT EXISTS verdict_seen (
+  change_id  TEXT PRIMARY KEY,    -- setup_change.id (each change of a group measured together gets a row)
+  verdict    TEXT NOT NULL,       -- Helps | Hurts | No effect, as shown
+  ts         TEXT NOT NULL,       -- UTC: when the line was shown
+  session_id TEXT
 ) WITHOUT ROWID;
 -- Not rebuilt: fixes Parkho offered at the end of a task (hooks/nudge.py), one row per opportunity, ever. The hook
 -- only appends to pending/nudge.jsonl in the data folder; each digest imports those lines here (nudges.py) and

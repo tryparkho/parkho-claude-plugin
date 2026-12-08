@@ -171,7 +171,7 @@ def effect(mb: list[tuple], ma: list[tuple], cb: list[tuple] = (), ca: list[tupl
     if controlled:
         d -= mean(vals[3]) - mean(vals[2])
     dof = sum(len(g) for g in used) - len(used)
-    ss = sum((y - mean(g)) ** 2 for g in used for y in g)
+    ss = sum((y - m) ** 2 for g in used for m in (mean(g),) for y in g)
     s2 = ss / dof if dof > 0 else 0.0
     v = s2 * sum(1 / len(g) for g in used)
     r = radius(v, s2, alpha)
@@ -233,12 +233,13 @@ def judge(data: dict[str, tuple], better: dict[str, int], shares: set, prim: tup
 def runs_left(res: dict, alpha: float = ALPHA, min_runs: int = 5, no_effect_runs: int = 15) -> int | None:
     """More matched runs after the change until the range decides (clears 0, or sits within the band), if the effect
     and spread stay as they are now; other runs after grow in step. None when not in sight (over MAX_RUNS_LEFT)."""
-    if res.get("effect") is None or not res.get("s2"):
+    if res.get("effect") is None:
         return None
-    n = res["n"]
-    nb, na, ncb, nca = n
-    d, s2 = abs(res["effect"]), res["s2"]
+    nb, na, ncb, nca = res["n"]
+    d, s2 = abs(res["effect"]), res["s2"] or 0.0
     band = NO_EFFECT_BAND * abs(res["before"] or 0)
+    if s2 == 0:  # every run alike: only the minimum runs stand in the way
+        return max(0, min_runs - na) if d > 0 else max(0, no_effect_runs - na) if band > 0 else None
     ratio = nca / na if res["controlled"] and na else 0
 
     def decided(k: int) -> bool:

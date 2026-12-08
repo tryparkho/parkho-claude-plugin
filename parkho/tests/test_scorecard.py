@@ -57,7 +57,9 @@ class ScorecardTest(StoreTestCase):
         text = self.scorecard()
         self.assertIn("Helps", text)
         self.assertIn("5 before, 6 after", text)
-        self.assertIn("90% interval -1 to -1", text)
+        self.assertIn("effect -1, range -1 to -1", text)
+        self.assertEqual((primary["method"], primary["effect"], primary["cs_low"], primary["cs_high"]),
+                         ("matched", -1, -1, -1))
         one = self.scorecard(change=key)  # apply-fix reads a fix's own entry: every file and line it changed
         self.assertIn(str(repo / "CLAUDE.md"), one)
         self.assertIn("Start Postgres with `make db` before the tests.", one)
@@ -116,9 +118,12 @@ class ScorecardTest(StoreTestCase):
         self.runs(repo, 3, 1)
         self.digest()
         s = self.scores(change["id"])
-        self.assertEqual({r["verdict"] for r in s.values()}, {"Not enough runs yet"})
-        self.assertIsNone(s["error_family"]["low"])  # no interval below the minimum sample
-        self.assertIn("Not enough runs yet (5 before, 3 after)", self.scorecard())
+        self.assertEqual({r["verdict"] for r in s.values()}, {"Measuring"})
+        self.assertIsNone(s["error_family"]["cs_low"])  # no range below the minimum sample
+        self.assertEqual(s["error_family"]["runs_left"], 2)
+        text = self.scorecard()
+        self.assertIn("Measuring (5 before, 3 after", text)
+        self.assertIn("about 2 more runs", text)
 
     def test_no_difference_after_15_runs_is_no_effect_and_proposes_an_archive(self):
         repo, key, change = self.fix_recurring_error()
@@ -130,7 +135,7 @@ class ScorecardTest(StoreTestCase):
         self.assertEqual(len(rows), 1)
         self.assertIn(key, rows[0]["summary"])
         self.assertIn("5 before, 15 after", rows[0]["summary"])
-        self.assertIn("90% interval", rows[0]["summary"])
+        self.assertIn("range 0 to 0", rows[0]["summary"])
         self.assertTrue(rows[0]["qualifies"])
         self.assertIn(rows[0]["opportunity_key"], self.mcp().tool_opportunities({}))
         out = self.verify()
@@ -195,7 +200,10 @@ class ScorecardTest(StoreTestCase):
         self.assertEqual({r["verdict"] for r in s.values()}, {"No effect"})
         self.assertEqual({r["role"] for r in s.values()}, {"primary"})  # broad: every measure, no single primary
         self.assertEqual(self.rows("SELECT * FROM opportunity WHERE signal IN ('no_effect', 'hurts')"), [])
-        self.assertIn("broad", self.scorecard())
+        text = self.scorecard()
+        self.assertIn("measured on every run in repo api (5 before, 16 after): numbers only", text)
+        for word in ("No effect", "Helps", "Hurts", "Measuring ("):  # broad results never get a verdict word
+            self.assertNotIn(word, text.split("\n", 1)[1])
 
     def test_scores_are_identical_across_reruns(self):
         repo, key, change = self.fix_recurring_error()
