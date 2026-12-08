@@ -151,6 +151,17 @@ class ReplaySafetyTest(StoreTestCase):
         self.assertEqual(results, ["error", "error"])
         self.assertIn("could not check out", json.loads(self.rows("SELECT details FROM test_run")[0]["details"])["error"])
 
+    def test_the_judge_gets_no_tools_and_no_replay_gets_your_mcp_servers(self):
+        repo, key = self.store_with_check("echo no check here")  # no case has a check: the judge runs
+        fake = FakeClaude()
+        self.run_paired(key, fake)
+        judges = [c["args"] for c in fake.calls if c.get("judge")]
+        self.assertTrue(judges)
+        for args in judges:
+            self.assertEqual(args[args.index("--tools") + 1], "", "the judge reads two answers; it needs no tool")
+        for c in fake.calls:
+            self.assertIn("--strict-mcp-config", c["args"])
+
     # ------------------------------------------------------------ pipes fail when the tests fail
 
     def test_a_piped_check_fails_when_its_tests_fail(self):

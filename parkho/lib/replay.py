@@ -457,10 +457,12 @@ def remove_folder(folder: Path, repo: Path | None) -> None:
 
 
 def claude_args(request: str, allow: list[str]) -> list[str]:
-    """claude -p with the request, its events as JSON lines, no saved session, and only the tools allowed."""
+    """claude -p with the request, its events as JSON lines, no saved session, none of your MCP servers, and only the
+    tools allowed."""
     settings = {"permissions": {"deny": DENY}}
     return [claude_bin(), "-p", request, "--output-format", "stream-json", "--verbose", "--no-session-persistence",
-            "--permission-mode", "dontAsk", "--settings", json.dumps(settings), "--allowedTools", *allow]
+            "--strict-mcp-config", "--permission-mode", "dontAsk", "--settings", json.dumps(settings),
+            "--allowedTools", *allow]
 
 
 def stream(args: list[str], cwd: Path, timeout: int, stop=None) -> tuple[list[dict], str]:
@@ -654,9 +656,11 @@ def arm_run(conn, run, folder: Path, case: dict, runner) -> dict:
 
 
 def judge_args(prompt: str) -> list[str]:
-    """claude -p for the judge: no tools it may use without asking, so none at all; no saved session."""
+    """claude -p for the judge: no tools at all (its prompt holds the replays' own words and diffs, so nothing in them
+    can make it act), none of your MCP servers, no saved session."""
     return [claude_bin(), "-p", prompt, "--output-format", "stream-json", "--verbose", "--no-session-persistence",
-            "--permission-mode", "dontAsk", "--settings", json.dumps({"permissions": {"deny": DENY}})]
+            "--tools", "", "--strict-mcp-config", "--permission-mode", "dontAsk",
+            "--settings", json.dumps({"permissions": {"deny": DENY}})]
 
 
 def judge_prompt(request: str, a: dict, b: dict) -> str:
