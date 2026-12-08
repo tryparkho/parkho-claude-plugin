@@ -105,6 +105,24 @@ class EstimateTest(unittest.TestCase):
         self.assertEqual((f["step_ins_run"], f["step_ins_high"]), (0, 0))
 
 
+class OwnCostWithoutADraftTest(unittest.TestCase):
+    """An offer with no draft yet still shows its gain net of an own cost: estimated from the fix type's usual size."""
+
+    def test_a_claude_md_line_not_drafted_yet_costs_a_typical_lines_tokens_every_session(self):
+        own = forecast.own_cost(None, None, 30, "claude-sonnet-4-5", "5m", fix_type="claude_md")
+        typical = forecast.TYPICAL_CHARS["text"]
+        self.assertEqual(own["tokens"], -(-typical // 4) * 30)
+        self.assertGreater(own["dollars"], 0)
+
+    def test_a_skill_not_drafted_yet_costs_a_typical_listing(self):
+        own = forecast.own_cost(None, None, 30, "claude-sonnet-4-5", "5m", fix_type="skill")
+        self.assertEqual(own["tokens"], -(-forecast.TYPICAL_CHARS["listing"] // 4) * 30)
+
+    def test_a_script_loads_nothing_so_it_costs_nothing(self):
+        self.assertEqual(forecast.own_cost(None, None, 30, "claude-sonnet-4-5", "5m", fix_type="script"),
+                         {"tokens": 0, "dollars": 0.0})
+
+
 class BuildTest(StoreTestCase):
     """The rollup fills fix_forecast for each qualifying opportunity."""
 

@@ -8,7 +8,8 @@ For each qualifying opportunity:
   chance it works  from the paired test of its fix when there is one (paired_evidence: #16 supplies these in the
                    background; a test run through apply-fix counts too); else from how your past fixes of the same
                    fix type scored on the scorecard, shrunk towards an even chance: (helps + 1) / (scored + 2);
-  own cost         a drafted CLAUDE.md line or skill listing loaded into every session of its scope (units.py).
+  own cost         a drafted CLAUDE.md line or skill listing loaded into every session of its scope (units.py); before
+                   there is a draft, the fix type's usual size (TYPICAL_CHARS), so every gain shown is net of it.
 
 The gain is runs a month x cost per run x chance, less the own cost. Its low, middle and high are the 10th, 50th and
 90th percentiles of SIMULATIONS draws (the rate from its Gamma posterior, the per-run cost by bootstrap), with a fixed
@@ -33,6 +34,9 @@ PERCENTILES = (("low", 0.10), ("mid", 0.50), ("high", 0.90))
 SCORED = ("Helps", "No effect", "Hurts")  # scorecard verdicts that say something (not "Not enough runs yet")
 OWN_COST_TYPES = {"claude_md": "text", "use_what_you_have": "text", "skill": "listing", "slash_command": "listing",
                   "subagent": "listing"}
+# A fix not drafted yet: its usual size in characters (a one- or two-sentence CLAUDE.md line; a skill's name and
+# description), so its forecast is net of an own cost before the draft gives the exact one
+TYPICAL_CHARS = {"text": 200, "listing": 250}
 
 
 def _ts(value) -> datetime | None:
@@ -198,16 +202,21 @@ def _listing(text: str) -> str:
     return text
 
 
-def own_cost(conn, draft, sessions_month: float, model: str | None, write: str) -> dict:
-    """A drafted fix's own cost a month; 0 when there is no draft yet or the fix loads nothing into sessions."""
-    if not draft or draft["status"] != "ready" or not draft["fix"]:
-        return {"tokens": 0, "dollars": 0.0}
-    fix = json.loads(draft["fix"])
-    how = OWN_COST_TYPES.get(fix.get("fix_type") or "")
+def own_cost(conn, draft, sessions_month: float, model: str | None, write: str, fix_type: str | None = None) -> dict:
+    """A fix's own cost a month: a ready draft's text (or skill listing); with no ready draft yet, an estimate from
+    the opportunity's `fix_type` at its usual size (TYPICAL_CHARS), so an undrafted offer's gain is net of it too.
+    0 when the fix loads nothing into sessions (a script)."""
+    if draft and draft["status"] == "ready" and draft["fix"]:
+        fix = json.loads(draft["fix"])
+        how = OWN_COST_TYPES.get(fix.get("fix_type") or "")
+        text = str(fix.get("text") or "")
+        size: str | int = text if how == "text" else _listing(text)
+    else:
+        how = OWN_COST_TYPES.get(fix_type or "")
+        size = TYPICAL_CHARS.get(how or "", 0)
     if not how:
         return {"tokens": 0, "dollars": 0.0}
-    text = str(fix.get("text") or "")
-    tokens = units.text_tokens(text if how == "text" else _listing(text))
+    tokens = units.text_tokens(size)
     cost = units.fix_own_cost(tokens, 1, model, write)
     return {"tokens": round(cost["tokens"] * sessions_month),
             "dollars": None if cost["dollars"] is None else round(cost["dollars"] * sessions_month, 6)}
@@ -258,7 +267,7 @@ def build(conn, stamp: str, keys: list[str] | None = None) -> int:
         if len(similar) < 3:
             similar = [r for r in runs if r["run_key"] not in mine]
         scope_sessions = len(sessions_in[repo]) * MONTH_DAYS / WINDOW_DAYS
-        own = own_cost(conn, latest_draft(conn, o["opportunity_key"]), scope_sessions, model, write)
+        own = own_cost(conn, latest_draft(conn, o["opportunity_key"]), scope_sessions, model, write, o["fix_type"])
         helps, scored = past.get(o["fix_type"], (0, 0))
         tested = paired_evidence(conn, o["opportunity_key"])
         f = estimate(affected, similar, now, helps, scored, own=own, tested=tested)
