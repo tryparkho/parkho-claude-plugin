@@ -22,7 +22,9 @@ Each replay runs `claude -p` in a git worktree at the commit the run started fro
 folder, so your checkout is never touched; the worktree is removed afterwards. Sessions are not saved
 (--no-session-persistence), and ingest skips the replays/ folder in any case, so a replay never becomes one of your
 runs. Pushing, publishing, deploying and the network clients are denied; the agent may run only the programs the
-original run ran. Your weekly limit of test sessions (/parkho:settings) is checked before anything starts: no limit
+original run ran. A recorded check is re-run only inside the replay's folder (confine_check: paths into your
+checkout point at the folder; a check reaching anywhere else is not re-run), with bash -o pipefail. Every session and
+check a replay starts has PARKHO_REPLAY=1, so Parkho's own hooks do nothing there. Your weekly limit of test sessions (/parkho:settings) is checked before anything starts: no limit
 set, no test. Standard library only.
 """
 from __future__ import annotations
