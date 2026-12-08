@@ -44,10 +44,10 @@ Every tool named here belongs to the `transcript-store` MCP server of this plugi
    - **Why this type**: one line.
    - **How to tell it worked**: one line per TEST ON run: the request, and what a good result looks like.
    - **Undo**: how to take it back.
-8. **Ask** with AskUserQuestion, one question, options: **Apply**, **Change it first**, **Dismiss** (not now; it can come back), **Never** (stop suggesting it). On Change it first, take the user's change, show the new version and ask again.
+8. **Ask** with AskUserQuestion, one question, options: **Apply**, **Change it first**, **Dismiss** (not now; it can come back), **Ignore** (Parkho won't suggest it again). On Change it first, take the user's change, show the new version and ask again.
 9. **Act on the answer.**
    - Apply: write the change with Write or Edit. Merge into existing files (settings JSON, CLAUDE.md, a skill); keep every line you are not changing. For a public skill, follow fix-types.md: print the `/plugin` commands for the user to run, or call `public_install`. Then call `decide` with decision `applied`, `target` the file path or plugin, `fix_type` the type you chose.
-   - Dismiss / Never: change no file; call `decide` with `dismissed` or `never`. Never on a public skill row takes `entry` when the user meant one public skill; it is then not suggested anywhere again.
+   - Dismiss / Ignore: change no file; call `decide` with `dismissed` or `never` (Ignore). Ignore on a public skill row takes `entry` when the user meant one public skill; it is then not suggested anywhere again.
    Done when `decide` has returned.
 10. **Report** in two or three lines: what changed and where, how to undo it, and that applied fixes no longer show in `check-opportunities`. Say that Parkho now scores the change on the next runs like these, and that `check-opportunities` shows its verdict under **Your changes** ("Measuring" until it is clear, at least 5 runs after it), and that a line at a session's start says so once it has a verdict. After a public skill or plugin is added, tell the user to start a new session to load it.
 

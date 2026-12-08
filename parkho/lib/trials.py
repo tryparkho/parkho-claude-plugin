@@ -1,8 +1,9 @@
 """Trial mode (#19): try a drafted CLAUDE.md line for 2 weeks without writing it, against sessions left out at random.
 
   Try for 2 weeks   the second action on a fix offer (/parkho:apply <key> trial, or the band's button), only for a
-                    ready CLAUDE.md-style text fix (claude_md, use_what_you_have) of at most 5 lines and 600 characters
-                    (rule 5 of #1, as session_note.py and lessons.py keep it), whose opportunity has a repository, and
+                    ready CLAUDE.md-style text fix (claude_md, use_what_you_have) of at most 5 lines and room()
+                    characters (rule 5 of #1's 600, less the CONTEXT line that labels it), whose opportunity has a
+                    repository, and
                     only while no other trial is active there. Nothing is written to a file.
   each session      hooks/offer.py, at every session start in that repository (startup, resume, clear, compact), adds
                     the text to Claude's context (additionalContext), except in 1 session in 5, left out at random by a

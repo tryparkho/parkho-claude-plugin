@@ -27,7 +27,7 @@
     "background_tests_per_week": {
       "type": "number",
       "title": "Background test sessions per week",
-      "description": "How many Claude Code sessions a week Parkho may use, from your plan, to draft fixes and test them on your past requests in the background (sandboxed, only while you are not using Claude Code). 0 turns it off.",
+      "description": "How many Claude Code sessions a week Parkho may use, from your plan, to write proposed fixes and test them on your past requests in the background (sandboxed, only while you are not using Claude Code). 0 turns it off.",
       "default": 0,
       "min": 0,
       "max": 200

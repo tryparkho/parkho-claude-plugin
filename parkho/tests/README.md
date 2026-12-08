@@ -41,7 +41,7 @@ Hooks: set `PSL_HOOK_NO_SPAWN=1` so `hooks/nudge.py` does not start its backgrou
 
 Replays: no test starts a real `claude -p`. Set `PSL_REPLAY_NO_SPAWN=1` so `replay.start` records the test without starting its background job, then call `replay.run_job(data, ids, runner=fake, rng=random.Random(seed))`; the fake runner takes `(args, cwd, timeout, stop=None)` and returns `(stream-json events, how it ended)` (see `test_replay_paired.py`).
 
-Background drafts (`lab.py`): `StoreTestCase` points `PSL_CLAUDE_BIN` at a file that does not exist, so nothing can reach the real `claude`. `test_lab.py` writes a fake `claude` script that prints a `result` JSON and records its arguments; set `PSL_LAB_NO_SPAWN=1` so `lab.after_digest` records the job without starting it, then call `lab.run_job(data, job_id)`.
+Background drafts (`lab.py`): `StoreTestCase` points `PSL_CLAUDE_BIN` at a file that does not exist, so nothing can reach the real `claude`. `test_lab.py` writes a fake `claude` script that prints a `result` JSON and records its arguments; `lab.after_digest` only queues jobs (the SessionEnd hook starts the worker through `hook_io.start_worker`, which `PSL_LAB_NO_SPAWN=1` stops); call `lab.run_job(data, job_id)` to run one.
 
 ## Live checks (not run in CI)
 

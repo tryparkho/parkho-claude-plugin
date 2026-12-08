@@ -535,13 +535,14 @@ SETTINGS = {
     "weekly_test_sessions": (None, "How many Claude Code sessions tests you start on your past requests may use in "
                                    "7 days. Not set: no test runs. A test of one public skill uses 1 to 4 sessions. "
                                    "Parkho's background work counts on the same counter."),
-    "background_tests_per_week": ("0", "How many Claude Code sessions Parkho may use in 7 days to draft fixes and test "
-                                       "them on your past requests in the background, from your plan. 0 (the "
+    "background_tests_per_week": ("0", "How many Claude Code sessions Parkho may use in 7 days to write proposed fixes and "
+                                       "test them on your past requests in the background, from your plan. 0 (the "
                                        "default): none. Also the plugin's option of the same name in /config; the "
                                        "last change wins. Jobs run one at a time, only when no Claude Code session "
                                        "has been active for 5 minutes, at low priority, in Claude Code's sandbox (no "
                                        "network, writes only in a throwaway worktree), each session capped in "
-                                       "dollars and turns. A draft uses 1 session; a test of a drafted fix up to 9."),
+                                       "dollars and turns. Writing a proposed fix uses 1 session; a test of one up to "
+                                       "12."),
     "background_on_battery": ("off", "on | off. Off (the default): background work waits while this computer runs on "
                                      "battery. On: it may run on battery too."),
     "proactive_help": ("on", "on | off. On (the default): when a command fails with an error you hit before in this "
@@ -914,7 +915,7 @@ TOOLS = {
                _schema({"project": {"type": "string"}}), tool_memory),
     "settings": ("Parkho's settings: internet access for the catalog download (off by default), the weekly limit "
                  "of test sessions you start (not set by default: no tests), background_tests_per_week, sessions "
-                 "Parkho may use to draft and test fixes in the background (0 by default: none), "
+                 "Parkho may use to write and test fixes in the background (0 by default: none), "
                  "background_on_battery (off by default), and proactive help, past "
                  "fixes given to Claude after a failed command and fixes offered at session start and at the end of a "
                  "task (on by default), and holdout, 1 in 10 of "
