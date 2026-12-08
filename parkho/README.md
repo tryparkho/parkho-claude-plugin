@@ -117,7 +117,7 @@ CLAUDE.md files and skills go stale without anyone noticing: the repository move
 
 In `/parkho:apply-fix`, a text fix (a skill, a text-only public skill, a CLAUDE.md line, a hook or a permission rule) can be tested on your own past requests before you choose **Apply**:
 
-> Test it on 3 of your past requests (up to 9 sessions, from your weekly limit)
+> Test it on 3 of your past requests (up to 12 sessions, from your weekly limit)
 
 The result is in the card, above **Apply**:
 
