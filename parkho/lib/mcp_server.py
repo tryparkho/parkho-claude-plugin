@@ -137,13 +137,9 @@ def tool_decide(args: dict) -> str:
     if len(rows) != 1:
         raise ToolError(f"{ref!r} matches {len(rows)} opportunities" + (": " + ", ".join(r[0] for r in rows[:8]) if rows else ""))
     key = rows[0]["opportunity_key"]
-    # What the scorecard needs to find runs like these after the fix, when the row itself is long gone
-    snapshot = json.dumps({"signal": rows[0]["signal"], "subject": rows[0]["subject"], "repo": rows[0]["repo"],
-                           "run_keys": json.loads(rows[0]["run_keys"])}) if decision == "applied" else None
-    conn.execute("INSERT OR REPLACE INTO decision (opportunity_key, decision, fix_type, target, note, ts, opportunity) "
-                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                 (key, decision, args.get("fix_type") or rows[0]["fix_type"], args.get("target"), args.get("note"), now(),
-                  snapshot))
+    import applier  # the same record /parkho:apply makes
+    applier.record_decision(conn, key, decision, args.get("fix_type") or rows[0]["fix_type"], args.get("target"),
+                            args.get("note"), dict(rows[0]))
     extra = ""
     if decision == "never" and rows[0]["fix_type"] == "public_skill":
         # Never on a public skill applies to it everywhere: the one named, else every one the row showed
@@ -158,6 +154,80 @@ def tool_decide(args: dict) -> str:
                          (e, now(), args.get("note")))
         extra = f"; never suggested again anywhere: {', '.join(entries)}"
     return f"recorded: {key} → {decision}" + (f" ({args.get('target')})" if args.get("target") else "") + extra
+
+
+APPLY_ACTIONS = ("show", "apply", "not_now", "never", "undo")
+
+
+def offer_card(conn, d) -> tuple[str, str, bool]:
+    """(ref, card, ready) for a drafted fix, from its forecast and paired test (offers.card)."""
+    import offers
+    import units
+    key = d["opportunity_key"]
+    keys = [r[0] for r in conn.execute("SELECT opportunity_key FROM opportunity UNION SELECT opportunity_key "
+                                       "FROM fix_draft")]
+    ref = offers.reference(key, keys)
+    row = conn.execute("SELECT * FROM opportunity WHERE opportunity_key = ?", (key,)).fetchone()
+    opp = dict(row) if row else json.loads(d["opportunity"])
+    f = conn.execute("SELECT * FROM fix_forecast WHERE opportunity_key = ?", (key,)).fetchone()
+    ready = offers.ready_draft(d)
+    _, text = offers.card(opp, f, offers.test_of(conn, key), ref, ready, units.cost_unit(conn))
+    if f is None:
+        text += "\n(no forecast now: the opportunity no longer qualifies in your latest runs)"
+    return ref, text, ready
+
+
+def tool_apply(args: dict) -> str:
+    """/parkho:apply: a drafted fix's card and exact change, then apply it, snooze it, decline it, or undo it. No
+    model writes anything here: apply writes exactly the stored diff (applier.py)."""
+    import applier
+    import offers
+    action = str(args.get("action") or "show")
+    if action not in APPLY_ACTIONS:
+        raise ToolError(f"action must be one of {', '.join(APPLY_ACTIONS)}")
+    conn = store()
+    try:
+        d = applier.latest(conn, str(args.get("ref", "")))
+    except applier.Refused as e:
+        raise ToolError(str(e))
+    key = d["opportunity_key"]
+    ref, card, ready = offer_card(conn, d)
+    fix = json.loads(d["fix"] or "{}")
+    if action == "show":
+        offers.answer(conn, key, ref, "apply", None)
+        if not ready:
+            why = "already applied; `undo` takes it out" if d["applied_ts"] else f"{d['status']}: {d['note'] or ''}"
+            return f"{card}\n\nThis draft cannot be applied ({why}). /parkho:apply-fix {ref} drafts it with you."
+        conflicts = json.loads(d["conflicts"] or "[]")
+        return "\n".join([card, "", f"The change: {fix.get('fix_type')} in {d['target']}",
+                          f"Why this fix: {fix.get('reason', '')}", "", d["diff"].rstrip("\n")]
+                         + (["", "It may contradict what is there now:"] + [f"  {c}" for c in conflicts]
+                            if conflicts else []))
+    if action == "apply":
+        try:
+            path = applier.apply(conn, STATE["data"], d)
+        except applier.Stale as e:
+            return (f"Not applied: {e}. The file changed since the fix was drafted and the change no longer fits, so "
+                    f"nothing was written. Run /parkho:apply-fix {ref} to draft it again with you.")
+        except applier.Refused as e:
+            return f"Not applied: {e}."
+        offers.answer(conn, key, ref, "apply", "applied")
+        return (f"applied: {path} (the exact change shown). Undo with /parkho:apply {ref} undo. Parkho scores it on "
+                "your next runs like these; check-opportunities shows its verdict under Your changes.")
+    if action == "not_now":
+        offers.answer(conn, key, ref, "apply", "not_now")
+        return f"not now: {key} is not offered again for 7 days. /parkho:apply {ref} still works meanwhile."
+    if action == "never":
+        row = conn.execute("SELECT * FROM opportunity WHERE opportunity_key = ?", (key,)).fetchone()
+        applier.record_decision(conn, key, "never", fix.get("fix_type"), None, "declined with /parkho:apply",
+                                dict(row) if row else json.loads(d["opportunity"]))
+        offers.answer(conn, key, ref, "apply", "never")
+        return f"recorded: {key} → never; it is not suggested again."
+    try:
+        path = applier.undo(conn, d)
+    except applier.Refused as e:
+        return f"Not undone: {e}."
+    return f"restored {path} to what it was before the fix was applied."
 
 
 RECEIPT_EVERY = timedelta(days=30)  # the receipt line tops the list at most once a month
@@ -727,6 +797,11 @@ TOOLS = {
                         "fix_type": {"type": "string"}, "target": {"type": "string"}, "note": {"type": "string"},
                         "entry": {"type": "string", "description": "public_skill rows: the public skill's catalog id"}},
                        ["ref", "decision"]), tool_decide),
+    "apply": ("/parkho:apply: a fix Parkho drafted in the background. show (the default): its card, forecast and the "
+              "exact change; apply: writes exactly that change, keeps an undo copy and records the decision, only "
+              "after the user chose Apply; not_now: not offered again for 7 days; never: declined; undo: puts the "
+              "file back. A change that no longer fits the file is not written: then use /parkho:apply-fix.",
+              _schema({"ref": REF, "action": {"type": "string", "enum": list(APPLY_ACTIONS)}}, ["ref"]), tool_apply),
     "opportunity": ("One opportunity: what code saw, the cheapest fix, its rules, its runs and records.",
                     _schema({"ref": REF}, ["ref"]), via_query("opportunity", ref=None)),
     "workflows": ("Workflows (repeated jobs) with status, runs, days, struggle and score.", _schema(), via_query("workflows")),
@@ -826,7 +901,8 @@ TOOLS = {
 }
 
 WRITES_STORE = {"refresh", "decide", "settings", "test_start"}  # these write to the store only, never to your files
-WRITES_FILES = {"public_install"}  # writes one new folder in ~/.claude/skills, and the store
+WRITES_FILES = {"public_install", "apply"}  # public_install: one new folder in ~/.claude/skills; apply: the drafted
+                                           # fix's one file (never a settings file); both also the store
 
 RULES_FOR_AGENT = """Rules:
 - Cite every claim with a ref you saw in a tool result: <session>:<line>, <session>#<turn> or <session>@<turn>.

@@ -514,6 +514,8 @@ def run(root: Path, data_dir: Path, quiet: bool = False, session: str | None = N
     conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('extractor_version', ?)", (str(EXTRACTOR_VERSION),))
     import nudges
     nudges.record(conn, data_dir)  # fixes offered at the end of a task: what the hook left, and their outcomes
+    import offers
+    offers.record(conn, data_dir)  # fixes offered at session start (hooks/offer.py), and their answers
 
     totals = {"files": 0, "changed": 0, "lines": 0, "records": 0, "events": 0, "gone": 0}
     seen = set()
