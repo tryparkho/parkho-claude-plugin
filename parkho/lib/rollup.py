@@ -685,6 +685,9 @@ def rebuild(conn) -> dict:
     for o in proposals:
         _insert(conn, "opportunity", o)
     found = found + proposals
+    # L6: what fixing each qualifying opportunity would gain a month, net of the fix's own cost (forecast.py, #15)
+    import forecast
+    forecast.build(conn, stamp)
     return {"sessions": sum(1 for f in files.values() if f["agent_id"] is None), "tasks": len(tasks),
             "runs": len(runs), "workflows": len(workflows), "usual_errors": usual_errors,
             "opportunities": len(found), "qualifying": sum(o["qualifies"] for o in found), "setup_changes": changes}

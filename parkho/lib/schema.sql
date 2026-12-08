@@ -603,3 +603,87 @@ CREATE TABLE IF NOT EXISTS nudge (
                                      -- 7 days) | NULL (still open)
   response_ts     TEXT
 );
+
+-- L6: what fixing each qualifying opportunity would gain you in a month (forecast.py), net of the fix's own cost.
+-- Rebuilt at every rollup, and for one row when its draft lands (lab.py). Gains are low / middle / high: the 10th,
+-- 50th and 90th percentiles of a simulation with a fixed seed.
+CREATE TABLE IF NOT EXISTS fix_forecast (
+  opportunity_key   TEXT PRIMARY KEY,
+  runs_month        REAL NOT NULL,     -- affected runs a month, from the last 4 weeks
+  runs_low          REAL NOT NULL,     -- 90% Poisson range of that rate
+  runs_high         REAL NOT NULL,
+  step_ins_run      REAL NOT NULL,     -- per affected run, over your similar runs without the problem (0 or more)
+  dollars_run       REAL,              -- NULL: some of these runs have no price (cost in tokens then)
+  tokens_run        REAL NOT NULL,
+  seconds_run       REAL NOT NULL,     -- Claude's time
+  chance            REAL NOT NULL,     -- the chance the fix works
+  chance_basis      TEXT NOT NULL,     -- paired test | past fixes | even chance
+  chance_n          INTEGER NOT NULL,  -- cases tested, or past fixes of this type scored
+  own_tokens_month  INTEGER NOT NULL,  -- the fix's own cost a month (a CLAUDE.md line or a skill listing loaded
+  own_dollars_month REAL,              -- into every session of its scope); 0 with no draft yet
+  step_ins_low      REAL NOT NULL,
+  step_ins_mid      REAL NOT NULL,
+  step_ins_high     REAL NOT NULL,
+  dollars_low       REAL,              -- net of own cost; NULL with no price
+  dollars_mid       REAL,
+  dollars_high      REAL,
+  tokens_low        REAL NOT NULL,     -- net of own cost
+  tokens_mid        REAL NOT NULL,
+  tokens_high       REAL NOT NULL,
+  seconds_low       REAL NOT NULL,
+  seconds_mid       REAL NOT NULL,
+  seconds_high      REAL NOT NULL,
+  test_id           TEXT,              -- the paired test the chance came from (NULL: not tested yet)
+  computed_ts       TEXT NOT NULL
+) WITHOUT ROWID;
+
+-- Not rebuilt: background work Parkho starts on its own (lab.py): drafting a fix now; tests later (#16). Each job
+-- counts its sessions against your weekly limit (weekly_test_sessions), together with test_run.
+CREATE TABLE IF NOT EXISTS job (
+  id              TEXT PRIMARY KEY,
+  kind            TEXT NOT NULL,     -- draft
+  opportunity_key TEXT,
+  started         TEXT NOT NULL,
+  ended           TEXT,
+  sessions        INTEGER NOT NULL,  -- Claude Code sessions it started
+  status          TEXT NOT NULL,     -- running | done | error
+  cost_usd        REAL,              -- total_cost_usd that claude -p reported
+  details         TEXT               -- JSON: how it ended, an error
+);
+
+-- Not rebuilt: fixes drafted in the background (lab.py), one row per version. Never written to a file until you
+-- apply one with /parkho:apply (applier.py). The opportunity row is rebuilt and may go away; `opportunity` keeps
+-- what applying and decide need.
+CREATE TABLE IF NOT EXISTS fix_draft (
+  opportunity_key TEXT NOT NULL,
+  version         INTEGER NOT NULL,  -- 1, 2, ...
+  ts              TEXT NOT NULL,
+  status          TEXT NOT NULL,     -- ready | duplicate (your setup has it already) | refused (a target Parkho does
+                                     -- not write) | error
+  fix             TEXT,              -- JSON: {fix_type, target, text, reason}
+  target          TEXT,              -- the absolute path the diff changes
+  diff            TEXT,              -- unified diff of target: exactly what /parkho:apply writes
+  conflicts       TEXT,              -- JSON list: lines in your setup it may contradict (shown with the change)
+  cost_usd        REAL,              -- what drafting cost, at API prices
+  job_id          TEXT,
+  opportunity     TEXT NOT NULL,     -- JSON: fix_type, signal, subject, summary, fix, repo, scope, run_keys
+  note            TEXT,              -- why it is a duplicate, refused or an error
+  applied_ts      TEXT,              -- set by /parkho:apply; cleared by undo
+  undo            TEXT,              -- the undo copy's folder (<store>/undo/...)
+  PRIMARY KEY (opportunity_key, version)
+);
+
+-- Not rebuilt: fixes offered to you (hooks/offer.py at session start, the /parkho:apply card), one row per showing.
+-- The hook appends to pending/offer.jsonl; each digest imports those lines here (offers.py) and sets answers from
+-- your decisions. /parkho:apply records Not now and Never itself.
+CREATE TABLE IF NOT EXISTS offer (
+  opportunity_key TEXT NOT NULL,
+  ts              TEXT NOT NULL,     -- UTC: when it was shown or answered
+  session_id      TEXT,
+  surface         TEXT NOT NULL,     -- session_start | apply
+  ref             TEXT,              -- the key prefix it named
+  answer          TEXT,              -- applied | not_now | never | dismissed | ignored (none within 7 days) | NULL
+  answer_ts       TEXT,
+  snooze_until    TEXT,              -- not offered again before this (Not now: 7 days)
+  PRIMARY KEY (opportunity_key, ts)
+) WITHOUT ROWID;
