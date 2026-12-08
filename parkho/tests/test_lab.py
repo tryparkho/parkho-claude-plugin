@@ -70,8 +70,9 @@ class LabTestCase(StoreTestCase):
         return rows[0]["opportunity_key"]
 
     def limit(self, n: int | None) -> None:
+        """The background limit (#16): drafting is background work, so it needs background_tests_per_week."""
         if n is not None:
-            self.mcp().tool_settings({"weekly_test_sessions": n})
+            self.mcp().tool_settings({"background_tests_per_week": n})
 
     def draft(self) -> dict:
         jid = lab.after_digest(self.data)
@@ -115,8 +116,9 @@ class DraftTest(LabTestCase):
         self.assertIn("LEARN FROM", argv[-1])
         self.assertNotEqual(Path(call["cwd"]).resolve(), self.api.resolve())
 
-    def test_with_no_weekly_limit_drafting_does_not_run(self):
+    def test_with_no_background_limit_drafting_does_not_run(self):
         self.qualifying()
+        self.mcp().tool_settings({"weekly_test_sessions": 20})  # tests you start are not consent to background work
         self.assertIsNone(lab.after_digest(self.data))
         self.assertEqual(self.rows("SELECT * FROM job"), [])
         self.assertEqual(self.calls(), [])
@@ -183,15 +185,20 @@ class DraftTest(LabTestCase):
 
 
 class SpawnTest(LabTestCase):
-    def test_the_job_runs_detached_and_stores_the_draft(self):
+    def test_the_worker_runs_detached_and_stores_the_draft(self):
         self.qualifying()
         self.limit(5)
+        self.assertIsNotNone(lab.after_digest(self.data))  # queued only
+        self.assertEqual(self.rows("SELECT status FROM job")[0]["status"], "queued")
         os.environ.pop("PSL_LAB_NO_SPAWN")
-        self.assertIsNotNone(lab.after_digest(self.data))
+        os.environ["PSL_LAB_IDLE_S"] = "0"  # the transcripts were just written: count them as old
+        self.addCleanup(os.environ.pop, "PSL_LAB_IDLE_S", None)
+        self.assertTrue(lab.start(self.data))
         deadline = time.monotonic() + 20
-        while time.monotonic() < deadline and not self.rows("SELECT 1 FROM job WHERE status != 'running'"):
+        while time.monotonic() < deadline and not self.rows("SELECT 1 FROM job WHERE status IN ('done', 'error')"):
             time.sleep(0.2)
-        self.assertEqual(self.rows("SELECT status FROM job")[0]["status"], "done")
+        self.assertEqual(self.rows("SELECT status FROM job")[0]["status"], "done",
+                         (self.data / "lab" / "lab.log").read_text())
         self.assertEqual(self.rows("SELECT status FROM fix_draft")[0]["status"], "ready")
 
 

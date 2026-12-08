@@ -577,15 +577,15 @@ def update_catalog(data_dir: Path) -> None:
 
 
 def start_background(data_dir: Path) -> None:
-    """Drafts a fix in the background when one qualifies and your weekly limit allows it (lab.py). It only records a
-    job and starts it detached, so the digest's lock is released at once."""
+    """Queues background work (lab.py: drafts and tests) when background tests are allowed and the weekly limit has
+    room. Nothing starts here: the SessionEnd hook starts the worker, which waits until no session is active."""
     try:
         import lab
         jid = lab.after_digest(data_dir)
         if jid:
-            print(f"{datetime.now().astimezone():%Y-%m-%d %H:%M} drafting a fix in the background ({jid})")
+            print(f"{datetime.now().astimezone():%Y-%m-%d %H:%M} queued background work ({jid})")
     except Exception as e:  # the digest itself already finished
-        print(f"{datetime.now().astimezone():%Y-%m-%d %H:%M} background draft not started: {type(e).__name__}: {e}")
+        print(f"{datetime.now().astimezone():%Y-%m-%d %H:%M} background work not queued: {type(e).__name__}: {e}")
 
 
 def main() -> None:

@@ -5,18 +5,31 @@ One surface: at most one offer a day across the session-start offer (hooks/offer
 
 The card leads with step-ins, then cost at API prices, then Claude's time (units.py), and every gain is net of the fix's
 own cost (forecast.py). An offer that was not tested says "Not tested yet" and its gain is a forecast from history
-alone; a paired test's sentence replaces that line once there is one (forecast.paired_evidence, #16).
+alone; a paired test's sentence replaces that line once there is one (forecast.paired_evidence, #16). A fix whose test
+said hurts or within noise gets no card (NO_CARD); its row stays in /parkho:check-opportunities with the result.
+
+Background tests (#16) need your consent: the weekly limit `background_tests_per_week` (the plugin's userConfig, asked
+when the plugin is enabled and in /config, or /parkho:settings; default 0, off). The first time an offer could be
+tested but is not allowed, its card asks once (consent_question, CONSENT_CHOICES): on the session-start line, and on
+the /parkho:apply card until it is answered. Answers are recorded through pending/consent.jsonl (record_consent; also
+`python3 offers.py consent allow|not_now`, for buttons), and the next digest or background run sets the limit from
+them (import_consent). The last change wins: a new value saved in /config, or a later answer or /parkho:settings.
 
 Hooks import this module, so it imports only the standard library, hook_io and units.
 """
 from __future__ import annotations
 
+import argparse
 import json
+import os
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import hook_io
-import units
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import hook_io  # noqa: E402
+import units  # noqa: E402
 
 TABLE = "offer"
 FIELDS = ("opportunity_key", "ts", "session_id", "surface", "ref", "answer", "answer_ts", "snooze_until")
@@ -26,6 +39,149 @@ IGNORED_AFTER = timedelta(days=7)
 MIN_REF = 4
 # Rows about Parkho's own bookkeeping, not fixes to offer
 NOT_OFFERED = {"no_effect", "hurts", "model_changed", "public_update", "unused_public_skill", "help_hurts"}
+NO_CARD = ("hurts", "within noise")  # a paired test said so: no card; the row stays in check-opportunities
+
+# ---------------------------------------------------------------- consent to background tests (#16)
+
+LIMIT_KEY = "background_tests_per_week"     # the setting, and the plugin's userConfig field of the same name
+LIMIT_ENV = "CLAUDE_PLUGIN_OPTION_BACKGROUND_TESTS_PER_WEEK"  # how Claude Code passes a saved userConfig value
+SEEN_KEY = "background_tests_config_seen"   # the userConfig value last taken in (so a later /config change wins)
+CONSENT = "consent"                         # pending/consent.jsonl; the answer itself is kept in `setting`
+CONSENT_KEY = "background_consent"          # allow | not_now
+ASKED_KEY = "background_consent_asked"      # JSON list of surfaces it was asked on
+PROPOSED_WEEKLY = 10                        # what Allow sets: a draft and one background test a week
+CONSENT_CHOICES = (("allow", "Allow"), ("not_now", "Not now"))
+TESTABLE = ("claude_md", "use_what_you_have", "skill", "skill_edit")  # drafts a paired test can place in a worktree
+MAX_LIMIT = 200
+
+
+def consent_question(n: int = PROPOSED_WEEKLY) -> str:
+    return f"Allow Parkho to test fixes in the background, up to {n} sessions a week? It uses your plan."
+
+
+def parse_limit(value) -> int | None:
+    """A weekly limit from a setting or a userConfig string ('0', '2.5'): a whole number 0..200, None if unreadable."""
+    try:
+        n = int(float(str(value).strip()))
+    except (TypeError, ValueError):
+        return None
+    return max(0, min(MAX_LIMIT, n))
+
+
+def _setting(conn, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM setting WHERE key = ?", (key,)).fetchone()
+    return None if not row or row[0] is None else str(row[0])
+
+
+def config_value(env=None) -> int | None:
+    """The userConfig value Claude Code passed, or None when none is saved (Claude Code does not export the default)."""
+    raw = (os.environ if env is None else env).get(LIMIT_ENV)
+    return None if raw is None or not str(raw).strip() else parse_limit(raw)
+
+
+def background_limit(conn, env=None) -> int:
+    """Sessions a week background work may use; 0 (off) by default. A userConfig value Parkho has not taken in yet is
+    the newest change, so it wins; otherwise the stored setting (/parkho:settings, or Allow on a card). Read-only."""
+    cfg = config_value(env)
+    if cfg is not None and str(cfg) != _setting(conn, SEEN_KEY):
+        return cfg
+    return parse_limit(_setting(conn, LIMIT_KEY)) or 0
+
+
+def take_config(conn, env=None) -> int:
+    """For writers (the digest, the background run): takes in a new userConfig value as the setting. Returns the limit."""
+    cfg = config_value(env)
+    if cfg is not None and str(cfg) != _setting(conn, SEEN_KEY):
+        conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)", (LIMIT_KEY, str(cfg)))
+        conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)", (SEEN_KEY, str(cfg)))
+    return background_limit(conn, env)
+
+
+def consent_answer(conn, data: Path) -> str | None:
+    """allow | not_now, from the store or an answer not imported yet; None when never answered."""
+    pending = [r.get("answer") for r in hook_io.pending_records(data, CONSENT) if r.get("answer") in ("allow", "not_now")]
+    return pending[-1] if pending else _setting(conn, CONSENT_KEY)
+
+
+def asked_on(conn, data: Path) -> set[str]:
+    try:
+        stored = set(json.loads(_setting(conn, ASKED_KEY) or "[]"))
+    except ValueError:
+        stored = set()
+    return stored | {r.get("surface") for r in hook_io.pending_records(data, CONSENT) if r.get("answer") == "asked"}
+
+
+def testable_draft(draft) -> bool:
+    """A ready draft a background paired test can place in a worktree (a CLAUDE.md line or a skill)."""
+    if not draft or draft["status"] != "ready" or draft["applied_ts"] or not draft["fix"]:
+        return False
+    try:
+        return json.loads(draft["fix"]).get("fix_type") in TESTABLE
+    except ValueError:
+        return False
+
+
+def consent_needed(conn, data: Path, key: str, surface: str, env=None) -> int | None:
+    """The weekly limit to propose when this offer's card should ask for consent on `surface`, else None: its fix is
+    drafted and could be tested but is not yet, background tests are off, the question was never answered, and it was
+    not asked on this surface before (asked once)."""
+    if background_limit(conn, env) > 0 or consent_answer(conn, data) or surface in asked_on(conn, data):
+        return None
+    draft = conn.execute("SELECT * FROM fix_draft WHERE opportunity_key = ? ORDER BY version DESC LIMIT 1",
+                         (key,)).fetchone()
+    if not testable_draft(draft):
+        return None
+    tested = conn.execute("SELECT 1 FROM test_run WHERE kind = 'paired' AND opportunity_key = ? "
+                          "AND result NOT IN ('running', 'error')", (key,)).fetchone()
+    return None if tested else PROPOSED_WEEKLY
+
+
+def record_consent(data: Path, answer: str, surface: str, session: str | None = None,
+                   weekly: int = PROPOSED_WEEKLY) -> bool:
+    """For hooks and buttons: the question was shown (`asked`) or answered (`allow`, `not_now`) on `surface`."""
+    if answer not in ("asked", "allow", "not_now"):
+        raise ValueError("answer is asked, allow or not_now")
+    return hook_io.append_pending(data, CONSENT, {"ts": iso(utc_now()), "answer": answer, "surface": surface,
+                                                  "session_id": session, "weekly": int(weekly)})
+
+
+def answer_consent(conn, answer: str, surface: str, weekly: int = PROPOSED_WEEKLY, ts: str | None = None) -> None:
+    """For writers (the MCP server, import_consent): Allow sets the weekly limit; Not now is kept, never asked again;
+    asked notes the surface."""
+    if answer == "asked":
+        surfaces = sorted(set(json.loads(_setting(conn, ASKED_KEY) or "[]")) | {surface})
+        conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)", (ASKED_KEY, json.dumps(surfaces)))
+        return
+    conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)", (CONSENT_KEY, answer))
+    conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)", (CONSENT_KEY + "_ts", ts or iso(utc_now())))
+    if answer == "allow":
+        conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)",
+                     (LIMIT_KEY, str(parse_limit(weekly) or PROPOSED_WEEKLY)))
+
+
+def import_consent(conn, data: Path) -> int:
+    """For writers: applies the pending consent records in order, then empties the file. Returns how many."""
+    path = hook_io.pending_path(data, CONSENT)
+    if not path.exists() or not path.stat().st_size:
+        return 0
+    import fcntl
+    fd = os.open(path, os.O_RDWR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        recs = sorted(hook_io.pending_records(data, CONSENT), key=lambda r: str(r.get("ts") or ""))
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            for r in recs:
+                if r.get("answer") in ("asked", "allow", "not_now") and r.get("surface"):
+                    answer_consent(conn, r["answer"], str(r["surface"]), r.get("weekly") or PROPOSED_WEEKLY, r.get("ts"))
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        os.ftruncate(fd, 0)
+        return len(recs)
+    finally:
+        os.close(fd)
 
 
 def utc_now() -> datetime:
@@ -115,9 +271,10 @@ def _gain_cost(f, cost_unit: str) -> str | None:
     return f"~{units.fmt_tokens(t)}" if t > 0 else f"{units.fmt_tokens(-t)} more (the fix's own cost)"
 
 
-def card(opp: dict, f, test: dict | None, ref: str, ready: bool, cost_unit: str = "dollars") -> tuple[str, str]:
+def card(opp: dict, f, test: dict | None, ref: str, ready: bool, cost_unit: str = "dollars",
+         ask: int | None = None) -> tuple[str, str]:
     """(the short line, the card) for one offer. `f` is its fix_forecast row (or None); `ready`: a draft
-    /parkho:apply can write."""
+    /parkho:apply can write; `ask`: the weekly limit the consent question proposes (consent_needed), or None."""
     repo = Path(opp["repo"]).name if opp.get("repo") else "all your projects"
     title = " ".join(str(opp.get("summary") or opp.get("subject") or "").split())
     if len(title) > 160:
@@ -151,6 +308,9 @@ def card(opp: dict, f, test: dict | None, ref: str, ready: bool, cost_unit: str 
     lines.append(f"Apply with {act}" if ready else f"Draft it with {act}")
     short = f"{head}: {title.rstrip('.')}." + (f" {gain_short}{'' if test else ' (not tested yet)'}." if gain_short else "") \
         + f" {'Apply with' if ready else 'Draft it with'} `{act}`."
+    if ask:
+        lines.append(consent_question(ask) + " [ Allow ]  [ Not now ]")
+        short += f" {consent_question(ask)} Answer in `/parkho:apply {ref}`."
     return short, "\n".join(lines)
 
 
@@ -167,7 +327,7 @@ def test_of(conn, key: str) -> dict | None:
     if not t:
         return None
     d = json.loads(t[0] or "{}")
-    return {"cases": len(d.get("results") or []), "text": d.get("text") or ""}
+    return {"cases": len(d.get("results") or []), "text": d.get("text") or "", "tries": (d.get("verdict") or {}).get("tries")}
 
 
 # ---------------------------------------------------------------- the digest's side
@@ -177,6 +337,7 @@ def record(conn, data: Path) -> int:
     """Imports the hook's pending offers, then sets answers from your decisions (applied, dismissed, never) and
     `ignored` for an offer with none within 7 days. Returns the lines read."""
     n = hook_io.import_pending(conn, data, TABLE, FIELDS, required=("opportunity_key", "ts", "surface"))
+    import_consent(conn, data)
     conn.execute("BEGIN IMMEDIATE")
     try:
         conn.execute("""UPDATE offer SET
@@ -199,3 +360,22 @@ def answer(conn, key: str, ref: str, surface: str, what: str | None, session: st
                  "snooze_until) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                  (key, iso(t), session, surface, ref, what, iso(t) if what else None,
                   iso(t + SNOOZE) if what == "not_now" else None))
+
+
+def main() -> None:
+    """For a button or a script: `python3 offers.py consent allow|not_now [--surface band] [--session ID]` records the
+    answer to the consent question (pending/consent.jsonl). Prints nothing; exit 1 when it could not be recorded."""
+    ap = argparse.ArgumentParser(description=main.__doc__)
+    ap.add_argument("what", choices=["consent"])
+    ap.add_argument("answer", choices=["allow", "not_now"])
+    ap.add_argument("--surface", default="band")
+    ap.add_argument("--session")
+    ap.add_argument("--weekly", type=int, default=PROPOSED_WEEKLY)
+    ap.add_argument("--data", type=Path, default=None)
+    a = ap.parse_args()
+    data = a.data or hook_io.default_data_dir()
+    sys.exit(0 if record_consent(data, a.answer, a.surface, a.session, a.weekly) else 1)
+
+
+if __name__ == "__main__":
+    main()

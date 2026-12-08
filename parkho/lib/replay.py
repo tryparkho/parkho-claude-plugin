@@ -936,6 +936,7 @@ class UsageLimit(Exception):
     def __init__(self, message: str, resets: datetime | None = None):
         super().__init__(message)
         self.resets = resets
+        self.sessions: int | None = None
 
 
 USAGE_LIMIT = re.compile(r"usage limit|limit reached|hit your (?:\w+ )?limit|rate[ _]limit|limit will reset|"
@@ -979,7 +980,8 @@ def paired_test(conn, t, details: dict, data_dir: Path, runner, rng) -> tuple[st
                     place_fix(folder, details.get("fix"), entry)
                 sessions += 1
                 arms[arm] = arm_run(conn, run, folder, case, runner)
-            except UsageLimit:
+            except UsageLimit as e:
+                e.sessions = sessions  # they ran, so they count
                 raise
             except Exception as e:  # recorded, so test_status can say what went wrong
                 error = f"{type(e).__name__}: {e}"
@@ -1025,8 +1027,10 @@ def run_job(data_dir: Path, ids: list[str], runner=None, rng=None) -> None:
             try:
                 result, stored = paired_test(conn, t, details, data_dir, runner, rng)
             except UsageLimit as e:
-                conn.execute("UPDATE test_run SET ended = ?, result = 'error', details = ? WHERE id = ?",
-                             (now(), json.dumps({**details, "error": f"usage limit: {e}"}), tid))
+                ran = getattr(e, "sessions", None)
+                conn.execute("UPDATE test_run SET ended = ?, result = 'error', details = ?, "
+                             "sessions = coalesce(?, sessions) WHERE id = ?",
+                             (now(), json.dumps({**details, "error": f"usage limit: {e}", "sessions": ran}), ran, tid))
                 shutil.rmtree(replays_dir(data_dir) / tid, ignore_errors=True)
                 conn.close()
                 raise

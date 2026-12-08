@@ -530,10 +530,18 @@ SETTINGS = {
     "internet": ("off", "on | off. Off (the default): Parkho uses only the reviewed catalog shipped in this release. "
                         "On: at most once a day it downloads the reviewed catalog and the pinned files of text-only "
                         "public skills from raw.githubusercontent.com. Nothing about you is sent either way."),
-    "weekly_test_sessions": (None, "How many Claude Code sessions tests on your past requests, and fixes Parkho "
-                                   "drafts in the background, may use in 7 days. Not set: no tests run and nothing "
-                                   "is drafted in the background. A test of one public skill uses 1 to 4 sessions; "
-                                   "a background draft uses 1 (no tools, writes no file)."),
+    "weekly_test_sessions": (None, "How many Claude Code sessions tests you start on your past requests may use in "
+                                   "7 days. Not set: no test runs. A test of one public skill uses 1 to 4 sessions. "
+                                   "Parkho's background work counts on the same counter."),
+    "background_tests_per_week": ("0", "How many Claude Code sessions Parkho may use in 7 days to draft fixes and test "
+                                       "them on your past requests in the background, from your plan. 0 (the "
+                                       "default): none. Also the plugin's option of the same name in /config; the "
+                                       "last change wins. Jobs run one at a time, only when no Claude Code session "
+                                       "has been active for 5 minutes, at low priority, in Claude Code's sandbox (no "
+                                       "network, writes only in a throwaway worktree), each session capped in "
+                                       "dollars and turns. A draft uses 1 session; a test of a drafted fix up to 9."),
+    "background_on_battery": ("off", "on | off. Off (the default): background work waits while this computer runs on "
+                                     "battery. On: it may run on battery too."),
     "proactive_help": ("on", "on | off. On (the default): when a command fails with an error you hit before in this "
                              "repository, Parkho gives Claude up to 3 lines from your past runs: what fixed it and "
                              "what did not help; at each session start, Claude gets up to 5 lines on where the work "
@@ -548,7 +556,7 @@ SETTINGS = {
                              "(on a subscription plan, what the same tokens would cost on the API, not a bill); a "
                              "model with no known price is shown in tokens. Tokens: cost is always shown in tokens."),
 }
-ON_OFF = ("internet", "proactive_help", "holdout")  # settings that are on or off
+ON_OFF = ("internet", "proactive_help", "holdout", "background_on_battery")  # settings that are on or off
 
 
 def tool_settings(args: dict) -> str:
@@ -570,6 +578,14 @@ def tool_settings(args: dict) -> str:
             raise ToolError("weekly_test_sessions must be a whole number from 0 to 200")
         conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('weekly_test_sessions', ?)", (str(int(n)),))
         changed.append(f"weekly test sessions → {int(n)}")
+    if args.get("background_tests_per_week") is not None:
+        import offers
+        n = args["background_tests_per_week"]
+        if not str(n).isdigit() or int(n) > offers.MAX_LIMIT:
+            raise ToolError("background_tests_per_week must be a whole number from 0 to 200")
+        offers.take_config(conn)  # a value saved in /config before this one is taken in first, so this one wins
+        conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)", (offers.LIMIT_KEY, str(int(n))))
+        changed.append(f"background tests per week → {int(n)}")
     if args.get("cost_unit") is not None:
         import units
         value = str(args["cost_unit"]).lower()
@@ -577,12 +593,31 @@ def tool_settings(args: dict) -> str:
             raise ToolError("cost_unit must be dollars or tokens")
         conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('cost_unit', ?)", (value,))
         changed.append(f"cost_unit → {value}")
+    import lab
+    import offers
     lines = [("changed: " + ", ".join(changed)) if changed else "Parkho settings:"]
     for key, (default, what) in SETTINGS.items():
         value = replay.setting(conn, key)
+        if key == offers.LIMIT_KEY:
+            value = str(offers.background_limit(conn))
+            cfg = offers.config_value()
+            if cfg is not None:
+                what += f" (/config has {cfg})"
         shown = value if value is not None else (f"{default} (default)" if default else "not set")
         lines.append(f"  {key}: {shown}\n      {what}")
     lines.append(f"  tests this week: {replay.used_this_week(conn)} sessions used")
+    limit = offers.background_limit(conn)
+    if limit:
+        most = limit * replay.ARM_BUDGET_USD
+        lines.append(f"  background budget: up to {limit} sessions this week, each capped at "
+                     f"${replay.ARM_BUDGET_USD:.2f} at API prices (a draft at ${lab.BUDGET_USD:.2f}): at most about "
+                     f"${most:.0f} in 7 days, from your plan")
+        queued = conn.execute("SELECT count(*), coalesce(sum(sessions), 0) FROM job WHERE status = 'queued'").fetchone()
+        if queued[0]:
+            lines.append(f"  background queue: {queued[0]} job(s) waiting, {queued[1]} session(s) reserved")
+        paused = lab.paused_until(conn)
+        if paused:
+            lines.append(f"  background work paused until {paused.isoformat(timespec='minutes')}: your plan's usage limit")
     return "\n".join(lines)
 
 
@@ -871,7 +906,9 @@ TOOLS = {
     "memory": ("Claude's auto-memory for a project (repository path or name); without project, which projects have memory.",
                _schema({"project": {"type": "string"}}), tool_memory),
     "settings": ("Parkho's settings: internet access for the catalog download (off by default), the weekly limit "
-                 "of test sessions (not set by default: no tests and no background drafts), and proactive help, past "
+                 "of test sessions you start (not set by default: no tests), background_tests_per_week, sessions "
+                 "Parkho may use to draft and test fixes in the background (0 by default: none), "
+                 "background_on_battery (off by default), and proactive help, past "
                  "fixes given to Claude after a failed command and fixes offered at session start and at the end of a "
                  "task (on by default), and holdout, 1 in 10 of "
                  "that help held back at random to measure it (on by default), and cost_unit, cost shown in dollars "
@@ -879,6 +916,8 @@ TOOLS = {
                  "after the user said so.",
                  _schema({"internet": {"type": "string", "enum": ["on", "off"]},
                           "weekly_test_sessions": {"type": "integer", "minimum": 0, "maximum": 200},
+                          "background_tests_per_week": {"type": "integer", "minimum": 0, "maximum": 200},
+                          "background_on_battery": {"type": "string", "enum": ["on", "off"]},
                           "proactive_help": {"type": "string", "enum": ["on", "off"]},
                           "holdout": {"type": "string", "enum": ["on", "off"]},
                           "cost_unit": {"type": "string", "enum": ["dollars", "tokens"]}}), tool_settings),

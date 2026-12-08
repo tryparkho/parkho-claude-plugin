@@ -1,30 +1,43 @@
 #!/usr/bin/env python3
-"""Background work Parkho starts on its own (#15; tests come with #16): one place that launches detached `claude -p`.
+"""Background work Parkho starts on its own (#15, #16): a job queue in the store, run one job at a time, only while no
+Claude Code session is active, at low priority.
 
-  python3 lab.py run <job id> --data DIR      the detached job after_digest starts
+  python3 lab.py work --data DIR             the detached worker the SessionEnd hook starts (hooks/lab_start.py)
+  python3 lab.py run <job id> --data DIR     run one job now (for debugging)
 
-Draft (kind `draft`): after a digest (ingest.py --quiet), the qualifying opportunity with the largest forecast gain
-that has no draft yet, is undecided and has a fix type /parkho:apply can write (applier.DRAFTABLE) is drafted:
-  - only with a weekly limit of test sessions set (/parkho:settings), and one session left: a draft uses one; with no
-    limit set nothing runs, and drafting waits until you run /parkho:apply-fix, as before;
-  - one draft job at a time;
-  - `claude -p` with the opportunity's brief and your CLAUDE.md files in the prompt, and nothing that can change
-    anything: no tools (--tools ""), no MCP servers (--strict-mcp-config), no saved session, --safe-mode, a budget
-    and turn cap, in an empty folder, with PARKHO_REPLAY=1 so Parkho's own hooks stay silent. Its answer follows
-    --json-schema: fix type, target file, exact text, one-line reason;
-  - code checks the draft against your setup (applier.check): a duplicate is stored as such; a conflict is kept and
-    marked; a target Parkho does not write is refused. Stored in fix_draft with its diff and cost. No file is written.
-Each job is a row in `job`; its sessions count against the weekly limit with test_run's (replay.used_this_week).
+Consent and budget: nothing runs while `background_tests_per_week` is 0 (the default; the plugin's userConfig, or
+/parkho:settings, or Allow on a card: offers.background_limit). Every session a job starts counts against that limit,
+on the same counter as tests you start (weekly_test_sessions; replay.used_this_week). Queued jobs reserve their
+sessions; a job is queued only when it fits.
+
+The queue (`job`): kind draft, test or ablate (#19 adds its runner); status queued, running, done, error or cancelled.
+  draft   the qualifying opportunity with the largest forecast gain that has no draft yet, is undecided and has a fix
+          type /parkho:apply can write: `claude -p` with no tools, the brief and your CLAUDE.md files in the prompt
+          (draft_prompt), its answer checked against your setup and stored in fix_draft. No file is written.
+  test    a ready draft that is a CLAUDE.md line or a skill, not tested yet: the paired test of replay.py on your past
+          requests (sandboxed, capped; noise per case when the limit allows; stops early), recorded as a test_run with
+          this job's id. Its result feeds the forecast's chance it works and the card's "Tested on ..." line; hurts or
+          within noise means no card (offers.NO_CARD).
+Order: the largest forecast gain first, a test before a draft at the same gain (a test can change what the card says).
+
+When it runs (work): started detached from SessionEnd, it takes the lock file (one worker at a time), stops on battery
+unless background_on_battery is on, stops while a usage limit pause lasts, and waits until no Claude session has
+written a transcript line for 5 minutes (giving up after 45). Between jobs it checks again. Its process runs at low
+priority (taskpolicy -b on macOS, else nice -n 10). When claude -p reports a usage limit, the queue pauses until the
+limit resets (5 hours when it does not say).
+
 Standard library only.
 """
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -32,14 +45,23 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import applier  # noqa: E402
-from ingest import connect, now  # noqa: E402
+import offers  # noqa: E402
+from ingest import DEFAULT_ROOT, connect, now  # noqa: E402
 
+KINDS = ("draft", "test", "ablate")
+STATUSES = ("queued", "running", "done", "error", "cancelled")
 BUDGET_USD = 0.50          # per draft; Claude Code's estimate can pass it a little (#13): headroom kept
 MAX_TURNS = 3
 TIMEOUT_S = 5 * 60
-STALE_AFTER = timedelta(minutes=30)   # a draft job still "running" after this died: it is marked as an error
-RETRY_AFTER = timedelta(days=7)       # an opportunity whose draft failed is tried again after this
-NO_SPAWN = "PSL_LAB_NO_SPAWN"         # tests: record the job, do not start it
+STALE_AFTER = timedelta(hours=3)      # a job still "running" after this died: it is marked as an error
+RETRY_AFTER = timedelta(days=7)       # an opportunity whose draft or test failed is tried again after this
+IDLE = timedelta(minutes=5)           # no transcript line written for this long: no session is active
+MAX_WAIT = timedelta(minutes=45)      # a worker waiting for idle gives up after this (the next SessionEnd starts one)
+POLL_S = 30
+PAUSE_DEFAULT = timedelta(hours=5)    # a usage limit that does not say when it resets: Claude's usage window
+PAUSE_KEY = "lab_paused_until"
+BATTERY_KEY = "background_on_battery"  # on | off (default off)
+NO_SPAWN = "PSL_LAB_NO_SPAWN"         # tests: never start a process
 DRAFT_SCHEMA = {
     "type": "object", "additionalProperties": False,
     "required": ["fix_type", "target", "text", "reason"],
@@ -58,55 +80,361 @@ def jobs_dir(data: Path) -> Path:
     return data / "lab"
 
 
-# ---------------------------------------------------------------- choosing and starting
+def _setting(conn, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM setting WHERE key = ?", (key,)).fetchone()
+    return None if not row else row[0]
+
+
+def _iso(t: datetime) -> str:
+    return t.isoformat(timespec="seconds")
+
+
+def _parse(ts) -> datetime | None:
+    return offers.parse(ts)
+
+
+# ---------------------------------------------------------------- what to queue
 
 
 def candidate(conn) -> str | None:
     """The opportunity to draft next, or None."""
-    since = (datetime.now(timezone.utc) - RETRY_AFTER).isoformat(timespec="seconds")
-    rows = conn.execute(
+    return next(iter(draft_candidates(conn)), None)
+
+
+def draft_candidates(conn) -> list[str]:
+    """Opportunities to draft, the largest forecast gain first."""
+    since = _iso(datetime.now(timezone.utc) - RETRY_AFTER)
+    return [r[0] for r in conn.execute(
         "SELECT o.opportunity_key FROM opportunity o "
         "LEFT JOIN decision d ON d.opportunity_key = o.opportunity_key "
         "LEFT JOIN fix_forecast f ON f.opportunity_key = o.opportunity_key "
         f"WHERE o.qualifies = 1 AND d.opportunity_key IS NULL AND o.fix_type IN ({','.join('?' * len(applier.DRAFTABLE))}) "
         "AND NOT EXISTS (SELECT 1 FROM fix_draft x WHERE x.opportunity_key = o.opportunity_key) "
         "AND NOT EXISTS (SELECT 1 FROM job j WHERE j.kind = 'draft' AND j.opportunity_key = o.opportunity_key "
-        "                AND j.started >= ?) "
+        "                AND (j.status IN ('queued', 'running') OR (j.started >= ? AND j.status != 'cancelled'))) "
         "ORDER BY coalesce(f.step_ins_mid, 0) DESC, coalesce(f.dollars_mid, 0) DESC, coalesce(f.seconds_mid, 0) DESC, "
-        "o.runs DESC, o.opportunity_key LIMIT 1", (*applier.DRAFTABLE, since)).fetchone()
-    return rows[0] if rows else None
+        "o.runs DESC, o.opportunity_key", (*applier.DRAFTABLE, since))]
+
+
+def fix_to_test(draft) -> dict | None:
+    """The fix a paired test places in its worktree, from a ready draft: a CLAUDE.md line or a skill."""
+    if not offers.testable_draft(draft):
+        return None
+    fix = json.loads(draft["fix"])
+    if fix["fix_type"] in ("claude_md", "use_what_you_have"):
+        return {"claude_md": fix["text"]}
+    name = Path(draft["target"] or fix["target"]).parent.name
+    return {"skill": {"name": name, "text": fix["text"]}} if name else None
+
+
+def test_candidates(conn) -> list[tuple[str, dict]]:
+    """(opportunity, fix) for ready drafts not tested yet whose card could change: qualifying, undecided, offered at
+    all; the largest forecast gain first. A failed test is tried again after RETRY_AFTER (after a usage limit, at once)."""
+    since = _iso(datetime.now(timezone.utc) - RETRY_AFTER)
+    rows = conn.execute(
+        "SELECT x.*, o.signal FROM fix_draft x JOIN opportunity o ON o.opportunity_key = x.opportunity_key "
+        "LEFT JOIN decision d ON d.opportunity_key = x.opportunity_key "
+        "LEFT JOIN fix_forecast f ON f.opportunity_key = x.opportunity_key "
+        "WHERE o.qualifies = 1 AND d.opportunity_key IS NULL "
+        "AND x.version = (SELECT max(version) FROM fix_draft y WHERE y.opportunity_key = x.opportunity_key) "
+        "AND NOT EXISTS (SELECT 1 FROM test_run t WHERE t.kind = 'paired' AND t.opportunity_key = x.opportunity_key "
+        "                AND t.result NOT IN ('running', 'error')) "
+        "AND NOT EXISTS (SELECT 1 FROM job j WHERE j.kind = 'test' AND j.opportunity_key = x.opportunity_key "
+        "                AND (j.status IN ('queued', 'running') OR (j.started >= ? AND j.status = 'error' "
+        "                     AND coalesce(json_extract(j.details, '$.usage_limit'), 0) = 0))) "
+        "ORDER BY coalesce(f.step_ins_mid, 0) DESC, coalesce(f.dollars_mid, 0) DESC, coalesce(f.seconds_mid, 0) DESC, "
+        "x.opportunity_key", (since,)).fetchall()
+    out = []
+    for r in rows:
+        fix = fix_to_test(r)
+        if fix and r["signal"] not in offers.NOT_OFFERED:
+            out.append((r["opportunity_key"], fix))
+    return out
+
+
+def reserved(conn) -> int:
+    return int(conn.execute("SELECT coalesce(sum(sessions), 0) FROM job WHERE status = 'queued'").fetchone()[0])
+
+
+def left_this_week(conn, limit: int) -> int:
+    import replay
+    return max(0, limit - replay.used_this_week(conn) - reserved(conn))
+
+
+def mark_stale(conn) -> None:
+    cutoff = _iso(datetime.now(timezone.utc) - STALE_AFTER)
+    conn.execute("UPDATE job SET status = 'error', ended = ?, details = ? WHERE status = 'running' AND started < ?",
+                 (now(), json.dumps({"error": "the job stopped without finishing"}), cutoff))
+
+
+def enqueue(conn) -> list[str]:
+    """Queues what fits in the weekly limit: tests of ready drafts and drafts of new opportunities, each only once.
+    With background tests off (0), queues nothing and cancels what was queued. Returns the new jobs' ids."""
+    import replay
+    limit = offers.take_config(conn)
+    mark_stale(conn)
+    if limit <= 0:
+        conn.execute("UPDATE job SET status = 'cancelled', ended = ?, sessions = 0 WHERE status = 'queued'", (now(),))
+        return []
+    new: list[str] = []
+    for key, fix in test_candidates(conn):
+        left = left_this_week(conn, limit)
+        try:
+            p = replay.plan(conn, key, fix=fix, kinds=["paired"], left=left)
+        except replay.Refused:
+            continue
+        if p["paired"]["not_possible"] or p["paired"]["sessions"] > left or len(p["paired"]["cases"]) < replay.AGREE:
+            continue
+        new.append(_add(conn, "test", key, p["paired"]["sessions"], {"fix": fix}))
+    for key in draft_candidates(conn)[:1]:  # one draft at a time: the next is queued once this one has landed
+        if conn.execute("SELECT 1 FROM job WHERE kind = 'draft' AND status IN ('queued', 'running')").fetchone():
+            break
+        if left_this_week(conn, limit) >= 1:
+            new.append(_add(conn, "draft", key, 1, {}))
+    return new
+
+
+def _add(conn, kind: str, key: str, sessions: int, details: dict) -> str:
+    jid = f"j{uuid.uuid4().hex[:10]}"
+    conn.execute("INSERT INTO job (id, kind, opportunity_key, started, sessions, status, details) "
+                 "VALUES (?, ?, ?, ?, ?, 'queued', ?)", (jid, kind, key, now(), sessions, json.dumps(details)))
+    return jid
 
 
 def after_digest(data: Path) -> str | None:
-    """Starts one draft job when there is something to draft and the weekly limit allows it. Returns its id."""
-    import replay
+    """After a digest: queues what fits (nothing with background tests off). Returns the first new job's id. Nothing
+    is started here: the SessionEnd hook starts the worker."""
     conn = connect(data)
     try:
-        limit = replay.weekly_limit(conn)
-        if limit is None:
-            return None
-        cutoff = (datetime.now(timezone.utc) - STALE_AFTER).isoformat(timespec="seconds")
-        conn.execute("UPDATE job SET status = 'error', ended = ?, details = ? WHERE status = 'running' AND started < ?",
-                     (now(), json.dumps({"error": "the job stopped without finishing"}), cutoff))
-        if conn.execute("SELECT 1 FROM job WHERE kind = 'draft' AND status = 'running'").fetchone():
-            return None
-        if replay.used_this_week(conn) + 1 > limit:
-            return None
-        key = candidate(conn)
-        if key is None:
-            return None
-        jid = f"j{uuid.uuid4().hex[:10]}"
-        conn.execute("INSERT INTO job (id, kind, opportunity_key, started, sessions, status) "
-                     "VALUES (?, 'draft', ?, ?, 1, 'running')", (jid, key, now()))
+        offers.import_consent(conn, data)
+        new = enqueue(conn)
     finally:
         conn.close()
-    if not os.environ.get(NO_SPAWN):
-        log = jobs_dir(data) / "lab.log"
-        log.parent.mkdir(parents=True, exist_ok=True)
-        with log.open("a") as fh:
-            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "run", jid, "--data", str(data)],
-                             stdout=fh, stderr=fh, stdin=subprocess.DEVNULL, start_new_session=True)
-    return jid
+    return new[0] if new else None
+
+
+RUNNERS = ("draft", "test")  # kinds this code can run; #19 adds ablate
+
+
+def next_job(conn):
+    """The queued job to run next: the largest forecast gain first, a test before a draft at the same gain."""
+    kinds = ",".join("?" * len(RUNNERS))
+    return conn.execute(
+        "SELECT j.* FROM job j LEFT JOIN fix_forecast f ON f.opportunity_key = j.opportunity_key "
+        f"WHERE j.status = 'queued' AND j.kind IN ({kinds}) "
+        "ORDER BY coalesce(f.step_ins_mid, 0) DESC, coalesce(f.dollars_mid, 0) DESC, coalesce(f.seconds_mid, 0) DESC, "
+        "CASE j.kind WHEN 'test' THEN 0 ELSE 1 END, j.started, j.id LIMIT 1", RUNNERS).fetchone()
+
+
+# ---------------------------------------------------------------- when it may run
+
+
+def newest_transcript(root: Path) -> float | None:
+    """The newest transcript write under root (main and subagent transcripts), as a timestamp."""
+    newest = None
+    if not root.is_dir():
+        return None
+    for pattern in ("*/*.jsonl", "*/*/subagents/*.jsonl"):
+        for f in root.glob(pattern):
+            try:
+                m = f.stat().st_mtime
+            except OSError:
+                continue
+            newest = m if newest is None or m > newest else newest
+    return newest
+
+
+def idle(root: Path | None = None, at: float | None = None) -> bool:
+    """No Claude Code session has written a transcript line in the last 5 minutes."""
+    m = newest_transcript(root or DEFAULT_ROOT)
+    return m is None or (at or time.time()) - m >= _seconds("PSL_LAB_IDLE_S", IDLE)
+
+
+def _seconds(env: str, default: timedelta) -> float:
+    try:
+        return float(os.environ[env])
+    except (KeyError, ValueError):
+        return default.total_seconds()
+
+
+def on_battery() -> bool:
+    """Whether this computer runs on battery now (macOS pmset; Linux power_supply). Unknown: not on battery."""
+    forced = os.environ.get("PSL_LAB_POWER")
+    if forced:
+        return forced == "battery"
+    if sys.platform == "darwin" and Path("/usr/bin/pmset").exists():
+        try:
+            out = subprocess.run(["/usr/bin/pmset", "-g", "batt"], capture_output=True, text=True, timeout=5).stdout
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return "Battery Power" in out
+    supplies = Path("/sys/class/power_supply")
+    mains = [p for p in supplies.glob("*") if (p / "type").is_file() and (p / "type").read_text().strip() == "Mains"]
+    return bool(mains) and all((p / "online").is_file() and (p / "online").read_text().strip() == "0" for p in mains)
+
+
+def paused_until(conn) -> datetime | None:
+    t = _parse(_setting(conn, PAUSE_KEY))
+    return t if t and t > datetime.now(timezone.utc) else None
+
+
+def pause(conn, resets: datetime | None, why: str) -> datetime:
+    until = resets if resets and resets > datetime.now(timezone.utc) else datetime.now(timezone.utc) + PAUSE_DEFAULT
+    conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)", (PAUSE_KEY, _iso(until)))
+    log(f"paused until {_iso(until)}: {why}")
+    return until
+
+
+def why_not_now(conn, root: Path | None = None) -> str | None:
+    """Why no job may start now, or None."""
+    if offers.background_limit(conn) <= 0:
+        return "background tests are off (background_tests_per_week is 0)"
+    p = paused_until(conn)
+    if p:
+        return f"paused until {_iso(p)}: the plan's usage limit"
+    if on_battery() and (_setting(conn, BATTERY_KEY) or "off") != "on":
+        return "on battery (background_on_battery is off)"
+    if not idle(root):
+        return "a Claude Code session is active"
+    return None
+
+
+def low_priority() -> list[str]:
+    """The command prefix that runs a process at low priority: macOS background QoS, else nice 10."""
+    if sys.platform == "darwin" and Path("/usr/sbin/taskpolicy").exists():
+        return ["/usr/sbin/taskpolicy", "-b"]
+    found = shutil.which("nice")
+    return [found, "-n", "10"] if found else []
+
+
+def worker_command(data: Path) -> list[str]:
+    return [*low_priority(), sys.executable, str(Path(__file__).resolve()), "work", "--data", str(data)]
+
+
+def start(data: Path) -> bool:
+    """Starts the worker detached and returns at once (the SessionEnd hook has about 1.5 s). False when it did not."""
+    if os.environ.get(NO_SPAWN):
+        return False
+    folder = jobs_dir(data)
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / "lab.log").open("a") as fh:
+        subprocess.Popen(worker_command(data), stdout=fh, stderr=fh, stdin=subprocess.DEVNULL, start_new_session=True,
+                         cwd=str(folder))
+    return True
+
+
+def log(text: str) -> None:
+    print(f"{datetime.now().astimezone():%Y-%m-%d %H:%M:%S} {text}", flush=True)
+
+
+def work(data: Path, wait: bool = True, runner=None, root: Path | None = None) -> str:
+    """The worker: one at a time (a lock file), only when allowed and idle, runs queued jobs in order until the queue
+    is empty, a session becomes active or a usage limit pauses it. Returns why it stopped. `runner` stands in for
+    replay.stream (tests)."""
+    folder = jobs_dir(data)
+    folder.mkdir(parents=True, exist_ok=True)
+    lock = (folder / ".lab.lock").open("w")
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return "another worker is running"
+        deadline = time.monotonic() + (_seconds("PSL_LAB_MAX_WAIT_S", MAX_WAIT) if wait else 0)
+        ran = 0
+        while True:
+            conn = connect(data)
+            try:
+                offers.import_consent(conn, data)
+                offers.take_config(conn)
+                why = why_not_now(conn, root)
+                if why == "a Claude Code session is active" and time.monotonic() < deadline:
+                    why = "waiting"
+                elif why is None:
+                    enqueue(conn)
+                    job = next_job(conn)
+                    if job is None:
+                        return f"done: {ran} job(s) ran" if ran else "nothing to do"
+                    conn.execute("UPDATE job SET status = 'running', started = ? WHERE id = ? AND status = 'queued'",
+                                 (now(), job["id"]))
+            finally:
+                conn.close()
+            if why == "waiting":
+                time.sleep(min(POLL_S, max(0.05, deadline - time.monotonic())))
+                continue
+            if why:
+                log(f"worker stopped: {why}")
+                return why
+            log(f"running {job['kind']} job {job['id']} for {job['opportunity_key']}")
+            run_job(data, job["id"], runner)
+            ran += 1
+            deadline = time.monotonic()  # between jobs: go on only while still idle, never wait again
+    finally:
+        lock.close()
+
+
+# ---------------------------------------------------------------- running a job
+
+
+def run_job(data: Path, job_id: str, runner=None) -> None:
+    """Runs one job (queued or just marked running) to its end; the job row says how it ended."""
+    conn = connect(data)
+    try:
+        job = conn.execute("SELECT * FROM job WHERE id = ?", (job_id,)).fetchone()
+        if not job or job["status"] not in ("queued", "running"):
+            return
+        conn.execute("UPDATE job SET status = 'running' WHERE id = ?", (job_id,))
+        if job["kind"] == "draft":
+            run_draft(conn, data, job)
+        elif job["kind"] == "test":
+            run_test(conn, data, job, runner)
+        else:
+            conn.execute("UPDATE job SET status = 'cancelled', ended = ?, sessions = 0, details = ? WHERE id = ?",
+                         (now(), json.dumps({"error": f"no runner for {job['kind']} jobs yet"}), job_id))
+    finally:
+        conn.close()
+
+
+def run_test(conn, data: Path, job, runner=None) -> None:
+    """The paired test of a drafted fix, as a test_run of this job: its sessions count once, on the job."""
+    import forecast
+    import replay
+    key, details = job["opportunity_key"], json.loads(job["details"] or "{}")
+    status, tid = "error", None
+    try:
+        limit = offers.background_limit(conn)  # this running job's reservation is in used_this_week: given back
+        left = max(0, limit - replay.used_this_week(conn) - reserved(conn) + int(job["sessions"] or 0))
+        p = replay.plan(conn, key, fix=details.get("fix"), kinds=["paired"], left=left)
+        if p["paired"]["not_possible"]:
+            raise replay.Refused(p["paired"]["not_possible"])
+        if p["paired"]["sessions"] > left:
+            raise replay.Refused(f"it needs {p['paired']['sessions']} sessions; {left} are left this week")
+        conn.execute("UPDATE job SET sessions = ? WHERE id = ?", (p["paired"]["sessions"], job["id"]))
+        [tid] = replay.record(conn, p, ["paired"], job=job["id"])
+        details["test_id"] = tid
+        replay.run_job(data, [tid], runner=runner)
+        t = conn.execute("SELECT result, sessions FROM test_run WHERE id = ?", (tid,)).fetchone()
+        details["result"] = t["result"]
+        status = "done" if t["result"] != "error" else "error"
+        conn.execute("UPDATE job SET sessions = ? WHERE id = ?", (t["sessions"], job["id"]))
+        forecast.build(conn, now(), keys=[key])  # the chance it works, before the next session start
+    except replay.UsageLimit as e:
+        details.update(error=f"usage limit: {e}", usage_limit=1)
+        pause(conn, e.resets, str(e))
+        if tid:  # the sessions that ran before the limit still count
+            details["sessions_ran"] = _ran(conn, tid)
+            conn.execute("UPDATE job SET sessions = ? WHERE id = ?", (details["sessions_ran"], job["id"]))
+    except Exception as e:  # noqa: BLE001 (recorded, so the job never stays running)
+        details["error"] = f"{type(e).__name__}: {e}"
+        if not tid:
+            conn.execute("UPDATE job SET sessions = 0 WHERE id = ?", (job["id"],))
+    conn.execute("UPDATE job SET status = ?, ended = ?, details = ? WHERE id = ?",
+                 (status, now(), json.dumps(details), job["id"]))
+
+
+def _ran(conn, tid: str) -> int:
+    """Sessions a test stopped by a usage limit had started (replay.run_job records them on its test_run)."""
+    t = conn.execute("SELECT sessions FROM test_run WHERE id = ?", (tid,)).fetchone()
+    return int(t[0]) if t else 0
 
 
 # ---------------------------------------------------------------- running a draft
@@ -199,19 +527,17 @@ OPPORTUNITY_FIELDS = ("opportunity_key", "fix_type", "signal", "subject", "summa
                       "run_keys", "runs")
 
 
-def run_job(data: Path, job_id: str) -> None:
-    """Runs one recorded draft job to its end; the job row says how it ended."""
-    conn = connect(data)
+def run_draft(conn, data: Path, job) -> None:
+    """Runs one draft job to its end: one session, counted on the job."""
+    import replay
+    job_id, key = job["id"], job["opportunity_key"]
     folder = jobs_dir(data) / job_id
     try:
-        job = conn.execute("SELECT * FROM job WHERE id = ?", (job_id,)).fetchone()
-        if not job or job["status"] != "running":
-            return
-        key = job["opportunity_key"]
         o = conn.execute("SELECT * FROM opportunity WHERE opportunity_key = ?", (key,)).fetchone()
         status, cost, details = "error", None, {}
         if o is None:
             details["error"] = "the opportunity is no longer in the store"
+            conn.execute("UPDATE job SET sessions = 0 WHERE id = ?", (job_id,))
         else:
             opp = {k: o[k] for k in OPPORTUNITY_FIELDS}
             opp["run_keys"] = json.loads(opp["run_keys"] or "[]")
@@ -222,8 +548,12 @@ def run_job(data: Path, job_id: str) -> None:
             except Exception as e:  # noqa: BLE001 (recorded, so the job never stays running)
                 res = {"error": f"{type(e).__name__}: {e}"}
             cost = res.get("total_cost_usd")
+            limit = replay.usage_limit([res]) if res.get("type") == "result" else None
             fix = None if res.get("is_error") or res.get("error") else _fix_of(res)
-            if fix is None:
+            if limit:
+                details.update(error=f"usage limit: {limit}", usage_limit=1)
+                pause(conn, limit.resets, str(limit))
+            elif fix is None:
                 details["error"] = res.get("error") or res.get("subtype") or "the answer did not follow the schema"
                 details["subtype"] = res.get("subtype")
             else:
@@ -241,16 +571,19 @@ def run_job(data: Path, job_id: str) -> None:
                      (status, now(), cost, json.dumps(details), job_id))
     finally:
         shutil.rmtree(folder, ignore_errors=True)
-        conn.close()
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("action", choices=["run"])
-    ap.add_argument("job")
+    ap.add_argument("action", choices=["work", "run"])
+    ap.add_argument("job", nargs="?")
     ap.add_argument("--data", type=Path, required=True)
     a = ap.parse_args()
-    run_job(a.data, a.job)
+    if a.action == "work":
+        log(f"worker started (pid {os.getpid()})")
+        log(f"worker ended: {work(a.data)}")
+    elif a.job:
+        run_job(a.data, a.job)
 
 
 if __name__ == "__main__":
