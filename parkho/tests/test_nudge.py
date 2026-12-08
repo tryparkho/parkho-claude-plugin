@@ -139,6 +139,24 @@ class NudgeTest(StoreTestCase):
         p = self.stop(sid)
         self.assertEqual((p.stdout, p.stderr), ("", ""), "rule 3: nothing at all on an error")
 
+    def test_silent_inside_a_replay_session(self):
+        """A replay (replay.py) is a claude -p session with your plugins: nothing is offered, recorded or digested
+        there, or a replay would use up the day's line and mark the opportunity as offered."""
+        sid = self.fourth_run()
+        (self.data / ingest.CHECKED).touch()
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        self.conn().execute("UPDATE session SET end_ts = ? WHERE session_id = ?", (now, sid))
+        os.environ[hook_io.REPLAY_ENV] = "1"
+        try:
+            start = {"session_id": "replay", "cwd": str(self.api), "hook_event_name": "SessionStart",
+                     "source": "startup"}
+            for p in (self.hook(start), self.stop(sid)):
+                self.assertEqual((p.stdout, p.stderr), ("", ""))
+        finally:
+            del os.environ[hook_io.REPLAY_ENV]
+        self.assertFalse((self.data / "pending" / "nudge.jsonl").exists())
+        self.line(self.stop(sid))  # outside a replay it still offers
+
     # ------------------------------------------------------------ the next session's start
 
     def test_the_next_session_start_offers_what_the_last_session_did(self):

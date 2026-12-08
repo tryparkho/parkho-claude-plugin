@@ -23,6 +23,19 @@ class HelpOnTest(unittest.TestCase):
                 self.assertEqual(hook_io.help_on(conn), on)
 
 
+class AppendPendingTest(unittest.TestCase):
+    def test_a_limit_is_checked_under_the_files_lock_so_two_hooks_cannot_both_pass_it(self):
+        """Two Stop hooks at once each read "nothing shown today", then both appended. `unless` sees the records
+        under the lock, after any other hook's append."""
+        import tempfile
+        from pathlib import Path
+        data = Path(tempfile.mkdtemp(prefix="parkho-pending-"))
+        one_a_day = lambda recs: any(r.get("day") == "today" for r in recs)  # noqa: E731
+        self.assertTrue(hook_io.append_pending(data, "nudge", {"key": "a", "day": "today"}, unless=one_a_day))
+        self.assertFalse(hook_io.append_pending(data, "nudge", {"key": "b", "day": "today"}, unless=one_a_day))
+        self.assertEqual([r["key"] for r in hook_io.pending_records(data, "nudge")], ["a"])
+
+
 class OneLineTest(unittest.TestCase):
     def test_masks_secrets_joins_lines_and_caps(self):
         text = one_line("export  API_KEY=sk-ant-abcdefghijklmnopqrstuvwxyz0123456789\nthen `run` it", 60)

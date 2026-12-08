@@ -26,7 +26,13 @@ from pathlib import Path
 LIB = Path(__file__).resolve().parent.parent / "lib"
 sys.path.insert(0, str(LIB))
 
-from ingest import CHECKED, DEFAULT_ROOT, WELCOMED, default_data_dir  # noqa: E402
+try:
+    import hook_io  # noqa: E402
+    from ingest import CHECKED, DEFAULT_ROOT, WELCOMED, default_data_dir  # noqa: E402
+except Exception:  # noqa: BLE001 (a hook must never break a session, an import that fails included)
+    if __name__ == "__main__":
+        sys.exit(0)
+    raise
 
 
 def welcome(reading: bool, sessions: int) -> str:
@@ -48,6 +54,8 @@ def welcomed(data: Path, session: str) -> bool:
 
 
 def main() -> None:
+    if hook_io.in_replay():  # a session replay.py started: no digest, no welcome
+        return
     try:
         hook = json.load(sys.stdin)
     except (json.JSONDecodeError, ValueError, OSError):

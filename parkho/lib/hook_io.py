@@ -23,6 +23,7 @@ from typing import Callable
 PENDING = "pending"         # folder in the store for records hooks append
 LOCK_WAIT_S = 0.2           # how long a hook waits for the pending file while a digest imports it
 MIN_SCHEMA = 14             # the first store schema with lesson and help_delivery
+REPLAY_ENV = "PARKHO_REPLAY"  # set by replay.py for every session it starts: Parkho's hooks stay silent there
 
 
 def default_data_dir() -> Path:
@@ -93,15 +94,19 @@ def _lock(fd: int, wait: float) -> bool:
             time.sleep(0.005)
 
 
-def append_pending(data: Path, name: str, record: dict) -> bool:
+def append_pending(data: Path, name: str, record: dict,
+                   unless: Callable[[list[dict]], bool] | None = None) -> bool:
     """Appends one record for the next digest to import into table `name`. False when it could not (then the hook
-    should not act as if it was recorded)."""
+    should not act as if it was recorded), or when `unless(the pending records)` is true: a limit checked under the
+    file's lock, so two hooks running at once cannot both pass it."""
     path = pending_path(data, name)
     path.parent.mkdir(exist_ok=True)
     line = (json.dumps(record, separators=(",", ":")) + "\n").encode()
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     try:
         if not _lock(fd, LOCK_WAIT_S):
+            return False
+        if unless and unless(pending_records(data, name)):
             return False
         os.write(fd, line)  # one small write with O_APPEND
         return True
@@ -163,9 +168,17 @@ def import_pending(conn: sqlite3.Connection, data: Path, name: str, columns: tup
         os.close(fd)
 
 
+def in_replay() -> bool:
+    """Whether this hook runs inside a session replay.py started: there Parkho neither helps nor records anything."""
+    return bool(os.environ.get(REPLAY_ENV))
+
+
 def answer(main: Callable[[dict], dict | None]) -> None:
-    """Runs a hook: main(payload) returns the JSON to print, or None for nothing. Any error: nothing, exit 0."""
+    """Runs a hook: main(payload) returns the JSON to print, or None for nothing. Any error: nothing, exit 0. Inside
+    a replay session it does nothing at all."""
     try:
+        if in_replay():
+            sys.exit(0)
         out = main(read_input())
         if out:
             text = json.dumps(out)

@@ -517,6 +517,11 @@ def _replay():
     return replay
 
 
+def refused_check(case: dict, none: str) -> str:
+    """A check the replay will not re-run, and why (replay.confine_check), or `none` when the run had none."""
+    return f"(not re-run: {case['check_refused']})" if case.get("check_refused") else none
+
+
 def tool_test_plan(args: dict) -> str:
     """What testing a fix on the user's past requests would do and cost; starts nothing."""
     r = _replay()
@@ -542,7 +547,7 @@ def tool_test_plan(args: dict) -> str:
                   f"  request: {redact(ns['request'])}",
                   f"  it may run: {', '.join(ns['may_run']) or 'no shell commands'}; never push, publish, deploy or "
                   "network clients; edits only inside the replay's own worktree, removed afterwards",
-                  f"  then Parkho re-runs the run's last check: {redact(ns['check']) if ns['check'] else '(the run had none)'}"]
+                  f"  then Parkho re-runs the run's last check: {redact(ns['check']) if ns['check'] else refused_check(ns, '(the run had none)')}"]
     if "paired" in p["kinds"]:
         n = len(pr["cases"])
         if pr["not_possible"]:
@@ -556,7 +561,7 @@ def tool_test_plan(args: dict) -> str:
                 lines.append(f"  case {query.short_run(c['run'])}" + (" (struggled)" if c["struggled"] else "")
                              + f" in {c['repo'] or 'an empty folder'} at {(c['commit'] or 'HEAD')[:10]}: "
                              f"{redact(c['request'])}")
-                lines.append(f"    check: {redact(c['check']) if c['check'] else '(none)'} · it may run: "
+                lines.append(f"    check: {redact(c['check']) if c['check'] else refused_check(c, '(none)')} · it may run: "
                              f"{', '.join(c['may_run']) or 'no shell commands'}")
             lines.append("  the fix goes only into each throwaway worktree (never your checkout); never push, publish, "
                          "deploy or network clients; worktrees removed afterwards")

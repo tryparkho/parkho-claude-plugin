@@ -22,7 +22,9 @@ Each replay runs `claude -p` in a git worktree at the commit the run started fro
 folder, so your checkout is never touched; the worktree is removed afterwards. Sessions are not saved
 (--no-session-persistence), and ingest skips the replays/ folder in any case, so a replay never becomes one of your
 runs. Pushing, publishing, deploying and the network clients are denied; the agent may run only the programs the
-original run ran. Your weekly limit of test sessions (/parkho:settings) is checked before anything starts: no limit
+original run ran. A recorded check is re-run only inside the replay's folder (confine_check: paths into your
+checkout point at the folder; a check reaching anywhere else is not re-run), with bash -o pipefail. Every session and
+check a replay starts has PARKHO_REPLAY=1, so Parkho's own hooks do nothing there. Your weekly limit of test sessions (/parkho:settings) is checked before anything starts: no limit
 set, no test. Standard library only.
 """
 from __future__ import annotations
@@ -33,6 +35,7 @@ import json
 import os
 import random
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -46,6 +49,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import catalog  # noqa: E402
+from hook_io import REPLAY_ENV  # noqa: E402
 from extract import NETWORK_PROGRAMS, clean_prompt  # noqa: E402
 from ingest import connect, now  # noqa: E402
 from work_profile import normalise_skill, programs  # noqa: E402
@@ -128,6 +132,76 @@ def last_check_command(conn, run) -> str | None:
     return None
 
 
+PLAN_FOLDER = Path("/parkho-replay-folder")  # stands in for the worktree when the plan checks a command
+SAFE_PATHS = {"/dev/null", "/dev/stdout", "/dev/stderr"}
+HOME_REF = re.compile(r"(?:^|[\s=:;&|(<>`])~|\$\{?(?:HOME|OLDPWD)\b")
+
+
+def confine_check(check: str, repo: str | None, folder: Path) -> str:
+    """The recorded check as the replay runs it: every path into your checkout (`cd <checkout> && npm test`) points
+    at the replay's folder instead. Refused when it still reaches anywhere else: an absolute path outside the folder
+    (other than /dev/null), your home folder, or `..` out of the folder."""
+    out, where = check, str(folder)
+    for root in dict.fromkeys(p.rstrip("/") for p in (repo, os.path.realpath(repo) if repo else None) if p):
+        if root:
+            pattern = re.compile(re.escape(root) + r"(?=/|$|[\s'\";&|()<>`])")
+            if pattern.search(out) and shlex.quote(where) != where:
+                raise Refused("the replay folder's path has characters a shell would split, so the check's paths "
+                              "into your checkout cannot point at it")
+            out = pattern.sub(lambda _: where, out)
+    if HOME_REF.search(out):
+        raise Refused("the check reaches outside the checkout (your home folder)")
+    try:
+        lex = shlex.shlex(out, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        tokens = list(lex)
+    except ValueError:
+        raise Refused("the check's quoting could not be read") from None
+    for tok in tokens:
+        for part in [tok, *tok.split("=")[1:]]:
+            if part.startswith("/"):
+                path = os.path.normpath(part)
+            elif ".." in Path(part).parts:
+                path = os.path.normpath(os.path.join(where, part))
+            else:
+                continue
+            if part not in SAFE_PATHS and path != where and not path.startswith(where.rstrip("/") + "/"):
+                raise Refused(f"the check reaches outside the checkout ({part})")
+    return out
+
+
+def run_check(check: str, folder: Path) -> bool:
+    """Runs the (confined) check in the folder with bash -o pipefail, so `npm test | tail` fails when the tests fail.
+    On timeout its whole process group is killed, so a test runner it started cannot keep the replay waiting."""
+    proc = subprocess.Popen(["bash", "-o", "pipefail", "-c", check], cwd=folder, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                            env=replay_env())
+    try:
+        return proc.wait(timeout=CHECK_TIMEOUT_S) == 0
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        return False
+
+
+def replay_env() -> dict:
+    """The environment of everything a replay starts: it marks the session as a replay, so Parkho's own hooks stay
+    silent in it (hook_io.in_replay)."""
+    return {**os.environ, REPLAY_ENV: "1"}
+
+
+def plan_check(check: str | None, repo: str | None) -> tuple[str | None, str | None]:
+    """(the check a replay may re-run, why the recorded one was refused)."""
+    if not check:
+        return None, None
+    try:
+        confine_check(check, repo, PLAN_FOLDER)
+        return check, None
+    except Refused as e:
+        return None, str(e)
+
+
 def allowed_programs(conn, run) -> list[str]:
     """The programs the original run ran, less those a replay never runs."""
     progs: list[str] = []
@@ -182,11 +256,12 @@ def can_load_check(entry: dict | None) -> str | None:
 def paired_cases(conn, runs: list) -> list[dict]:
     """Up to PAIRED_CASES runs to replay with and without the fix: runs that struggled first (failures become test
     cases), then runs with a check command, then the newest."""
-    found = [(r, last_check_command(conn, r)) for r in runs]
+    found = [(r, *plan_check(last_check_command(conn, r), r["repo"])) for r in runs]
     found.sort(key=lambda rc: (not rc[0]["struggle"], not rc[1], -_ts(rc[0]["start_ts"])))
     return [{"run": r["run_key"], "request": request_text(conn, r)[:300], "repo": r["repo"], "commit": r["start_commit"],
-             "check": check, "may_run": allowed_programs(conn, r), "struggled": bool(r["struggle"])}
-            for r, check in found[:PAIRED_CASES]]
+             "check": check, "may_run": allowed_programs(conn, r), "struggled": bool(r["struggle"]),
+             **({"check_refused": refused} if refused else {})}
+            for r, check, refused in found[:PAIRED_CASES]]
 
 
 def _ts(value) -> float:
@@ -289,6 +364,7 @@ def plan(conn, ref: str, entry_id: str | None = None, fix: dict | None = None, k
                            for u in [unsafe_settings(fix.get("settings"), c["may_run"])] if u), None)
     kinds = [k for k in (kinds or default_kinds(entry, fix)) if k in KINDS]
     per = {"load_check": len(loads), "no_skill": 1, "paired": 2 * len(cases) + 1 + (len(cases) if judge else 0)}
+    first_check, first_refused = plan_check(last_check_command(conn, first), first["repo"])
     sessions = sum(per[k] for k in kinds)
     left = None if limit is None else max(0, limit - used)
     return {
@@ -296,7 +372,8 @@ def plan(conn, ref: str, entry_id: str | None = None, fix: dict | None = None, k
         "load_check": {"runs": [r["run_key"] for r in loads], "sessions": len(loads), "not_possible": why_not},
         "no_skill": {"run": first["run_key"], "sessions": 1, "request": request_text(conn, first)[:300],
                      "repo": first["repo"], "commit": first["start_commit"],
-                     "check": last_check_command(conn, first), "may_run": allowed_programs(conn, first)},
+                     "check": first_check, "may_run": allowed_programs(conn, first),
+                     **({"check_refused": first_refused} if first_refused else {})},
         "paired": {"cases": cases, "sessions": per["paired"], "judge": judge, "fix": fix, "not_possible": paired_not},
         "sessions": sessions, "weekly_limit": limit, "used_this_week": used, "left_this_week": left,
         "fits": left is not None and sessions <= left,
@@ -369,6 +446,7 @@ def make_folder(run, where: Path) -> tuple[Path, Path | None]:
                              capture_output=True, text=True, timeout=120)
         if out.returncode == 0:
             return where, repo
+        raise Refused(f"could not check out {commit[:10]} of {repo.name}: {out.stderr.strip()[:200]}")
     where.mkdir(parents=True, exist_ok=True)
     return where, None
 
@@ -381,16 +459,18 @@ def remove_folder(folder: Path, repo: Path | None) -> None:
 
 
 def claude_args(request: str, allow: list[str]) -> list[str]:
-    """claude -p with the request, its events as JSON lines, no saved session, and only the tools allowed."""
+    """claude -p with the request, its events as JSON lines, no saved session, none of your MCP servers, and only the
+    tools allowed."""
     settings = {"permissions": {"deny": DENY}}
     return [claude_bin(), "-p", request, "--output-format", "stream-json", "--verbose", "--no-session-persistence",
-            "--permission-mode", "dontAsk", "--settings", json.dumps(settings), "--allowedTools", *allow]
+            "--strict-mcp-config", "--permission-mode", "dontAsk", "--settings", json.dumps(settings),
+            "--allowedTools", *allow]
 
 
 def stream(args: list[str], cwd: Path, timeout: int, stop=None) -> tuple[list[dict], str]:
     """Runs claude, reading its stream-json events; `stop(event)` true ends it early. Returns (events, how it ended)."""
     proc = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                            text=True, start_new_session=True)
+                            text=True, start_new_session=True, env=replay_env())
     events: list[dict] = []
     timed_out = threading.Event()
 
@@ -471,10 +551,18 @@ def no_skill_run(conn, run, folder: Path, check: str | None, may_run: list[str],
     result = {"run": run["run_key"], "ended": ended, "tool_calls": len(tool_uses(events)), "failed_calls": failed,
               "check": check, "check_ok": None}
     if check and ended == "finished":
-        out = subprocess.run(check, shell=True, cwd=folder, capture_output=True, text=True, timeout=CHECK_TIMEOUT_S)
-        result["check_ok"] = out.returncode == 0
+        result.update(_checked(check, run["repo"], folder))
     result["managed"] = ended == "finished" and failed < STRUGGLE_ERRORS and result["check_ok"] is not False
     return result
+
+
+def _checked(check: str, repo: str | None, folder: Path) -> dict:
+    """{check_ok} after re-running the check confined to the folder; {check_ok: None, check_refused} when it reaches
+    outside it."""
+    try:
+        return {"check_ok": run_check(confine_check(check, repo, folder), folder)}
+    except Refused as e:
+        return {"check_ok": None, "check_refused": str(e)}
 
 
 # ---------------------------------------------------------------- the paired test: with, without, and the noise band
@@ -541,7 +629,10 @@ def _turns_tokens(events: list[dict]) -> tuple[int, int]:
 
 
 def _changes(folder: Path) -> str:
-    """What the replay changed in its worktree, the placed fix left out (so a judge can't tell the arms apart)."""
+    """What the replay changed in its worktree, the placed fix left out (so a judge can't tell the arms apart). Only
+    in a worktree of its own: in a plain folder git would find, and change, a repository around the store."""
+    if not (folder / ".git").exists():
+        return ""
     try:
         subprocess.run(["git", "-C", str(folder), "add", "-A", "-N", "."], capture_output=True, timeout=60)
         out = subprocess.run(["git", "-C", str(folder), "diff", "--", ".", ":(exclude)CLAUDE.md", ":(exclude).claude"],
@@ -561,20 +652,17 @@ def arm_run(conn, run, folder: Path, case: dict, runner) -> dict:
     result = {"ended": ended, "tool_calls": len(tool_uses(events)), "failed_calls": failed_calls(events),
               "turns": turns, "tokens": tokens, "check_ok": None}
     if case.get("check"):  # the folder's state is what counts, however the run ended
-        try:
-            out = subprocess.run(case["check"], shell=True, cwd=folder, capture_output=True, text=True,
-                                 timeout=CHECK_TIMEOUT_S)
-            result["check_ok"] = out.returncode == 0
-        except subprocess.TimeoutExpired:
-            result["check_ok"] = False
+        result.update(_checked(case["check"], case.get("repo"), folder))
     result["answer"], result["changes"] = _answer(events)[:8000], _changes(folder)[:20000]
     return result
 
 
 def judge_args(prompt: str) -> list[str]:
-    """claude -p for the judge: no tools it may use without asking, so none at all; no saved session."""
+    """claude -p for the judge: no tools at all (its prompt holds the replays' own words and diffs, so nothing in them
+    can make it act), none of your MCP servers, no saved session."""
     return [claude_bin(), "-p", prompt, "--output-format", "stream-json", "--verbose", "--no-session-persistence",
-            "--permission-mode", "dontAsk", "--settings", json.dumps({"permissions": {"deny": DENY}})]
+            "--tools", "", "--strict-mcp-config", "--permission-mode", "dontAsk",
+            "--settings", json.dumps({"permissions": {"deny": DENY}})]
 
 
 def judge_prompt(request: str, a: dict, b: dict) -> str:
@@ -749,7 +837,14 @@ def run_job(data_dir: Path, ids: list[str], runner=None, rng=None) -> None:
         results, error = [], None
         for n, key in enumerate(details.get("runs", [])):
             run = conn.execute("SELECT * FROM run WHERE run_key = ?", (key,)).fetchone()
-            folder, repo = make_folder(run, replays_dir(data_dir) / tid / str(n))
+            if not run:
+                error = f"run {key} is no longer in the store"
+                break
+            try:
+                folder, repo = make_folder(run, replays_dir(data_dir) / tid / str(n))
+            except Exception as e:  # recorded, so the test does not stay running and the next one still runs
+                error = f"{type(e).__name__}: {e}"
+                break
             try:
                 if t["kind"] == "load_check":
                     results.append(load_check(conn, run, entry, folder, runner))

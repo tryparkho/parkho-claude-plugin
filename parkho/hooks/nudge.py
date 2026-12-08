@@ -30,8 +30,13 @@ from pathlib import Path
 LIB = Path(__file__).resolve().parent.parent / "lib"
 sys.path.insert(0, str(LIB))
 
-import hook_io  # noqa: E402
-from extract import one_line  # noqa: E402
+try:
+    import hook_io  # noqa: E402
+    from extract import one_line  # noqa: E402
+except Exception:  # noqa: BLE001 (rule 3: an import that fails is an error too: nothing printed, exit 0)
+    if __name__ == "__main__":
+        sys.exit(0)
+    raise
 
 TABLE = "nudge"           # the kept table, and its pending file pending/nudge.jsonl
 CHECKED = ".checked"      # ingest.CHECKED (not imported: ingest is heavy): /parkho:check-opportunities was run once
@@ -111,8 +116,11 @@ def check(hook: dict, data: Path, record: bool = True) -> str | None:
     if record:
         note = {"opportunity_key": row["opportunity_key"], "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "session_id": sessions[0], "event": hook.get("hook_event_name"), "ref": ref, "signal": row["signal"]}
-        if not hook_io.append_pending(data, TABLE, note):
-            return None  # not recorded (a digest is importing): no line, so the one-a-day limit holds
+        def taken(pending: list[dict]) -> bool:  # re-checked under the file's lock: another hook may have just shown one
+            return any(n.get("opportunity_key") == row["opportunity_key"]
+                       or (n.get("ts") and local_day(str(n["ts"])) == today) for n in pending)
+        if not hook_io.append_pending(data, TABLE, note, unless=taken):
+            return None  # not recorded (a digest is importing, or another hook just showed one): no line
     return line
 
 
