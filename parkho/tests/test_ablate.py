@@ -129,7 +129,7 @@ class RunTest(AblateTestCase):
             query.cmd_scorecard(self.conn(), type("A", (), {"change": None, "limit": 20})())
         text = out.getvalue()
         self.assertIn("Measuring", text)
-        self.assertIn("Removing it brings the problem back in 2 of 2", text)
+        self.assertIn("Removing it brings the problem back in 2 of 2 cases, one try each", text)
         import card
         [entry] = [c for c in card.changes(self.conn()) if c["verdict"] == "Measuring"]
         self.assertTrue(any("Removing it brings the problem back" in x for x in entry["lines"]), entry["lines"])

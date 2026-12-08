@@ -68,7 +68,7 @@ class SandboxedReplayTest(StoreTestCase):
         fake = FakeClaude(noise_failed=0, noise_fixes=True)  # noisy enough that every case runs
         self.run_paired(key, fake)
         arms = [c for c in fake.calls if not c.get("judge")]
-        self.assertEqual(len(arms), 9)  # 3 cases, each with, without and a noise run
+        self.assertEqual(len(arms), 12)  # 3 cases, each without, twice with and a noise run
         for c in arms:
             args = c["args"]
             self.assertEqual(args[args.index("--setting-sources") + 1], "project",

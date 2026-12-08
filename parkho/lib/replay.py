@@ -16,8 +16,10 @@
                  says so. Graded by code: the check re-run, failed calls, turns, tokens. "helps" or "hurts" only when
                  the mean with-minus-without difference per case is larger than the mean gap between the two
                  without-runs on the same measure and at least 2 cases move the same way; otherwise "within noise". It
-                 stops early once 2 cases are beyond noise the same way, and says "fixed in k of n tries" (pass^k),
-                 never one lucky run. Only when no case has a check, a blind judge (`claude -p`, the two answers in
+                 stops early once 2 cases are beyond noise the same way. When the sessions left allow it after a noise
+                 run per case, each case is tried twice with the fix (REPEAT) and the result says "fixed in 2 of 2
+                 tries in k of n cases" (pass^k: every try did better); otherwise "fixed in k of n cases, one try
+                 each", never "tries". Only when no case has a check, a blind judge (`claude -p`, the two answers in
                  random order, one session per case) says which better completes the request: weaker evidence.
 
 Each replay runs `claude -p` in a git worktree at the commit the run started from, inside the store's replays/
@@ -395,10 +397,14 @@ def default_kinds(entry: dict | None, fix: dict | None) -> list[str]:
     return ["load_check", "paired"] if entry else ["no_skill"]
 
 
-def paired_sessions(cases: int, judge: bool, noise: str) -> int:
-    """Sessions a paired test may use: with and without per case, a noise run per case (or the first only), a judge
-    per case when no case has a check. Stopping early (stop_early) uses fewer; only those run are counted."""
-    return 2 * cases + (cases if noise == "every" else min(cases, 1)) + (cases if judge else 0)
+REPEAT = 2  # tries with the fix per case when the sessions left allow it (pass^k); else 1
+
+
+def paired_sessions(cases: int, judge: bool, noise: str, repeat: int = 1) -> int:
+    """Sessions a paired test may use: without and `repeat` tries with the fix per case, a noise run per case (or the
+    first only), a judge per case when no case has a check. Stopping early (stop_early) uses fewer; only those run are
+    counted."""
+    return (1 + repeat) * cases + (cases if noise == "every" else min(cases, 1)) + (cases if judge else 0)
 
 
 def plan(conn, ref: str, entry_id: str | None = None, fix: dict | None = None, kinds: list[str] | None = None,
@@ -432,7 +438,10 @@ def plan(conn, ref: str, entry_id: str | None = None, fix: dict | None = None, k
         left = None if limit is None else max(0, limit - used)
     others = (len(loads) if "load_check" in kinds else 0) + (1 if "no_skill" in kinds else 0)
     noise = "every" if left is None or others + paired_sessions(len(cases), judge, "every") <= left else "first"
-    per = {"load_check": len(loads), "no_skill": 1, "paired": paired_sessions(len(cases), judge, noise)}
+    # a second try with the fix per case only once a noise run per case fits, and only within a known limit
+    repeat = REPEAT if noise == "every" and left is not None and \
+        others + paired_sessions(len(cases), judge, "every", REPEAT) <= left else 1
+    per = {"load_check": len(loads), "no_skill": 1, "paired": paired_sessions(len(cases), judge, noise, repeat)}
     first_check, first_refused = plan_check(last_check_command(conn, first), first["repo"])
     sessions = sum(per[k] for k in kinds)
     return {
@@ -443,7 +452,7 @@ def plan(conn, ref: str, entry_id: str | None = None, fix: dict | None = None, k
                      "check": first_check, "may_run": allowed_programs(conn, first),
                      **({"check_refused": first_refused} if first_refused else {})},
         "paired": {"cases": cases, "sessions": per["paired"], "judge": judge, "fix": fix, "not_possible": paired_not,
-                   "noise": noise},
+                   "noise": noise, "repeat": repeat},
         "sessions": sessions, "weekly_limit": limit, "used_this_week": used, "left_this_week": left,
         "fits": left is not None and sessions <= left,
     }
@@ -516,7 +525,8 @@ def record(conn, p: dict, kinds: list[str], job: str | None = None) -> list[str]
         elif k == "no_skill":
             details = {"runs": [p["no_skill"]["run"]], "check": p["no_skill"]["check"], "may_run": p["no_skill"]["may_run"]}
         else:  # paired, or ablate (#19): the same plan, an applied fix removed in the arms without it
-            details = {"cases": p[k]["cases"], "fix": p[k]["fix"], "use_judge": p[k]["judge"], "noise": p[k]["noise"]}
+            details = {"cases": p[k]["cases"], "fix": p[k]["fix"], "use_judge": p[k]["judge"], "noise": p[k]["noise"],
+                       "repeat": p[k].get("repeat", 1)}
             if k == "ablate":
                 details.update(ablate=True, change_id=p[k].get("change_id"))
         if job:
@@ -788,12 +798,12 @@ def without_it_text(details: dict) -> str | None:
     worse = sum(1 for w, wo in pairs if (wo < w if higher else wo > w))
     better = sum(1 for w, wo in pairs if (wo > w if higher else wo < w))
     n = len(pairs)
-    tries = f"{n} tr{'y' if n == 1 else 'ies'}"
+    of = f"{n} case{'' if n == 1 else 's'}, one try each"  # never "tries": each case ran once each way
     if g.get("result") == "helps":
-        return f"Removing it brings the problem back in {worse} of {tries}."
+        return f"Removing it brings the problem back in {worse} of {of}."
     if g.get("result") == "hurts":
-        return f"Removing it made runs go better in {better} of {tries}."
-    return f"Removing it made no difference beyond noise ({worse} of {tries} worse without it)."
+        return f"Removing it made runs go better in {better} of {of}."
+    return f"Removing it made no difference beyond noise ({worse} of {of} worse without it)."
 
 
 def _answer(events: list[dict]) -> str:
@@ -924,14 +934,26 @@ def grade(cases: list[dict]) -> dict:
 
 
 def tries(cases: list[dict], name: str | None) -> dict | None:
-    """Fixed in k of n tries (pass^k, as in tau-bench, Yao et al. 2024): the cases where the run with the fix did better
-    than the run without it on the deciding measure, so one lucky run is never the whole story."""
+    """The cases fixed on the deciding measure: {fixed, of (cases), repeat (tries with the fix per case)}. With
+    repeated tries (pass^k, as in tau-bench, Yao et al. 2024) a case is fixed only when every try with the fix did
+    better than the run without it, so one lucky run is never the whole story; with one try each, it counts cases."""
     if not name:
         return None
     higher = next(h for n, h, _ in MEASURES if n == name)
-    pairs = [((c.get("with") or {}).get(name), (c.get("without") or {}).get(name)) for c in cases]
-    pairs = [(float(w), float(wo)) for w, wo in pairs if w is not None and wo is not None]
-    return {"fixed": sum(1 for w, wo in pairs if (w > wo if higher else w < wo)), "of": len(pairs)}
+
+    def better(w, wo) -> bool:
+        return float(w) > float(wo) if higher else float(w) < float(wo)
+    fixed = of = 0
+    repeat = 1
+    for c in cases:
+        wo = (c.get("without") or {}).get(name)
+        withs = [(a or {}).get(name) for a in [c.get("with"), *(c.get("with_again") or [])]]
+        if wo is None or withs[0] is None:
+            continue
+        repeat = max(repeat, len(withs))
+        of += 1
+        fixed += all(w is not None and better(w, wo) for w in withs)
+    return {"fixed": fixed, "of": of, "repeat": repeat}
 
 
 def stop_early(cases: list[dict], planned: int) -> bool:
@@ -942,6 +964,16 @@ def stop_early(cases: list[dict], planned: int) -> bool:
 
 def _num(k: float) -> str:
     return f"{k:.1f}".rstrip("0").rstrip(".") if k != int(k) else f"{int(k):,}"
+
+
+def tries_text(t: dict | None) -> str:
+    """"Fixed in 2 of 2 tries in 3 of 3 cases. " only when each case was tried more than once with the fix; else
+    "Fixed in 3 of 3 cases, one try each. "."""
+    if not t or not t.get("of"):
+        return ""
+    cases = f"{t['fixed']} of {t['of']} case{'' if t['of'] == 1 else 's'}"
+    k = int(t.get("repeat") or 1)
+    return f"Fixed in {k} of {k} tries in {cases}. " if k > 1 else f"Fixed in {cases}, one try each. "
 
 
 def verdict_text(cases: list[dict], g: dict, judge: dict | None, notes: list[str] | None = None) -> str:
@@ -956,9 +988,7 @@ def verdict_text(cases: list[dict], g: dict, judge: dict | None, notes: list[str
         wo = f"{sum(c['without']['check_ok'] for c in checked)} of {len(checked)}, {fc(total('without', 'failed_calls'))}"
     else:
         w, wo = fc(total("with", "failed_calls")), fc(total("without", "failed_calls"))
-    t = g.get("tries")
-    text = (f"Fixed in {t['fixed']} of {t['of']} tr{'y' if t['of'] == 1 else 'ies'}. " if t and t["of"] else "") + \
-        f"With the fix: {w}. Without: {wo}."
+    text = tries_text(g.get("tries")) + f"With the fix: {w}. Without: {wo}."
     name = g["deciding"]
     if g["result"] == "too few cases":
         text += " One case is too few to tell a real effect from noise."
@@ -1035,6 +1065,7 @@ def paired_test(conn, t, details: dict, data_dir: Path, runner, rng) -> tuple[st
     entry = catalog.by_id(catalog.load(conn)).get(t["entry_id"]) if t["entry_id"] else None
     ablate = bool(details.get("ablate"))  # an applied fix (#19): removed first in every arm, placed again for "with"
     every = details.get("noise", "first") == "every"
+    again = [f"with_{i}" for i in range(2, int(details.get("repeat") or 1) + 1)]  # more tries with the fix (pass^k)
     planned = details.get("cases", [])
     cases, judged, error, sessions = [], [], None, 0
     for n, case in enumerate(planned):
@@ -1043,12 +1074,12 @@ def paired_test(conn, t, details: dict, data_dir: Path, runner, rng) -> tuple[st
             error = f"run {case['run']} is no longer in the store"
             break
         arms = {}
-        for arm in ("without", "with", "noise") if n == 0 or every else ("without", "with"):
+        for arm in ["without", "with", *again] + (["noise"] if n == 0 or every else []):
             folder, repo = make_folder(run, replays_dir(data_dir) / t["id"] / f"{n}-{arm}")
             try:
                 if ablate:
                     remove_fix(folder, details.get("fix"))
-                if arm == "with":
+                if arm == "with" or arm in again:
                     place_fix(folder, details.get("fix"), entry)
                 sessions += 1
                 arms[arm] = arm_run(conn, run, folder, case, runner)
@@ -1066,8 +1097,10 @@ def paired_test(conn, t, details: dict, data_dir: Path, runner, rng) -> tuple[st
         if details.get("use_judge"):
             sessions += 1
             judged.append(judge_case(conn, run, arms, replays_dir(data_dir) / t["id"] / f"{n}-judge", runner, rng))
-        cases.append({"run": case["run"], **{k: {f: v for f, v in a.items() if f not in ("answer", "changes", "limit")}
-                                              for k, a in arms.items()}})
+        def kept(a: dict) -> dict:
+            return {f: v for f, v in a.items() if f not in ("answer", "changes", "limit")}
+        cases.append({"run": case["run"], **{k: kept(a) for k, a in arms.items() if k not in again},
+                      **({"with_again": [kept(arms[k]) for k in again]} if again else {})})
         if not judged and stop_early(cases, len(planned)):
             break
     out = {**details, "results": cases, "error": error, "sessions": sessions}

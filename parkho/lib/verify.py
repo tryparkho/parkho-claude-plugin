@@ -267,20 +267,22 @@ def verify_tests(conn, c: Checks) -> None:
         d = json.loads(t["details"] or "{}")
         n = len(d.get("cases", []))
         every = d.get("noise", "first") == "every"
-        c.check("paired test sessions are at most its plan's (3 per case, or 2 per case + 1; + 1 per case judged)",
-                0 <= t["sessions"] <= replay.paired_sessions(n, bool(d.get("use_judge")), d.get("noise", "first")),
-                t["id"])
+        repeat = int(d.get("repeat") or 1)  # tries with the fix per case (#16 pass^k)
+        c.check("paired test sessions are at most its plan's (without, each try with, noise; + 1 per case judged)",
+                0 <= t["sessions"] <= replay.paired_sessions(n, bool(d.get("use_judge")), d.get("noise", "first"),
+                                                             repeat), t["id"])
         if t["result"] in ("running", "error"):
             continue
         res = d.get("results", [])
         c.check("paired test result is a known value", t["result"] in replay.PAIRED_RESULTS, t["id"])
-        c.check("paired test has with and without per case, and noise on every case or the first",
+        c.check("paired test has without and each try with per case, and noise on every case or the first",
                 (len(res) == n or (d.get("stopped_early") and len(res) < n))
                 and all("with" in r and "without" in r and (("noise" in r) == (every or i == 0))
-                        for i, r in enumerate(res)), t["id"])
+                        and len(r.get("with_again") or []) == repeat - 1 for i, r in enumerate(res)), t["id"])
         if "sessions" in d:
             c.check("paired test counts the sessions that ran",
-                    t["sessions"] == sum(len([a for a in ("with", "without", "noise") if a in r]) for r in res)
+                    t["sessions"] == sum(len([a for a in ("with", "without", "noise") if a in r])
+                                         + len(r.get("with_again") or []) for r in res)
                     + len((d.get("judge") or {}).get("cases", [])), t["id"])
         c.check("paired test uses the judge only when no case has a check",
                 not d.get("judge") or not any(x.get("check") for x in d.get("cases", [])), t["id"])
