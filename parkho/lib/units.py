@@ -219,7 +219,8 @@ def fmt_tokens(n: float) -> str:
 def fmt_time(seconds: float) -> str:
     minutes = seconds / 60
     if minutes >= 90:
-        return f"{_num(round(minutes / 60, 1))} h of Claude's time"
+        hours = round(minutes / 60, 1)
+        return f"{_num(hours)} hour{'' if hours == 1 else 's'} of Claude's time"
     return f"{max(1, round(minutes)) if seconds > 0 else 0} min of Claude's time"
 
 
@@ -235,6 +236,23 @@ def fmt(step_ins_n: float, dollars: float | None, seconds: float, tokens: float 
     """ "12 step-ins · $3.40 at API prices · 25 min of Claude's time": step-ins, then cost, then Claude's time."""
     parts = [fmt_step_ins(step_ins_n), fmt_cost(dollars, tokens, cost_unit), fmt_time(seconds)]
     return " · ".join(p for p in parts if p)
+
+
+def spared(step_ins_n: float, dollars: float | None, tokens: float | None, seconds: float,
+           cost_unit: str = "dollars") -> str | None:
+    """The receipt sentence for gains already net of the fixes' own cost: "Your fixes spared you 40 step-ins this
+    month, about $12.30 at API prices and 2 hours of Claude's time". Only gains above 0 are named; cost in tokens
+    when there is no price or you chose tokens. None when nothing was saved."""
+    n = round(step_ins_n or 0)
+    if cost_unit != "tokens" and dollars is not None:
+        cost = fmt_dollars(dollars) if dollars >= 0.005 else None
+    else:
+        cost = fmt_tokens(tokens) if tokens and tokens >= 1 else None
+    rest = [p for p in (cost, fmt_time(seconds) if seconds and seconds >= 30 else None) if p]
+    about = f"about {' and '.join(rest)}" if rest else ""
+    if n >= 1:
+        return f"Your fixes spared you {fmt_step_ins(n)} this month" + (f", {about}" if about else "")
+    return f"Your fixes saved {about} this month" if about else None
 
 
 def cost_unit(conn) -> str:

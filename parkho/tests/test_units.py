@@ -86,13 +86,25 @@ class FormatTest(unittest.TestCase):
     def test_step_ins_come_first_then_cost_then_claudes_time(self):
         self.assertEqual(units.fmt(12, 3.4, 1500), "12 step-ins · $3.40 at API prices · 25 min of Claude's time")
         self.assertEqual(units.fmt(1, 0.004, 30), "1 step-in · $0.004 at API prices · 1 min of Claude's time")
-        self.assertEqual(units.fmt(0, 120.0, 7200), "0 step-ins · $120 at API prices · 2 h of Claude's time")
+        self.assertEqual(units.fmt(0, 120.0, 7200), "0 step-ins · $120 at API prices · 2 hours of Claude's time")
 
     def test_tokens_stand_in_when_there_is_no_price_or_you_chose_tokens(self):
         self.assertEqual(units.fmt(2, None, 60, tokens=1_234_567), "2 step-ins · 1.2M tokens · 1 min of Claude's time")
         self.assertEqual(units.fmt(2, 5.0, 60, tokens=45_000, cost_unit="tokens"),
                          "2 step-ins · 45k tokens · 1 min of Claude's time")
         self.assertEqual(units.fmt(2, None, 60), "2 step-ins · 1 min of Claude's time")
+
+
+class SparedTest(unittest.TestCase):
+    def test_the_receipt_names_only_what_was_saved(self):
+        self.assertEqual(units.spared(40, 12.3, 2e6, 7200), "Your fixes spared you 40 step-ins this month, about "
+                                                            "$12.30 at API prices and 2 hours of Claude's time")
+        self.assertEqual(units.spared(0, -0.2, -72, 240), "Your fixes saved about 4 min of Claude's time this month")
+        self.assertEqual(units.spared(1, None, 45_000, 0), "Your fixes spared you 1 step-in this month, about 45k tokens")
+        self.assertEqual(units.spared(3, 1.0, 45_000, 0, cost_unit="tokens"),
+                         "Your fixes spared you 3 step-ins this month, about 45k tokens")
+        self.assertIsNone(units.spared(0, 0.0, 0, 0))
+        self.assertIsNone(units.spared(-2, -1.0, -5, -60))
 
 
 class FixCostTest(unittest.TestCase):

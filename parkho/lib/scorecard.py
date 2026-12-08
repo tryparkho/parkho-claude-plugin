@@ -8,8 +8,10 @@ At every rollup, each setup_change row (setup_changes.py) is scored into change_
                   every run in the change's scope, labelled broad.
   one model       when the runs compared were on more than one model, only the runs on the model with the most runs
                   on both sides are compared, and the note says so (a model change itself is not filtered).
-  measures        done right (the last check passed; runs with no check left out), your corrections, struggle, time,
-                  tokens, plus the primary measure of the fix's signal (PRIMARY). Done right and tokens are guards.
+  measures        done right (the last check passed; runs with no check left out), your corrections, step-ins,
+                  struggle, time, tokens, and cost at API prices when every run compared has a price (units.py),
+                  plus the primary measure of the fix's signal (PRIMARY). Done right and cost are guards: cost in
+                  dollars when priced, else in tokens.
   statistics      the difference in medians (in the share, for done right), after - before, with a 90% bootstrap
                   interval from 2,000 resamples of a random.Random seeded by the change, so reruns give the same
                   numbers. Each resample's median is drawn straight from its order statistic (the same distribution
@@ -35,6 +37,7 @@ from collections import Counter, defaultdict
 from datetime import timedelta
 from pathlib import Path
 
+import units
 from turns import parse_ts
 
 HELPS, NOT_ENOUGH, NO_EFFECT, HURTS = "Helps", "Not enough runs yet", "No effect", "Hurts"
@@ -52,7 +55,9 @@ MEASURES = {
     "corrections": ("your corrections", "median", -1),
     "struggle": ("struggle (errors, repeats, longest error chain)", "median", -1),
     "time": ("time (active seconds)", "median", -1),
+    "step_ins": ("step-ins", "median", -1),
     "cost": ("tokens", "median", -1),
+    "dollars": ("cost at API prices", "median", -1),
     "error_family": ("that error, per run", "median", -1),
     "same_error_again": ("same error again", "median", -1),
     "blocked_calls": ("those calls blocked, per run", "median", -1),
@@ -61,8 +66,8 @@ MEASURES = {
     "typed_by_hand": ("request typed by hand", "share", -1),
     "typed_again": ("instruction typed again", "median", -1),
 }
-GENERAL = ("done_right", "corrections", "struggle", "time", "cost")
-GUARDS = ("done_right", "cost")
+GENERAL = ("done_right", "corrections", "step_ins", "struggle", "time", "cost")
+GUARDS = ("done_right", "cost")  # cost is guarded in dollars when every run compared has a price
 PRIMARY = {
     "recurring_error": ("error_family", "same_error_again"),
     "blocked_repeatedly": ("blocked_calls", "same_error_again"),
@@ -99,6 +104,10 @@ def run_value(measure: str, run: dict, es: list[dict], ctx: dict | None) -> floa
         return run["active_s"]
     if measure == "cost":
         return run["_tokens"]
+    if measure == "dollars":
+        return units.run_cost(run)
+    if measure == "step_ins":
+        return run["step_ins"]
     if measure in ("same_error_again", "own_commands", "asked_again"):
         return run[measure]
     if measure == "error_family":
@@ -295,7 +304,7 @@ def score(conn, runs: list[dict], steps: dict[str, list[dict]], commands: dict[i
                          (c["id"], m, row["role"], result["n_before"], result["n_after"], row["before"], row["after"],
                           row["low"], row["high"], result["verdict"], int(broad), result["model"], result["note"],
                           len(result["recent_keys"]), stamp))
-    conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('receipt', ?)", (json.dumps(_saved(found)),))
+    conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('receipt', ?)", (json.dumps(_saved(found, ordered, conn, recent)),))
     return _proposals(found, changes, by_key)
 
 
@@ -314,7 +323,11 @@ def _score_runs(before, after, prim, guards, seed_key, one_model, ctx, steps, re
     model, note = None, None
     if one_model:
         before, after, model, note = _one_model(before, after)
-    measures = list(dict.fromkeys(tuple(prim) + tuple(guards) + GENERAL))
+    priced = bool(before or after) and all(units.run_cost(r) is not None for r in before + after)
+    if priced:
+        guards = tuple("dollars" if g == "cost" else g for g in guards)
+        prim = tuple(prim) + (("dollars",) if "cost" in prim else ())  # broad: every measure is a primary
+    measures = list(dict.fromkeys(tuple(prim) + tuple(guards) + GENERAL + (("dollars",) if priced else ())))
     results, rows = {}, {}
     for m in measures:
         vb = [v for r in before if (v := run_value(m, r, steps.get(r["run_key"], []), ctx)) is not None]
@@ -324,8 +337,9 @@ def _score_runs(before, after, prim, guards, seed_key, one_model, ctx, steps, re
             (median(vb) if vb and MEASURES[m][1] == "median" else (sum(vb) / len(vb) if vb else None),
              median(va) if va and MEASURES[m][1] == "median" else (sum(va) / len(va) if va else None), None, None)
         results[m] = (b, a, low, high)
+        places = 6 if m == "dollars" else 4  # a run costs fractions of a cent
         rows[m] = {"role": "primary" if m in prim else "guard" if m in guards else "measure",
-                   "before": None if b is None else round(b, 4), "after": None if a is None else round(a, 4),
+                   "before": None if b is None else round(b, places), "after": None if a is None else round(a, places),
                    "low": low, "high": high}
     v, decided = verdict(len(before), len(after), results, tuple(prim), tuple(guards))
     return {"rows": rows, "verdict": v, "decided_by": decided, "n_before": len(before), "n_after": len(after),
@@ -333,20 +347,69 @@ def _score_runs(before, after, prim, guards, seed_key, one_model, ctx, steps, re
             "recent_keys": [r["run_key"] for r in after if recent and r["_t"] >= recent]}
 
 
-def _saved(found: list[tuple[dict, dict]]) -> dict:
+def _gain(row: dict | None, runs: int) -> float | None:
+    if not row or row["before"] is None or row["after"] is None:
+        return None
+    return (row["before"] - row["after"]) * runs
+
+
+def fix_tokens(conn, change: dict) -> int:
+    """The tokens a change loads into every session of its scope: a CLAUDE.md line's text, or a skill's or
+    command's listing (its name and description); 0 for anything else (a hook, a permission rule)."""
+    if change["kind"] == "claude_md_line":
+        return units.text_tokens(json.loads(change["detail"] or "{}").get("text") or "")
+    if change["kind"] in ("skill", "command"):
+        row = conn.execute("SELECT max(listing_chars) FROM installed WHERE kind = ? AND name = ?",
+                           (change["kind"], change["name"])).fetchone()
+        return units.text_tokens(int(row[0] or 0))
+    return 0
+
+
+def write_kind(conn) -> str:
+    """The cache write your sessions use most: Claude Code writes 1-hour cache entries in some setups."""
+    one_hour, five = conn.execute("SELECT coalesce(sum(tokens_cache_write_1h), 0), coalesce(sum(tokens_cache_write_5m), 0) "
+                                  "FROM event WHERE kind = 'usage' AND copied_from IS NULL").fetchone()
+    return "1h" if one_hour > five else "5m"
+
+
+def own_cost(conn, change: dict, ordered: list[dict], recent, write: str) -> dict:
+    """A fix's own cost over the last 30 days: its tokens in every session of its scope since it was added, at the
+    price of the model most of those runs used (units.fix_own_cost)."""
+    tokens = fix_tokens(conn, change)
+    t0 = parse_ts(change["ts"])
+    since = max(t0, recent) if t0 and recent else t0 or recent
+    runs = [r for r in ordered if _in_scope(r, change["scope"]) and (since is None or r["_t"] >= since)]
+    sessions = len({r["session_id"] for r in runs})
+    model = Counter(r["_model"] for r in runs).most_common(1)[0][0] if runs else None
+    return units.fix_own_cost(tokens, sessions, model, write)
+
+
+def _saved(found: list[tuple[dict, dict]], ordered: list[dict], conn, recent) -> dict:
     """The receipt's numbers: over your fixes (scored on their matching runs, never broad) whose verdict is Helps,
-    (before - after median time) x their runs after in the last 30 days. Each run counts once, for the first fix
-    it came after, so two fixes over the same runs (or one edit's lines) do not count them twice."""
+    (before - after median) x their runs after in the last 30 days, for step-ins, time, tokens and dollars at API
+    prices, less each fix's own cost (tokens and dollars) over those 30 days. Each run counts once, for the first
+    fix it came after, so two fixes over the same runs (or one edit's lines) do not count them twice. Dollars are
+    None when a fix's runs or its own cost have no price."""
     counted: set[str] = set()
-    saved = 0.0
+    out = {"step_ins": 0.0, "seconds": 0.0, "tokens": 0.0, "dollars": 0.0, "own_tokens": 0, "own_dollars": 0.0}
+    write = write_kind(conn)
     for c, res in found:
-        time = res["rows"]["time"]
-        if res["verdict"] != HELPS or time["before"] is None or time["after"] is None:
+        rows = res["rows"]
+        if res["verdict"] != HELPS or _gain(rows["time"], 1) is None:
             continue
         new = [k for k in res["recent_keys"] if k not in counted]
         counted.update(new)
-        saved += (time["before"] - time["after"]) * len(new)
-    return {"seconds": round(saved, 1), "runs": len(counted)}
+        own = own_cost(conn, c, ordered, recent, write)
+        for key, row in (("step_ins", "step_ins"), ("seconds", "time"), ("tokens", "cost"), ("dollars", "dollars")):
+            g = _gain(rows.get(row), len(new))
+            if out[key] is not None:
+                out[key] = None if g is None and key == "dollars" else out[key] + (g or 0)
+        out["own_tokens"] += own["tokens"]
+        out["own_dollars"] = None if own["dollars"] is None or out["own_dollars"] is None \
+            else out["own_dollars"] + own["dollars"]
+    out["tokens"] -= out["own_tokens"]
+    out["dollars"] = None if out["dollars"] is None or out["own_dollars"] is None else out["dollars"] - out["own_dollars"]
+    return {**{k: (round(v, 6) if isinstance(v, float) else v) for k, v in out.items()}, "runs": len(counted)}
 
 
 # ---------------------------------------------------------------- Archive and Roll back proposals
@@ -367,6 +430,8 @@ def numbers(measure: str, row: dict, n_before: int, n_after: int) -> str:
     unit = "%" if MEASURES[measure][1] == "share" else ""
     scale = 100 if unit else 1
     f = lambda x: "-" if x is None else num(round(x * scale, 2)) + unit  # noqa: E731
+    if measure == "dollars":
+        f = lambda x: "-" if x is None else units.fmt_dollars(x).removesuffix(" at API prices")  # noqa: E731
     interval = f"; 90% interval {f(row['low'])} to {f(row['high'])}" if row["low"] is not None else ""
     return f"{MEASURES[measure][0]} {f(row['before'])} before, {f(row['after'])} after ({n_before} before, {n_after} after{interval})"
 
@@ -404,15 +469,12 @@ def _proposals(found: list[tuple[dict, dict]], changes: list[dict], by_key: dict
 # ---------------------------------------------------------------- the receipt
 
 
+
+
 def receipt(conn) -> str | None:
-    """"Your fixes saved about 2 hours over 40 runs this month", from the last rollup's numbers (_saved). None unless
-    above 0."""
+    """"Your fixes spared you 40 step-ins this month, about $12.30 at API prices and 2 hours of Claude's time",
+    from the last rollup's numbers (_saved), net of the fixes' own cost. None when nothing was saved."""
     row = conn.execute("SELECT value FROM meta WHERE key = 'receipt'").fetchone()
-    numbers = json.loads(row[0]) if row and row[0] else {}
-    saved, runs = numbers.get("seconds", 0), numbers.get("runs", 0)
-    if saved <= 0:
-        return None
-    minutes = saved / 60
-    amount = f"about {max(1, round(minutes))} minute{'s' if round(minutes) > 1 else ''}" if minutes < 90 \
-        else f"about {round(minutes / 60)} hours"
-    return f"Your fixes saved {amount} over {runs} runs this month"
+    n = json.loads(row[0]) if row and row[0] else {}
+    return units.spared(n.get("step_ins", 0), n.get("dollars"), n.get("tokens"), n.get("seconds", 0),
+                        units.cost_unit(conn))

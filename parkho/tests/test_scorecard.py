@@ -64,6 +64,53 @@ class ScorecardTest(StoreTestCase):
         out = self.verify()
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
 
+    def test_step_ins_are_measured_and_cost_is_guarded_in_dollars_when_priced(self):
+        repo, key, change = self.fix_recurring_error()  # claude-opus-5: in prices.json
+        self.runs(repo, 6, 1)
+        self.digest()
+        s = self.scores(change["id"])
+        self.assertEqual(s["step_ins"]["role"], "measure")
+        self.assertEqual((s["step_ins"]["before"], s["step_ins"]["after"]), (0, 0))
+        self.assertEqual(s["dollars"]["role"], "guard")
+        self.assertAlmostEqual(s["dollars"]["before"], (10 * 5 + 5 * 25) / 1e6)  # 10 in, 5 out at $5 / $25
+        self.assertEqual(s["cost"]["role"], "measure")  # tokens are still shown
+        self.assertIn("cost at API prices", self.scorecard())
+
+    def test_cost_is_guarded_in_tokens_when_a_model_has_no_price(self):
+        repo, key, change = self.fix_recurring_error(model="claude-2")
+        self.runs(repo, 6, 1, model="claude-2")
+        self.digest()
+        s = self.scores(change["id"])
+        self.assertEqual(s["cost"]["role"], "guard")
+        self.assertNotIn("dollars", s)
+
+    def test_the_receipt_is_net_of_the_fixs_own_cost(self):
+        """The CLAUDE.md line is read in each of the 6 sessions since it was added: 6 x its tokens, at Opus 5's
+        cache-read price plus one 5-minute cache write per session."""
+        repo, key, change = self.fix_recurring_error(call_at=45)
+        self.runs(repo, 6, 1, call_at=5)
+        self.digest()
+        numbers = json.loads(self.rows("SELECT value FROM meta WHERE key = 'receipt'")[0]["value"])
+        line_tokens = 12  # "Start Postgres with `make db` before the tests." is 47 characters
+        self.assertEqual(numbers["own_tokens"], 6 * line_tokens)
+        self.assertAlmostEqual(numbers["own_dollars"], 6 * line_tokens * (0.5 + 6.25) / 1e6)
+        self.assertAlmostEqual(numbers["dollars"], -numbers["own_dollars"])  # the runs cost the same before and after
+        self.assertEqual(numbers["tokens"], -6 * line_tokens)
+        line = self.mcp().tool_opportunities({})
+        self.assertIn("Your fixes saved about 4 min of Claude's time this month", line)
+        self.assertNotIn("at API prices", line)  # nothing saved in cost is not shown
+
+    def test_the_receipt_leads_with_step_ins_then_cost_then_claudes_time(self):
+        import scorecard
+        conn = self.digest() and self.conn()
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('receipt', ?)", (json.dumps(
+            {"step_ins": 40, "dollars": 12.3, "tokens": 2_500_000, "seconds": 7200, "runs": 30}),))
+        self.assertEqual(scorecard.receipt(conn), "Your fixes spared you 40 step-ins this month, about $12.30 at API "
+                                                  "prices and 2 hours of Claude's time")
+        conn.execute("INSERT INTO setting (key, value) VALUES ('cost_unit', 'tokens')")
+        self.assertEqual(scorecard.receipt(conn), "Your fixes spared you 40 step-ins this month, about 2.5M tokens "
+                                                  "and 2 hours of Claude's time")
+
     def test_three_runs_after_is_not_enough_yet(self):
         repo, key, change = self.fix_recurring_error()
         self.runs(repo, 3, 1)
@@ -167,8 +214,8 @@ class ScorecardTest(StoreTestCase):
         self.runs(repo, 6, 1, call_at=5)  # each run 40 seconds shorter
         self.digest()
         first = self.mcp().tool_opportunities({})
-        self.assertIn("Your fixes saved about 4 minutes over 6 runs this month", first)
-        self.assertNotIn("Your fixes saved", self.mcp().tool_opportunities({}))  # at most once a month
+        self.assertIn("Your fixes saved about 4 min of Claude's time this month", first)
+        self.assertNotIn("Your fixes", self.mcp().tool_opportunities({}))  # at most once a month
 
     def test_the_receipt_leaves_out_changes_that_were_not_your_fixes(self):
         """Rule 6: "Your fixes saved" counts only fixes applied through Parkho, scored on their matching runs; a
@@ -184,7 +231,7 @@ class ScorecardTest(StoreTestCase):
         self.assertEqual({r["verdict"] for r in self.rows(
             "SELECT s.verdict FROM change_score s JOIN setup_change c ON c.id = s.change_id "
             "WHERE c.source = 'you' AND s.measure = 'time'")}, {"Helps"})
-        self.assertNotIn("Your fixes saved", self.mcp().tool_opportunities({}))
+        self.assertNotIn("Your fixes", self.mcp().tool_opportunities({}))
 
     def test_the_receipt_counts_each_run_once_across_fixes(self):
         """Two fixes whose runs after are the same 6 runs: 6 runs, not 12."""
@@ -210,7 +257,7 @@ class ScorecardTest(StoreTestCase):
                           "WHERE c.source = 'parkho_fix' AND s.measure = 'time' AND s.verdict = 'Helps' "
                           "AND s.recent_after = 6")
         self.assertEqual(len({r["opportunity_key"] for r in helps}), 2, helps)
-        self.assertIn("over 6 runs this month", self.mcp().tool_opportunities({}))
+        self.assertEqual(json.loads(self.rows("SELECT value FROM meta WHERE key = 'receipt'")[0]["value"])["runs"], 6)
 
     def test_the_fix_is_snapshotted_when_you_decide(self):
         repo, key, change = self.fix_recurring_error()
