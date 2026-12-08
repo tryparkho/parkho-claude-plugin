@@ -239,11 +239,12 @@ def shown_today(records: list[dict]) -> bool:
 
 
 def held(records: list[dict], now: datetime) -> set[str]:
-    """Keys not to offer now: shown in the last 7 days, or snoozed."""
+    """Keys not to offer now: shown in the last 7 days, snoozed, or answered Never (on the band, before the digest
+    records it as a decision)."""
     out = set()
     for r in records:
         t, until = parse(r.get("ts")), parse(r.get("snooze_until"))
-        if (t and now - t < AGAIN_AFTER) or (until and until > now):
+        if (t and now - t < AGAIN_AFTER) or (until and until > now) or r.get("answer") == "never":
             out.add(r.get("opportunity_key"))
     return out
 
@@ -271,23 +272,22 @@ def _gain_cost(f, cost_unit: str) -> str | None:
     return f"~{units.fmt_tokens(t)}" if t > 0 else f"{units.fmt_tokens(-t)} more (the fix's own cost)"
 
 
-def card(opp: dict, f, test: dict | None, ref: str, ready: bool, cost_unit: str = "dollars",
-         ask: int | None = None) -> tuple[str, str]:
-    """(the short line, the card) for one offer. `f` is its fix_forecast row (or None); `ready`: a draft
-    /parkho:apply can write; `ask`: the weekly limit the consent question proposes (consent_needed), or None."""
+def card_parts(opp: dict, f, test: dict | None, ref: str, ready: bool, cost_unit: str = "dollars") -> dict:
+    """The card's words, one field each, shared by the line, the text card and the band (lib/card.py): head, title,
+    tiles [{label, value}] (Happens, Costs you, You'd gain), gain (the gain's first part, for the line), tested,
+    command (the slash command, without its slash), ref and ready. `f` is its fix_forecast row (or None); `ready`: a
+    draft /parkho:apply can write."""
     repo = Path(opp["repo"]).name if opp.get("repo") else "all your projects"
     title = " ".join(str(opp.get("summary") or opp.get("subject") or "").split())
     if len(title) > 160:
         title = title[:157].rstrip() + "…"
-    head = f"Parkho · fix {'ready' if ready else 'found'} · {repo}"
-    lines = [head, title.rstrip(".")]
-    gain_short = ""
+    tiles, gain = [], ""
     if f is not None:
         runs = f["runs_month"]
-        lines.append(f"Happens      {_n(runs)} run{'' if round(runs, 1) == 1 else 's'} a month")
+        tiles.append({"label": "Happens", "value": f"{_n(runs)} run{'' if round(runs, 1) == 1 else 's'} a month"})
         cost = units.fmt_cost(f["dollars_run"], f["tokens_run"], cost_unit)
-        lines.append(f"Costs you    {units.fmt_step_ins(round(f['step_ins_run'], 1))} a run"
-                     + (f" · {cost}" if cost else "") + f" · {units.fmt_time(f['seconds_run'])}")
+        tiles.append({"label": "Costs you", "value": f"{units.fmt_step_ins(round(f['step_ins_run'], 1))} a run"
+                      + (f" · {cost}" if cost else "") + f" · {units.fmt_time(f['seconds_run'])}"})
         parts = []
         if f["step_ins_mid"] > 0:
             parts.append(_fewer_step_ins(f["step_ins_mid"])
@@ -298,18 +298,28 @@ def card(opp: dict, f, test: dict | None, ref: str, ready: bool, cost_unit: str 
         if f["seconds_mid"] >= 30:
             parts.append(f"~{units.fmt_time(f['seconds_mid'])}")
         if parts:
-            lines.append("You'd gain   " + " · ".join(parts))
-            gain_short = parts[0].split(" (likely")[0]
-    if test:
-        lines.append(f"Tested on {test['cases']} of your past requests: {test['text']}".rstrip())
-    else:
-        lines.append("Not tested yet: the gain is a forecast from your history alone.")
-    act = f"/parkho:apply {ref}" if ready else f"/parkho:apply-fix {ref}"
-    lines.append(f"Apply with {act}" if ready else f"Draft it with {act}")
-    short = f"{head}: {title.rstrip('.')}." + (f" {gain_short}{'' if test else ' (not tested yet)'}." if gain_short else "") \
-        + f" {'Apply with' if ready else 'Draft it with'} `{act}`."
+            tiles.append({"label": "You'd gain", "value": " · ".join(parts)})
+            gain = parts[0].split(" (likely")[0]
+    tested = (f"Tested on {test['cases']} of your past requests: {test['text']}".rstrip() if test else
+              "Not tested yet: the gain is a forecast from your history alone.")
+    return {"head": f"Parkho · fix {'ready' if ready else 'found'} · {repo}", "title": title.rstrip("."),
+            "tiles": tiles, "gain": gain, "tested": tested, "ref": ref, "ready": ready,
+            "command": "parkho:apply" if ready else "parkho:apply-fix"}
+
+
+def card(opp: dict, f, test: dict | None, ref: str, ready: bool, cost_unit: str = "dollars",
+         ask: int | None = None) -> tuple[str, str]:
+    """(the short line, the card) for one offer: card_parts, in lines. `ask`: the weekly limit the consent question
+    proposes (consent_needed), or None."""
+    p = card_parts(opp, f, test, ref, ready, cost_unit)
+    act = f"/{p['command']} {ref}"
+    verb = "Apply with" if ready else "Draft it with"
+    lines = [p["head"], p["title"]] + [f"{t['label']:<12} {t['value']}" for t in p["tiles"]] + [p["tested"],
+                                                                                              f"{verb} {act}"]
+    short = f"{p['head']}: {p['title']}." + (f" {p['gain']}{'' if test else ' (not tested yet)'}." if p["gain"] else "") \
+        + f" {verb} `{act}`."
     if ask:
-        lines.append(consent_question(ask) + " [ Allow ]  [ Not now ]")
+        lines.append(consent_question(ask) + " Allow or Not now.")
         short += f" {consent_question(ask)} Answer in `/parkho:apply {ref}`."
     return short, "\n".join(lines)
 
@@ -340,6 +350,17 @@ def record(conn, data: Path) -> int:
     import_consent(conn, data)
     conn.execute("BEGIN IMMEDIATE")
     try:
+        import applier  # Never on the band (lib/card.py) is the same decision /parkho:apply records
+        for r in conn.execute("SELECT DISTINCT o.opportunity_key FROM offer o LEFT JOIN decision d ON "
+                              "d.opportunity_key = o.opportunity_key WHERE o.answer = 'never' AND o.surface = 'band' "
+                              "AND d.opportunity_key IS NULL").fetchall():
+            key = r[0]
+            row = conn.execute("SELECT * FROM opportunity WHERE opportunity_key = ?", (key,)).fetchone()
+            draft = conn.execute("SELECT fix, opportunity FROM fix_draft WHERE opportunity_key = ? ORDER BY version "
+                                 "DESC LIMIT 1", (key,)).fetchone()
+            opp = dict(row) if row else json.loads(draft["opportunity"]) if draft else None
+            fix_type = json.loads(draft["fix"] or "{}").get("fix_type") if draft else None
+            applier.record_decision(conn, key, "never", fix_type, None, "declined on Parkho's band", opp)
         conn.execute("""UPDATE offer SET
                           answer = (SELECT decision FROM decision d WHERE d.opportunity_key = offer.opportunity_key),
                           answer_ts = (SELECT ts FROM decision d WHERE d.opportunity_key = offer.opportunity_key)

@@ -641,6 +641,38 @@ def numbers(measure: str, row: dict, n_before: int, n_after: int) -> str:
 # ---------------------------------------------------------------- "Your changes", in your words
 
 
+def your_changes(conn, change: str | None = None) -> list[tuple[list[dict], dict[str, dict]]]:
+    """Your changes in the order shown (show_order): (the changes of one fix or edit, newest first; its change_score
+    rows by measure). `change`: only those whose id starts with it or whose fix's key contains it."""
+    changes = [dict(r) for r in conn.execute("SELECT * FROM setup_change ORDER BY ts DESC, id")]
+    if change:
+        changes = [c for c in changes if c["id"].startswith(change) or (c["opportunity_key"] or "").find(change) >= 0]
+    groups: dict[str, list[dict]] = {}
+    for c in changes:
+        groups.setdefault(c["opportunity_key"] or f"{c['ts']}|{c['scope']}|{c['kind']}", []).append(c)
+    entries = []
+    for n, cs in enumerate(groups.values()):
+        rows = {r["measure"]: dict(r) for r in conn.execute("SELECT * FROM change_score WHERE change_id = ?",
+                                                             (cs[0]["id"],))}
+        entries.append((show_order(rows, n), cs, rows))
+    entries.sort(key=lambda e: e[0])
+    return [(cs, rows) for _, cs, rows in entries]
+
+
+def heading(cs: list[dict]) -> tuple[str, str]:
+    """(what changed, by whom) for one entry of Your changes: `CLAUDE.md line added "..."`, `Parkho fix <key>`."""
+    c = cs[0]
+    detail = json.loads(c["detail"] or "{}")
+    name = f"\"{detail['text']}\"" if detail.get("text") else c["name"]
+    if c["kind"] in ("model", "claude_code_version") and detail.get("before"):
+        name = f"{detail['before']} → {c['name']}"
+    kind = KIND_WORDS.get(c["kind"], c["kind"].replace("_", " "))
+    head = f"{len(cs)} {kind}s {c['action']}" if len(cs) > 1 else f"{kind} {c['action']} {name}"
+    by = f"Parkho fix {c['opportunity_key']}" if c["opportunity_key"] else {"you": "you", "outside": "outside"}.get(
+        c["source"], c["source"])
+    return head, by
+
+
 def show_order(rows: dict[str, dict], n: int) -> tuple:
     """Where a change goes in Your changes: Hurts, Helps (most step-ins spared first, then cost, then time), Measuring,
     No effect, Matching changed, then broad ones (numbers only), then those not scored yet; newest first within."""
