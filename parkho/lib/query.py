@@ -244,6 +244,9 @@ def _changes_scored(conn, a) -> None:
             t = replay.latest_paired(conn, c["opportunity_key"])
             if t:
                 print(f"    paired test before it shipped: {t['result']}: {json.loads(t['details'] or '{}').get('text', '')}")
+            without = scorecard.tested_without(conn, c["opportunity_key"])  # #19: never changes the verdict
+            if without:
+                print(f"    {without}")
         if not rows:
             print("    not scored yet (scored at the next refresh)")
             continue

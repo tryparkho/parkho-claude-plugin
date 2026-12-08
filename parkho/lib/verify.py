@@ -261,8 +261,8 @@ def verify_tests(conn, c: Checks) -> None:
     with and a without arm per case and the noise arm on every case (or the first only), and fewer cases only when it
     stopped early."""
     for t in conn.execute("SELECT * FROM test_run"):
-        c.check("test_run kind is a known value", t["kind"] in replay.KINDS, t["id"])
-        if t["kind"] != "paired":
+        c.check("test_run kind is a known value", t["kind"] in replay.KINDS + ("ablate",), t["id"])
+        if t["kind"] not in ("paired", "ablate"):  # ablate (#19): the paired test of an applied fix, without it
             continue
         d = json.loads(t["details"] or "{}")
         n = len(d.get("cases", []))
@@ -387,7 +387,7 @@ def verify_offers(conn, c: Checks) -> None:
         c.check("job kind and status are known", j["kind"] in lab.KINDS and j["status"] in lab.STATUSES
                 and j["sessions"] >= 0, j["id"])
         c.check("a cancelled job used no session", j["status"] != "cancelled" or j["sessions"] == 0, j["id"])
-        if j["kind"] == "test" and j["status"] == "done":
+        if j["kind"] in ("test", "ablate") and j["status"] == "done":
             tid = json.loads(j["details"] or "{}").get("test_id")
             t = conn.execute("SELECT sessions, details FROM test_run WHERE id = ?", (tid,)).fetchone()
             c.check("a done test job has its test_run, whose sessions it counts once",

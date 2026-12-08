@@ -1,0 +1,144 @@
+"""#19: an applied fix still Measuring 14 days on is tested without it in the background: up to 3 requests made after
+it, replayed with the fix and with it removed (plus noise), sandboxed, within the weekly limit. Its result is shown
+next to the live verdict and never changes it. A fake `claude` only (test_lab_queue.FAKE)."""
+from __future__ import annotations
+
+import io
+import json
+from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from tests.test_lab_queue import LINE, REQUEST, QueueTestCase
+from tests.test_replay_paired import git
+
+import lab
+import replay
+
+
+class AblateTestCase(QueueTestCase):
+    def applied(self, days_ago: int) -> str:
+        """A fix drafted, tested and applied with /parkho:apply (its line uncommitted in CLAUDE.md), dated days_ago,
+        with one more run of the same request since. Returns its key."""
+        key = self.store()
+        self.allow(40)
+        self.work()
+        self.mcp().tool_apply({"ref": key, "action": "apply"})
+        self.assertIn(LINE, (self.repo_path / "CLAUDE.md").read_text())
+        self.digest()
+        when = (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat(timespec="seconds")
+        conn = self.conn()
+        self.assertEqual(conn.execute("UPDATE setup_change SET ts = ? WHERE opportunity_key = ?", (when, key)).rowcount, 1)
+        conn.execute("UPDATE decision SET ts = ? WHERE opportunity_key = ?", (when, key))
+        conn.commit()
+        today = datetime.now(timezone.utc)
+        self.session(self.repo_path, ts=today.strftime("%Y-%m-%dT08:00:00Z"), prompt=REQUEST, command="make test",
+                     error="Error: missing fixed.txt")
+        self.digest()
+        return key
+
+    def score(self, key: str) -> dict:
+        return self.rows("SELECT s.* FROM change_score s JOIN setup_change c ON c.id = s.change_id "
+                         "WHERE c.opportunity_key = ? AND s.measure = 'step_ins'", key)[0]
+
+    def ablations(self) -> list[dict]:
+        return self.rows("SELECT * FROM test_run WHERE kind = 'ablate'")
+
+
+class WhenTest(AblateTestCase):
+    def test_a_fix_applied_less_than_14_days_ago_is_not_tested_without_it(self):
+        key = self.applied(days_ago=5)
+        self.assertEqual(self.score(key)["verdict"], "Measuring")
+        self.work()
+        self.assertEqual(self.ablations(), [])
+        self.assertEqual(self.rows("SELECT * FROM job WHERE kind = 'ablate'"), [])
+
+    def test_a_fix_with_a_verdict_is_not_tested_without_it(self):
+        key = self.applied(days_ago=20)
+        conn = self.conn()
+        conn.execute("UPDATE change_score SET verdict = 'Helps' WHERE change_id IN "
+                     "(SELECT id FROM setup_change WHERE opportunity_key = ?)", (key,))
+        conn.commit()
+        self.work()
+        self.assertEqual(self.ablations(), [])
+
+    def test_a_fix_with_5_runs_or_fewer_left_is_not_tested_without_it(self):
+        key = self.applied(days_ago=20)
+        conn = self.conn()
+        conn.execute("UPDATE change_score SET runs_left = 5 WHERE change_id IN "
+                     "(SELECT id FROM setup_change WHERE opportunity_key = ?)", (key,))
+        conn.commit()
+        self.work()
+        self.assertEqual(self.ablations(), [])
+
+    def test_with_background_tests_off_nothing_runs(self):
+        self.applied(days_ago=20)
+        self.allow(0)
+        calls = len(self.calls())
+        self.work()
+        self.assertEqual(self.ablations(), [])
+        self.assertEqual(len(self.calls()), calls)
+
+
+class RunTest(AblateTestCase):
+    def test_measuring_after_14_days_it_is_replayed_with_and_without_the_fix_sandboxed_and_counted(self):
+        key = self.applied(days_ago=20)
+        live = self.score(key)
+        self.assertEqual(live["verdict"], "Measuring")
+        after = json.loads(live["after_runs"])
+        self.assertGreaterEqual(len(after), 3)
+        before = (git(self.repo_path, "status", "--porcelain"), (self.repo_path / "CLAUDE.md").read_text())
+        used, calls = replay.used_this_week(self.conn()), len(self.calls())
+        self.work()
+        [t] = self.ablations()
+        self.assertEqual(t["result"], "helps")
+        d = json.loads(t["details"])
+        self.assertTrue({c["run"] for c in d["results"]} <= set(after))  # requests made after the fix only
+        for c in d["results"]:  # removed: the error is back; with it: fixed; and a noise run without it
+            self.assertEqual((c["without"]["failed_calls"], c["with"]["failed_calls"]), (3, 0))
+            self.assertIn("noise", c)
+        [job] = self.rows("SELECT * FROM job WHERE kind = 'ablate'")
+        self.assertEqual((job["status"], job["sessions"], job["opportunity_key"]), ("done", t["sessions"], key))
+        self.assertEqual(replay.used_this_week(self.conn()), used + job["sessions"])  # one counter, counted once
+        arms = self.calls()[calls:]
+        self.assertEqual(len(arms), job["sessions"])
+        for c in arms:
+            argv = c["argv"]
+            sandbox = json.loads(argv[argv.index("--settings") + 1])["sandbox"]
+            self.assertEqual(sandbox["network"], {"allowedDomains": [], "strictAllowlist": True})
+            self.assertEqual(argv[argv.index("--setting-sources") + 1], "project")
+            self.assertIn("--max-budget-usd", argv)
+            self.assertTrue(Path(c["cwd"]).resolve().is_relative_to((self.data / "replays").resolve()))
+        self.assertEqual((git(self.repo_path, "status", "--porcelain"), (self.repo_path / "CLAUDE.md").read_text()),
+                         before)
+        out = self.verify()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+
+    def test_its_result_is_shown_next_to_the_live_verdict_and_never_changes_it(self):
+        key = self.applied(days_ago=20)
+        self.work()
+        self.digest()
+        self.assertEqual(self.score(key)["verdict"], "Measuring")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            import query
+            query.cmd_scorecard(self.conn(), type("A", (), {"change": None, "limit": 20})())
+        text = out.getvalue()
+        self.assertIn("Measuring", text)
+        self.assertIn("Removing it brings the problem back in 2 of 2", text)
+        import card
+        [entry] = [c for c in card.changes(self.conn()) if c["verdict"] == "Measuring"]
+        self.assertTrue(any("Removing it brings the problem back" in x for x in entry["lines"]), entry["lines"])
+
+    def test_it_runs_once_per_fix(self):
+        self.applied(days_ago=20)
+        self.work()
+        self.work()
+        self.assertEqual(len(self.ablations()), 1)
+
+    def test_it_does_not_run_past_the_weekly_limit(self):
+        self.applied(days_ago=20)
+        self.allow(replay.used_this_week(self.conn()) + 2)  # an ablation needs at least 5
+        self.work()
+        self.assertEqual(self.ablations(), [])
+        self.assertEqual(lab.left_this_week(self.conn(), lab.offers.background_limit(self.conn())), 2)

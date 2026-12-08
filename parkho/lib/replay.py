@@ -449,6 +449,29 @@ def plan(conn, ref: str, entry_id: str | None = None, fix: dict | None = None, k
     }
 
 
+def plan_ablate(conn, key: str, run_keys: list[str], fix: dict, left: int, change_id: str | None = None) -> dict:
+    """A test without an applied fix (#19): the paired test's plan on requests made after the fix (run_keys), each
+    replayed with the fix and with it removed (remove_fix), plus the noise band; `left`: the sessions it may use.
+    Recorded as a test_run of kind ablate."""
+    fix = normalise_fix(fix)
+    keys = list(run_keys or [])
+    rows = conn.execute(f"SELECT * FROM run WHERE run_key IN ({', '.join('?' * len(keys))}) ORDER BY start_ts DESC",
+                        keys).fetchall() if keys else []
+    runs = [r for r in rows if r["opened_by"] == "prompt" and request_text(conn, r)]
+    cases = paired_cases(conn, runs)
+    judge = not any(c["check"] for c in cases)
+    not_possible = None if runs else "none of the requests made after the fix can be replayed"
+    if not not_possible:
+        not_possible = next((f"not safe to replay: {u}" for c in cases
+                             for u in [unsafe_settings(fix.get("settings"), c["may_run"])] if u), None)
+    noise = "every" if paired_sessions(len(cases), judge, "every") <= left else "first"
+    sessions = paired_sessions(len(cases), judge, noise)
+    part = {"cases": cases, "sessions": sessions, "judge": judge, "fix": fix, "not_possible": not_possible,
+            "noise": noise, "change_id": change_id}
+    return {"opportunity_key": key, "entry": None, "kinds": ["ablate"], "ablate": part, "sessions": sessions,
+            "left_this_week": left, "fits": sessions <= left}
+
+
 # ---------------------------------------------------------------- starting a test
 
 
@@ -492,9 +515,10 @@ def record(conn, p: dict, kinds: list[str], job: str | None = None) -> list[str]
             details = {"runs": p["load_check"]["runs"]}
         elif k == "no_skill":
             details = {"runs": [p["no_skill"]["run"]], "check": p["no_skill"]["check"], "may_run": p["no_skill"]["may_run"]}
-        else:
-            details = {"cases": p["paired"]["cases"], "fix": p["paired"]["fix"], "use_judge": p["paired"]["judge"],
-                       "noise": p["paired"]["noise"]}
+        else:  # paired, or ablate (#19): the same plan, an applied fix removed in the arms without it
+            details = {"cases": p[k]["cases"], "fix": p[k]["fix"], "use_judge": p[k]["judge"], "noise": p[k]["noise"]}
+            if k == "ablate":
+                details.update(ablate=True, change_id=p[k].get("change_id"))
         if job:
             details["job"] = job
         conn.execute("INSERT INTO test_run (id, opportunity_key, entry_id, kind, started, sessions, result, details) "
@@ -725,6 +749,51 @@ def place_fix(folder: Path, fix: dict | None, entry: dict | None) -> None:
         for k, rules in (fix["settings"].get("permissions") or {}).items():
             current.setdefault("permissions", {}).setdefault(k, []).extend(rules)
         _write_inside(folder, ".claude/settings.json", json.dumps(current, indent=2) + "\n")
+
+
+def remove_fix(folder: Path, fix: dict | None) -> None:
+    """Takes an applied fix out of the replay's worktree (#19, a test without it): its CLAUDE.md lines from the
+    instruction files at the top of the worktree, its skill's folder. Nothing outside the folder is touched."""
+    import applier
+    fix = fix or {}
+    if fix.get("claude_md"):
+        drop = {applier._key(x) for x in fix["claude_md"].splitlines() if x.strip()}
+        for rel in ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/CLAUDE.md"):
+            f = folder / rel
+            if not f.is_file() or f.is_symlink():
+                continue
+            old = f.read_text(errors="replace").splitlines(keepends=True)
+            new = [x for x in old if not x.strip() or applier._key(x) not in drop]
+            if new != old:
+                _write_inside(folder, rel, "".join(new))
+    if fix.get("skill"):
+        d = folder / ".claude" / "skills" / fix["skill"]["name"]
+        if d.is_symlink():
+            d.unlink()
+        elif d.is_dir():
+            shutil.rmtree(d)
+
+
+def without_it_text(details: dict) -> str | None:
+    """A test without an applied fix in one sentence, shown next to its live verdict: "Removing it brings the problem
+    back in 3 of 3 tries"."""
+    g = details.get("verdict") or {}
+    cases = details.get("results") or []
+    name = g.get("deciding")
+    if not cases or not name:
+        return None
+    higher = next(h for n, h, _ in MEASURES if n == name)
+    pairs = [(float(c["with"][name]), float(c["without"][name])) for c in cases
+             if (c.get("with") or {}).get(name) is not None and (c.get("without") or {}).get(name) is not None]
+    worse = sum(1 for w, wo in pairs if (wo < w if higher else wo > w))
+    better = sum(1 for w, wo in pairs if (wo > w if higher else wo < w))
+    n = len(pairs)
+    tries = f"{n} tr{'y' if n == 1 else 'ies'}"
+    if g.get("result") == "helps":
+        return f"Removing it brings the problem back in {worse} of {tries}."
+    if g.get("result") == "hurts":
+        return f"Removing it made runs go better in {better} of {tries}."
+    return f"Removing it made no difference beyond noise ({worse} of {tries} worse without it)."
 
 
 def _answer(events: list[dict]) -> str:
@@ -964,6 +1033,7 @@ def paired_test(conn, t, details: dict, data_dir: Path, runner, rng) -> tuple[st
     case has a check. Returns (result, details to store); details["sessions"] is how many sessions ran. A usage limit
     raises UsageLimit."""
     entry = catalog.by_id(catalog.load(conn)).get(t["entry_id"]) if t["entry_id"] else None
+    ablate = bool(details.get("ablate"))  # an applied fix (#19): removed first in every arm, placed again for "with"
     every = details.get("noise", "first") == "every"
     planned = details.get("cases", [])
     cases, judged, error, sessions = [], [], None, 0
@@ -976,6 +1046,8 @@ def paired_test(conn, t, details: dict, data_dir: Path, runner, rng) -> tuple[st
         for arm in ("without", "with", "noise") if n == 0 or every else ("without", "with"):
             folder, repo = make_folder(run, replays_dir(data_dir) / t["id"] / f"{n}-{arm}")
             try:
+                if ablate:
+                    remove_fix(folder, details.get("fix"))
                 if arm == "with":
                     place_fix(folder, details.get("fix"), entry)
                 sessions += 1
@@ -1011,6 +1083,8 @@ def paired_test(conn, t, details: dict, data_dir: Path, runner, rng) -> tuple[st
         notes.append("The second run without the fix was made for the first case only: the weekly limit left too "
                      "few sessions for every case.")
     out.update(verdict=g, text=verdict_text(cases, g, judge, notes), **({"judge": judge} if judge else {}))
+    if ablate:
+        out["without_it"] = without_it_text(out)
     return g["result"], out
 
 
@@ -1023,7 +1097,7 @@ def run_job(data_dir: Path, ids: list[str], runner=None, rng=None) -> None:
         if not t or t["result"] != "running":
             continue
         details = json.loads(t["details"] or "{}")
-        if t["kind"] == "paired":
+        if t["kind"] in ("paired", "ablate"):
             try:
                 result, stored = paired_test(conn, t, details, data_dir, runner, rng)
             except UsageLimit as e:

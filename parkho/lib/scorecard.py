@@ -59,6 +59,7 @@ NO_EFFECT_BAND = 0.10   # the interval sits within ±10% of the before value
 RESAMPLES = 2000
 LEVEL = 0.90
 RECEIPT_DAYS = 30
+AFTER_RUNS = 10         # the newest matched runs after a change kept in change_score.after_runs (an ablation, #19)
 
 # measure: (words, "median" or "share", +1 when higher is better, -1 when lower is)
 MEASURES = {
@@ -374,14 +375,15 @@ def score(conn, runs: list[dict], steps: dict[str, list[dict]], commands: dict[i
         for m, row in result["rows"].items():
             conn.execute("INSERT INTO change_score (change_id, measure, role, n_before, n_after, before, after, low, high, "
                          "verdict, broad, model, note, recent_after, computed_ts, method, control_before, control_after, "
-                         "effect, cs_low, cs_high, runs_left, days_left, predicted, actual) VALUES "
-                         "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         "effect, cs_low, cs_high, runs_left, days_left, predicted, actual, after_runs) VALUES "
+                         "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                          (c["id"], m, row["role"], result["n_before"], result["n_after"], row["before"], row["after"],
                           row["low"], row["high"], result["verdict"], int(result["method"] == BROAD), result["model"],
                           result["note"], len(result["recent_keys"]), stamp, result["method"], row["control_before"],
                           row["control_after"], row["effect"], row["cs_low"], row["cs_high"], result["runs_left"],
                           result["days_left"], predicted if m == "step_ins" else None,
-                          result["actual"] if m == "step_ins" else None))
+                          result["actual"] if m == "step_ins" else None,
+                          None if result["method"] == BROAD else json.dumps(result["after_keys"][-AFTER_RUNS:])))
     conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('receipt', ?)", (json.dumps(_saved(found, ordered, conn, recent)),))
     return _proposals(found, changes, by_key)
 
@@ -745,6 +747,18 @@ def entry_lines(rows: dict[str, dict], scope: str, cost_unit: str = "dollars") -
             label = "guard" if r["role"] == "guard" else "measure"
             out.append(f"{label:<8} {numbers(m, r, nb, na)}")
     return out
+
+
+def tested_without(conn, opportunity_key: str | None) -> str | None:
+    """The newest test of an applied fix without it (#19, lab.py ablate), in words, for Your changes beside the live
+    verdict, which it never changes: "tested without it on 2026-12-20: Removing it brings the problem back in 3 of 3
+    tries."."""
+    if not opportunity_key:
+        return None
+    t = conn.execute("SELECT started, details FROM test_run WHERE kind = 'ablate' AND opportunity_key = ? "
+                     "AND result NOT IN ('running', 'error') ORDER BY started DESC LIMIT 1", (opportunity_key,)).fetchone()
+    said = json.loads(t["details"] or "{}").get("without_it") if t else None
+    return f"tested without it on {str(t['started'])[:10]}: {said} (the live verdict stands)" if said else None
 
 
 def track_record(conn) -> str | None:

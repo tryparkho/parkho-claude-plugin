@@ -249,8 +249,10 @@ def changes(conn) -> list[dict]:
             key, kind = proposals[c["opportunity_key"]]
             action = {"label": "Roll back" if kind == "rollback" else "Archive", "key": key}
         out.append({"id": c["id"][:8], "when": str(c["ts"])[:10], "head": head, "scope": c["scope"], "by": by,
-                    "verdict": verdict, "lines": scorecard.entry_lines(rows, c["scope"], cu) if rows else
-                    ["not scored yet (scored at the next digest)"], "progress": progress, "action": action})
+                    "verdict": verdict, "lines": (scorecard.entry_lines(rows, c["scope"], cu) if rows else
+                    ["not scored yet (scored at the next digest)"])
+                    + [x for x in [scorecard.tested_without(conn, c["opportunity_key"])] if x],
+                    "progress": progress, "action": action})
     return out
 
 

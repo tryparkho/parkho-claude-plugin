@@ -10,7 +10,7 @@ Consent and budget: nothing runs while `background_tests_per_week` is 0 (the def
 on the same counter as tests you start (weekly_test_sessions; replay.used_this_week). Queued jobs reserve their
 sessions; a job is queued only when it fits.
 
-The queue (`job`): kind draft, test or ablate (#19 adds its runner); status queued, running, done, error or cancelled.
+The queue (`job`): kind draft, test or ablate; status queued, running, done, error or cancelled.
   draft   the qualifying opportunity with the largest forecast gain that has no draft yet, is undecided and has a fix
           type /parkho:apply can write: `claude -p` with no tools, the brief and your CLAUDE.md files in the prompt
           (draft_prompt), its answer checked against your setup and stored in fix_draft. No file is written.
@@ -18,7 +18,12 @@ The queue (`job`): kind draft, test or ablate (#19 adds its runner); status queu
           requests (sandboxed, capped; noise per case when the limit allows; stops early), recorded as a test_run with
           this job's id. Its result feeds the forecast's chance it works and the card's "Tested on ..." line; hurts or
           within noise means no card (offers.NO_CARD).
-Order: the largest forecast gain first, a test before a draft at the same gain (a test can change what the card says).
+  ablate  (#19) a fix applied with /parkho:apply (a CLAUDE.md line or a skill) still Measuring 14 days after it was
+          applied, with more than 5 runs left (or none in sight): the same paired test on up to 3 requests made
+          after it (change_score.after_runs), each replayed with the fix and with it removed (replay.remove_fix),
+          plus the noise run, recorded as a test_run of kind ablate. Once per fix. Its sentence ("Removing it brings
+          the problem back in 3 of 3 tries") is shown next to the live verdict in Your changes; it never changes it.
+Order: the largest forecast gain first; at the same gain a test, then an ablation, then a draft.
 
 When it runs (work): started detached from SessionEnd, it takes the lock file (one worker at a time), stops on battery
 unless background_on_battery is on, stops while a usage limit pause lasts, and waits until no Claude session has
@@ -152,6 +157,51 @@ def test_candidates(conn) -> list[tuple[str, dict]]:
     return out
 
 
+ABLATE_AFTER = timedelta(days=14)   # an applied fix still Measuring this long after it was applied
+ABLATE_RUNS_LEFT = 5                # ... with more runs than this left (or none in sight)
+
+
+def fix_of_applied(draft) -> dict | None:
+    """The fix an ablation removes and places, from the applied draft: a CLAUDE.md line or a skill."""
+    if not draft or not draft["applied_ts"] or not draft["fix"]:
+        return None
+    fix = json.loads(draft["fix"])
+    if fix.get("fix_type") in ("claude_md", "use_what_you_have"):
+        return {"claude_md": fix["text"]}
+    if fix.get("fix_type") in ("skill", "skill_edit"):
+        name = Path(draft["target"] or fix["target"]).parent.name
+        return {"skill": {"name": name, "text": fix["text"]}} if name else None
+    return None
+
+
+def ablate_candidates(conn) -> list[tuple[str, str, dict, list[str]]]:
+    """(opportunity, change id, fix, runs after it) for applied fixes still Measuring 14 days after they were applied,
+    with more than 5 runs left, never tested without them (a failed one is tried again after RETRY_AFTER)."""
+    t = datetime.now(timezone.utc)
+    rows = conn.execute(
+        "SELECT c.opportunity_key, min(c.id) AS change_id, min(c.ts) AS ts, s.after_runs FROM setup_change c "
+        "JOIN change_score s ON s.change_id = c.id AND s.measure = 'step_ins' "
+        "WHERE c.source = 'parkho_fix' AND c.opportunity_key IS NOT NULL AND s.broad = 0 AND s.verdict = 'Measuring' "
+        "AND (s.runs_left IS NULL OR s.runs_left > ?) "
+        "AND NOT EXISTS (SELECT 1 FROM test_run r WHERE r.kind = 'ablate' AND r.opportunity_key = c.opportunity_key "
+        "                AND r.result NOT IN ('running', 'error')) "
+        "AND NOT EXISTS (SELECT 1 FROM job j WHERE j.kind = 'ablate' AND j.opportunity_key = c.opportunity_key "
+        "                AND (j.status IN ('queued', 'running') OR (j.started >= ? AND j.status = 'error' "
+        "                     AND coalesce(json_extract(j.details, '$.usage_limit'), 0) = 0))) "
+        "GROUP BY c.opportunity_key ORDER BY min(c.ts)", (ABLATE_RUNS_LEFT, _iso(t - RETRY_AFTER))).fetchall()
+    out = []
+    for r in rows:
+        when = _parse(r["ts"])
+        if not when or t - when < ABLATE_AFTER:
+            continue
+        draft = conn.execute("SELECT * FROM fix_draft WHERE opportunity_key = ? AND applied_ts IS NOT NULL "
+                             "ORDER BY version DESC LIMIT 1", (r["opportunity_key"],)).fetchone()
+        fix = fix_of_applied(draft)
+        if fix:
+            out.append((r["opportunity_key"], r["change_id"], fix, json.loads(r["after_runs"] or "[]")))
+    return out
+
+
 def reserved(conn) -> int:
     return int(conn.execute("SELECT coalesce(sum(sessions), 0) FROM job WHERE status = 'queued'").fetchone()[0])
 
@@ -186,6 +236,16 @@ def enqueue(conn) -> list[str]:
         if p["paired"]["not_possible"] or p["paired"]["sessions"] > left or len(p["paired"]["cases"]) < replay.AGREE:
             continue
         new.append(_add(conn, "test", key, p["paired"]["sessions"], {"fix": fix}))
+    for key, change_id, fix, after in ablate_candidates(conn):
+        left = left_this_week(conn, limit)
+        try:
+            p = replay.plan_ablate(conn, key, after, fix, left, change_id)
+        except replay.Refused:
+            continue
+        a = p["ablate"]
+        if a["not_possible"] or a["sessions"] > left or len(a["cases"]) < replay.AGREE:
+            continue
+        new.append(_add(conn, "ablate", key, a["sessions"], {"fix": fix, "change_id": change_id, "runs": after}))
     for key in draft_candidates(conn)[:1]:  # one draft at a time: the next is queued once this one has landed
         if conn.execute("SELECT 1 FROM job WHERE kind = 'draft' AND status IN ('queued', 'running')").fetchone():
             break
@@ -213,17 +273,17 @@ def after_digest(data: Path) -> str | None:
     return new[0] if new else None
 
 
-RUNNERS = ("draft", "test")  # kinds this code can run; #19 adds ablate
+RUNNERS = ("draft", "test", "ablate")  # kinds this code can run
 
 
 def next_job(conn):
-    """The queued job to run next: the largest forecast gain first, a test before a draft at the same gain."""
+    """The queued job to run next: the largest forecast gain first; at the same gain a test, an ablation, a draft."""
     kinds = ",".join("?" * len(RUNNERS))
     return conn.execute(
         "SELECT j.* FROM job j LEFT JOIN fix_forecast f ON f.opportunity_key = j.opportunity_key "
         f"WHERE j.status = 'queued' AND j.kind IN ({kinds}) "
         "ORDER BY coalesce(f.step_ins_mid, 0) DESC, coalesce(f.dollars_mid, 0) DESC, coalesce(f.seconds_mid, 0) DESC, "
-        "CASE j.kind WHEN 'test' THEN 0 ELSE 1 END, j.started, j.id LIMIT 1", RUNNERS).fetchone()
+        "CASE j.kind WHEN 'test' THEN 0 WHEN 'ablate' THEN 1 ELSE 2 END, j.started, j.id LIMIT 1", RUNNERS).fetchone()
 
 
 # ---------------------------------------------------------------- when it may run
@@ -385,7 +445,7 @@ def run_job(data: Path, job_id: str, runner=None) -> None:
         conn.execute("UPDATE job SET status = 'running' WHERE id = ?", (job_id,))
         if job["kind"] == "draft":
             run_draft(conn, data, job)
-        elif job["kind"] == "test":
+        elif job["kind"] in ("test", "ablate"):
             run_test(conn, data, job, runner)
         else:
             conn.execute("UPDATE job SET status = 'cancelled', ended = ?, sessions = 0, details = ? WHERE id = ?",
@@ -395,28 +455,35 @@ def run_job(data: Path, job_id: str, runner=None) -> None:
 
 
 def run_test(conn, data: Path, job, runner=None) -> None:
-    """The paired test of a drafted fix, as a test_run of this job: its sessions count once, on the job."""
+    """The paired test of a drafted fix (test), or of an applied fix without it (ablate), as a test_run of this job:
+    its sessions count once, on the job."""
     import forecast
     import replay
     key, details = job["opportunity_key"], json.loads(job["details"] or "{}")
+    kind = "ablate" if job["kind"] == "ablate" else "paired"
     status, tid = "error", None
     try:
         limit = offers.background_limit(conn)  # this running job's reservation is in used_this_week: given back
         left = max(0, limit - replay.used_this_week(conn) - reserved(conn) + int(job["sessions"] or 0))
-        p = replay.plan(conn, key, fix=details.get("fix"), kinds=["paired"], left=left)
-        if p["paired"]["not_possible"]:
-            raise replay.Refused(p["paired"]["not_possible"])
-        if p["paired"]["sessions"] > left:
-            raise replay.Refused(f"it needs {p['paired']['sessions']} sessions; {left} are left this week")
-        conn.execute("UPDATE job SET sessions = ? WHERE id = ?", (p["paired"]["sessions"], job["id"]))
-        [tid] = replay.record(conn, p, ["paired"], job=job["id"])
+        if kind == "ablate":
+            p = replay.plan_ablate(conn, key, details.get("runs") or [], details.get("fix"), left,
+                                   details.get("change_id"))
+        else:
+            p = replay.plan(conn, key, fix=details.get("fix"), kinds=["paired"], left=left)
+        if p[kind]["not_possible"]:
+            raise replay.Refused(p[kind]["not_possible"])
+        if p[kind]["sessions"] > left:
+            raise replay.Refused(f"it needs {p[kind]['sessions']} sessions; {left} are left this week")
+        conn.execute("UPDATE job SET sessions = ? WHERE id = ?", (p[kind]["sessions"], job["id"]))
+        [tid] = replay.record(conn, p, [kind], job=job["id"])
         details["test_id"] = tid
         replay.run_job(data, [tid], runner=runner)
         t = conn.execute("SELECT result, sessions FROM test_run WHERE id = ?", (tid,)).fetchone()
         details["result"] = t["result"]
         status = "done" if t["result"] != "error" else "error"
         conn.execute("UPDATE job SET sessions = ? WHERE id = ?", (t["sessions"], job["id"]))
-        forecast.build(conn, now(), keys=[key])  # the chance it works, before the next session start
+        if kind == "paired":
+            forecast.build(conn, now(), keys=[key])  # the chance it works, before the next session start
     except replay.UsageLimit as e:
         details.update(error=f"usage limit: {e}", usage_limit=1)
         pause(conn, e.resets, str(e))
