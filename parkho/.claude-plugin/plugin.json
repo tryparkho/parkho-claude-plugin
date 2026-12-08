@@ -9,6 +9,7 @@
   "homepage": "https://github.com/tryparkho/parkho-claude-plugin",
   "repository": "https://github.com/tryparkho/parkho-claude-plugin",
   "license": "MIT",
+  "types": "./types/index.d.ts",
   "keywords": [
     "skills",
     "claude-md",

@@ -17,6 +17,10 @@ The band is a mod (hooks/register.tsx, Claude Code 2.1.287+) that runs this scri
       decision. Not now and Never append your answer to <store>/pending/offer.jsonl, as hooks do, and the next
       digest records it (offers.record); the band and the session-start hook read the pending file meanwhile.
 
+The band also draws a card {"kind": "consent", "key", "head", "title", "text"} with Allow / Not now, which run
+--act allow / --act not_now with its key. Nothing makes one yet: it is the place for #16's one-time "allow background
+tests?" question, which adds the card here and `allow` to ACTIONS.
+
 Without mod support (an older Claude Code, another host) none of this runs, and the session-start line and
 /parkho:apply do the same work. Any error in --json: no card and no changes (nothing drawn), exit 0. Standard
 library only.

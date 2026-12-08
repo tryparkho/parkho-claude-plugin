@@ -160,6 +160,15 @@ class ButtonsTest(CardTestCase):
         self.assertIsNone(self.view(sid=None)["card"])
 
 
+class NoNetworkTest(StoreTestCase):
+    def test_the_band_and_its_script_use_no_network(self):
+        import re
+        mod = (LIB.parent / "hooks" / "register.tsx").read_text()
+        self.assertIsNone(re.search(r"\$\.network|fetch\(|WebSocket|XMLHttpRequest", mod))
+        script = CARD.read_text()
+        self.assertIsNone(re.search(r"^\s*(import|from)\s+(urllib|http|socket|ssl|requests)\b", script, re.M))
+
+
 class VerdictCardTest(StoreTestCase):
     """The verdict the session-start line told is the card when there is no offer, and Your changes is the pane."""
 
