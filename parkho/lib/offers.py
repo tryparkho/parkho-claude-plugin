@@ -308,14 +308,16 @@ def card_parts(opp: dict, f, test: dict | None, ref: str, ready: bool, cost_unit
 
 
 def card(opp: dict, f, test: dict | None, ref: str, ready: bool, cost_unit: str = "dollars",
-         ask: int | None = None) -> tuple[str, str]:
+         ask: int | None = None, trial: bool = False) -> tuple[str, str]:
     """(the short line, the card) for one offer: card_parts, in lines. `ask`: the weekly limit the consent question
-    proposes (consent_needed), or None."""
+    proposes (consent_needed), or None. `trial`: the fix can be tried for 2 weeks (trials.why_not, #19)."""
     p = card_parts(opp, f, test, ref, ready, cost_unit)
     act = f"/{p['command']} {ref}"
     verb = "Apply with" if ready else "Draft it with"
     lines = [p["head"], p["title"]] + [f"{t['label']:<12} {t['value']}" for t in p["tiles"]] + [p["tested"],
                                                                                               f"{verb} {act}"]
+    if trial:
+        lines.append(f"Or try it for 2 weeks without writing it: {act} trial")
     short = f"{p['head']}: {p['title']}." + (f" {p['gain']}{'' if test else ' (not tested yet)'}." if p["gain"] else "") \
         + f" {verb} `{act}`."
     if ask:

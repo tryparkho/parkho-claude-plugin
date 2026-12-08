@@ -37,13 +37,14 @@ sys.path.insert(0, str(LIB))
 try:
     import hook_io  # noqa: E402
     import offers  # noqa: E402
+    import trials  # noqa: E402
 except Exception:  # noqa: BLE001 (rule 3: an import that fails is an error too: nothing printed, exit 0)
     if __name__ == "__main__":
         sys.exit(0)
     raise
 
 CHECKED = ".checked"   # ingest.CHECKED (not imported: ingest is heavy)
-MIN_SCHEMA = 18        # the first store with fix_forecast, fix_draft and offer
+MIN_SCHEMA = 19        # the first store with fix_forecast, fix_draft, offer and trial
 CONTEXT = ("Parkho showed the user this offer as their session started. It is for your information: do not act on it "
            "unless the user asks about it. Only the user applies it, by typing the command it names.\n\n")
 
@@ -58,13 +59,18 @@ def check(hook: dict, data: Path, record: bool = True) -> tuple[str, str] | None
     if conn is None:
         return None
     try:
-        if not hook_io.help_on(conn):
-            return None
         records = offers.shown(conn, data)
         if offers.shown_today(records):
             return None
         now = offers.utc_now()
         held = offers.held(records, now)
+        on_trial = trials.active(conn)
+        result = next((t for t in on_trial if trials.due(t, now) and t["opportunity_key"] not in held), None)
+        if result is not None:  # a trial you started: its result is shown even with proactive help off
+            return _trial_result(conn, data, hook, result, now, record)
+        if not hook_io.help_on(conn):
+            return None
+        held |= {t["opportunity_key"] for t in on_trial}  # a fix on trial is not offered again meanwhile
         rows = conn.execute(
             "SELECT o.opportunity_key, o.signal, o.summary, o.subject, o.repo, f.*, "
             "       x.status AS draft_status, x.applied_ts AS draft_applied, x.diff IS NOT NULL AS has_diff, "
@@ -93,8 +99,11 @@ def check(hook: dict, data: Path, record: bool = True) -> tuple[str, str] | None
                                            "FROM fix_draft")]
         ref = offers.reference(key, keys)
         ask = offers.consent_needed(conn, data, key, "session_start") if ready(row) else None
+        draft = conn.execute("SELECT * FROM fix_draft WHERE opportunity_key = ? ORDER BY version DESC LIMIT 1",
+                             (key,)).fetchone()
         line, card = offers.card(dict(row), row, offers.test_of(conn, key), ref, ready(row),
-                                 hook_io.setting(conn, "cost_unit", "dollars"), ask=ask)
+                                 hook_io.setting(conn, "cost_unit", "dollars"), ask=ask,
+                                 trial=ready(row) and trials.why_not(conn, draft) is None)
     finally:
         conn.close()
     if record:
@@ -108,6 +117,42 @@ def check(hook: dict, data: Path, record: bool = True) -> tuple[str, str] | None
         if ask:  # asked once on this surface; the band draws its buttons from this record (lib/card.py)
             offers.record_consent(data, "asked", "session_start", note["session_id"] or None, ask)
     return line, card
+
+
+def _trial_result(conn, data: Path, hook: dict, t: dict, now, record: bool) -> tuple[str, str] | None:
+    """The line and card for a trial whose result is due (trials.due), recorded as a session-start showing of its
+    fix (pending/offer.jsonl), so the band draws its Keep / Drop card and it counts as the day's line."""
+    key = t["opportunity_key"]
+    keys = [r[0] for r in conn.execute("SELECT opportunity_key FROM opportunity UNION SELECT opportunity_key "
+                                       "FROM fix_draft")]
+    ref = offers.reference(key, keys)
+    where = Path(t["repo"]).name
+    said = trials.result_text(t)
+    line = (f"Parkho · your 2-week trial in {where}: {said} Keep it with `/parkho:apply {ref} keep` (writes it), or "
+            f"`/parkho:apply {ref} drop` (writes nothing).")
+    card = "\n".join([f"Parkho · trial result · {where}", said, "The line tried:", t["text"],
+                      f"Keep with /parkho:apply {ref} keep, or drop with /parkho:apply {ref} drop"])
+    if record:
+        note = {"opportunity_key": key, "ts": offers.iso(now), "session_id": str(hook.get("session_id") or ""),
+                "surface": "session_start", "ref": ref}
+        if not hook_io.append_pending(data, offers.TABLE, note,
+                                      unless=lambda p: offers.shown_today(p) or key in offers.held(p, now)):
+            return None
+    return line, card
+
+
+def trial_context(hook: dict, data: Path) -> str | None:
+    """At every session start in a repository with a fix on trial (#19): its text for Claude, except in the sessions
+    left out at random (trials.session_context records each assignment)."""
+    if hook.get("hook_event_name") != "SessionStart":
+        return None
+    conn = hook_io.open_store(data, min_schema=MIN_SCHEMA)
+    if conn is None:
+        return None
+    try:
+        return trials.session_context(conn, data, hook)
+    finally:
+        conn.close()
 
 
 def offers_rank(r) -> tuple:
@@ -134,12 +179,17 @@ def main(hook: dict) -> dict | None:
         told = verdict(hook, data)  # after the fix offer, if there is one
     except Exception:  # noqa: BLE001
         told = None
+    try:
+        tried = trial_context(hook, data)  # a fix on trial: added for Claude, nothing shown to you
+    except Exception:  # noqa: BLE001
+        tried = None
     line = "\n".join(x for x in (shown[0] if shown else None, told) if x)
-    if not line:
+    context = "\n\n".join(x for x in (tried, CONTEXT + shown[1] if shown else None) if x)
+    if not line and not context:
         return None
-    out: dict = {"systemMessage": line}
-    if shown:
-        out["hookSpecificOutput"] = {"hookEventName": "SessionStart", "additionalContext": CONTEXT + shown[1]}
+    out: dict = {"systemMessage": line} if line else {}
+    if context:
+        out["hookSpecificOutput"] = {"hookEventName": "SessionStart", "additionalContext": context}
     return out
 
 

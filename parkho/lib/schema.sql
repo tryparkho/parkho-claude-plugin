@@ -439,6 +439,8 @@ CREATE TABLE IF NOT EXISTS change_score (
   days_left    REAL,               -- the same at your pace of matched runs
   predicted    REAL,               -- step_ins row: step-ins a month the fix's forecast predicted (#15), else NULL
   actual       REAL,               -- step_ins row: step-ins a month spared so far (-effect x matched runs a month)
+  after_runs   TEXT,               -- JSON: the newest matched runs after the change (up to 10, oldest first), which a
+                                   -- test without the fix replays (lab.py ablate, #19)
   PRIMARY KEY (change_id, measure)
 ) WITHOUT ROWID;
 
@@ -544,7 +546,8 @@ CREATE TABLE IF NOT EXISTS test_run (
   id              TEXT PRIMARY KEY,
   opportunity_key TEXT,
   entry_id        TEXT,
-  kind            TEXT NOT NULL,     -- load_check | no_skill | paired
+  kind            TEXT NOT NULL,     -- load_check | no_skill | paired | ablate (an applied fix, replayed
+                                     -- with it and with it removed, on requests made after it; #19)
   started         TEXT NOT NULL,
   ended           TEXT,
   sessions        INTEGER NOT NULL,  -- Claude Code sessions it started
@@ -707,8 +710,38 @@ CREATE TABLE IF NOT EXISTS offer (
   session_id      TEXT,
   surface         TEXT NOT NULL,     -- session_start | apply | band (the card above the prompt, lib/card.py)
   ref             TEXT,              -- the key prefix it named
-  answer          TEXT,              -- applied | not_now | never | dismissed | ignored (none within 7 days) | NULL
+  answer          TEXT,              -- applied | not_now | never | dismissed | trial (Try for 2 weeks) | ignored
+                                     -- (none within 7 days) | NULL
   answer_ts       TEXT,
   snooze_until    TEXT,              -- not offered again before this (Not now: 7 days)
   PRIMARY KEY (opportunity_key, ts)
+) WITHOUT ROWID;
+
+-- Not rebuilt: fixes you chose to try for 2 weeks (#19, trials.py). A CLAUDE.md-style line Parkho adds at session start
+-- (hooks/offer.py, additionalContext) in sessions in its repository instead of writing it to a file, left out of 1
+-- session in 5 at random. Keep writes it through /parkho:apply; Drop writes nothing. One active trial per repository.
+CREATE TABLE IF NOT EXISTS trial (
+  id              TEXT PRIMARY KEY,
+  opportunity_key TEXT NOT NULL,
+  version         INTEGER NOT NULL,  -- the fix_draft version tried
+  repo            TEXT NOT NULL,     -- sessions whose folder is in this repository get it
+  text            TEXT NOT NULL,     -- the lines added (at most 5 lines and 600 characters)
+  started         TEXT NOT NULL,     -- UTC
+  ends            TEXT NOT NULL,     -- started + 14 days: the result is shown then, or sooner once it is clear
+  status          TEXT NOT NULL,     -- active | kept (applied with /parkho:apply) | dropped | expired (no answer
+                                     -- 14 days after it ended: dropped by Parkho)
+  ended_ts        TEXT,
+  verdict         TEXT,              -- Helps | Hurts | No effect | Measuring, from the random assignments only
+  result          TEXT,              -- JSON: sessions and runs with and without it, each measure's effect and range
+  computed_ts     TEXT
+);
+
+-- Not rebuilt: which sessions of a trial got the fix and which were left out at random (a stable hash of the session
+-- id). The hook appends to pending/trial_assignment.jsonl; each digest imports the lines here.
+CREATE TABLE IF NOT EXISTS trial_assignment (
+  trial_id   TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  included   INTEGER NOT NULL,      -- 1: the fix was added; 0: left out at random
+  ts         TEXT NOT NULL,
+  PRIMARY KEY (trial_id, session_id)
 ) WITHOUT ROWID;

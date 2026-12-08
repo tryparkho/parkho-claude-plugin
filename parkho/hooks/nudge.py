@@ -65,7 +65,7 @@ def sessions_to_check(conn, hook: dict) -> list[str]:
 
 def check(hook: dict, data: Path, record: bool = True) -> str | None:
     """The line to show for this hook call, or None. With record, notes the line in pending/nudge.jsonl."""
-    conn = hook_io.open_store(data, min_schema=18)  # the first store with the session-start offers (offer table)
+    conn = hook_io.open_store(data, min_schema=19)  # the first store with the offer and trial tables
     if conn is None:
         return None
     try:
@@ -87,6 +87,8 @@ def check(hook: dict, data: Path, record: bool = True) -> str | None:
             f"WHERE o.qualifies = 1 AND d.opportunity_key IS NULL AND ({like}) "
             f"AND NOT EXISTS (SELECT 1 FROM fix_forecast f JOIN test_run t ON t.id = f.test_id "
             f"  WHERE f.opportunity_key = o.opportunity_key AND t.result IN ('hurts', 'within noise')) "
+            f"AND NOT EXISTS (SELECT 1 FROM trial tr WHERE tr.opportunity_key = o.opportunity_key "
+            f"  AND tr.status = 'active') "
             f"ORDER BY o.runs DESC, o.occurrences DESC, o.opportunity_key",
             [f'%"{s}@%' for s in sessions]).fetchall()
         row = next((r for r in rows if r["signal"] not in NOT_ABOUT_THE_WORK and r["opportunity_key"] not in offered),

@@ -71,11 +71,12 @@ def help_on(conn: sqlite3.Connection) -> bool:
 HOLD_BACK = 0.1             # Eval 4 (#8): the share of Parkho's own help held back to measure it
 
 
-def held_back(session_id: str, kind: str, key: str) -> bool:
+def held_back(session_id: str, kind: str, key: str, rate: float = HOLD_BACK) -> bool:
     """Whether this delivery is held back for the comparison (the holdout setting on): a stable hash of the session,
-    the kind of help and its key, so the same session gets the same answer every time it asks."""
+    the kind of help and its key, so the same session gets the same answer every time it asks. `rate`: the share held
+    back (a trial of a fix, #19, leaves it out of 1 session in 5)."""
     h = hashlib.sha1(f"{session_id}\0{kind}\0{key}".encode()).digest()
-    return int.from_bytes(h[:8], "big") / 2 ** 64 < HOLD_BACK
+    return int.from_bytes(h[:8], "big") / 2 ** 64 < rate
 
 
 def pending_path(data: Path, name: str) -> Path:

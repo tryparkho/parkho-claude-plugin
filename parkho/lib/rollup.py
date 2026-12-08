@@ -685,6 +685,9 @@ def rebuild(conn) -> dict:
     for o in proposals:
         _insert(conn, "opportunity", o)
     found = found + proposals
+    # Kept: each 2-week trial's result, from the sessions assigned at random only (trials.py, #19)
+    import trials
+    trials.score(conn, own, steps, commands, error_texts, stamp)
     # L6: what fixing each qualifying opportunity would gain a month, net of the fix's own cost (forecast.py, #15)
     import forecast
     forecast.build(conn, stamp)

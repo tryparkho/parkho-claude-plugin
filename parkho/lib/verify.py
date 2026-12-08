@@ -312,6 +312,7 @@ def verify_lessons(conn, c: Checks) -> None:
     verify_help_score(conn, c)
     verify_nudges(conn, c)
     verify_offers(conn, c)
+    verify_trials(conn, c)
     verify_verdict_seen(conn, c)
 
 
@@ -363,7 +364,7 @@ def verify_verdict_seen(conn, c: Checks) -> None:
             [tuple(r) for r in per_day])
 
 
-OFFER_ANSWERS = (None, "applied", "dismissed", "never", "not_now", "ignored")
+OFFER_ANSWERS = (None, "applied", "dismissed", "never", "not_now", "ignored", "trial")
 DRAFT_STATUSES = ("ready", "duplicate", "refused", "error")
 
 
@@ -399,6 +400,25 @@ def verify_offers(conn, c: Checks) -> None:
                 and f["step_ins_low"] <= f["step_ins_mid"] <= f["step_ins_high"]
                 and f["seconds_low"] <= f["seconds_mid"] <= f["seconds_high"] and 0 <= f["chance"] <= 1, k)
         c.check("fix_forecast is tested only with a test", (f["chance_basis"] == "paired test") == bool(f["test_id"]), k)
+
+
+def verify_trials(conn, c: Checks) -> None:
+    """#19: trials hold known values, at most one is active per repository, their text keeps rule 5 (5 lines, 600
+    characters), and every assignment belongs to a trial."""
+    import trials
+    active: dict[str, int] = {}
+    for t in conn.execute("SELECT * FROM trial"):
+        c.check("trial status and verdict are known values", t["status"] in ("active", "kept", "dropped", "expired")
+                and t["verdict"] in (None, "Helps", "Hurts", "No effect", "Measuring"), t["id"])
+        c.check("trial text is at most 5 lines and 600 characters", trials.over_cap(t["text"]) is None, t["id"])
+        c.check("an ended trial has its end time", (t["status"] == "active") == (t["ended_ts"] is None), t["id"])
+        if t["status"] == "active":
+            active[t["repo"]] = active.get(t["repo"], 0) + 1
+    for repo, n in active.items():
+        c.check("at most one active trial per repository", n == 1, repo)
+    for a in conn.execute("SELECT a.*, t.id AS known FROM trial_assignment a LEFT JOIN trial t ON t.id = a.trial_id"):
+        c.check("a trial assignment belongs to a trial and is 0 or 1", a["known"] is not None and a["included"] in (0, 1),
+                a["session_id"])
 
 
 def verify_scorecard(conn, c: Checks) -> None:

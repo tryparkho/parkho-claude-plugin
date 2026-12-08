@@ -157,7 +157,8 @@ def tool_decide(args: dict) -> str:
     return f"recorded: {key} → {decision}" + (f" ({args.get('target')})" if args.get("target") else "") + extra
 
 
-APPLY_ACTIONS = ("show", "apply", "not_now", "never", "undo", "allow_tests", "tests_not_now")
+APPLY_ACTIONS = ("show", "apply", "not_now", "never", "undo", "allow_tests", "tests_not_now", "trial", "keep",
+                 "drop")
 
 
 def offer_card(conn, d) -> tuple[str, str, bool]:
@@ -201,6 +202,14 @@ def tool_apply(args: dict) -> str:
                 "not now: Parkho won't ask again; /parkho:settings turns background tests on.")
     ref, card, ready = offer_card(conn, d)
     fix = json.loads(d["fix"] or "{}")
+    import trials
+    t = trials.of_key(conn, key)
+    if action == "show" and t and t["status"] == "active":
+        offers.answer(conn, key, ref, "apply", None)
+        state = trials.result_text(t) if t["verdict"] else "No result yet: too few sessions so far."
+        return "\n".join([card, "", f"TRIAL: trying it for 2 weeks since {t['started'][:10]} (ends {t['ends'][:10]}). "
+                          f"{state}", f"Keep writes it: /parkho:apply {ref} keep. Drop ends it and writes nothing: "
+                          f"/parkho:apply {ref} drop.", "", d["diff"].rstrip("\n") if d["diff"] else ""])
     if action == "show":
         offers.answer(conn, key, ref, "apply", None)
         if not ready:
@@ -212,6 +221,10 @@ def tool_apply(args: dict) -> str:
                           f"Why this fix: {fix.get('reason', '')}", "", d["diff"].rstrip("\n")]
                          + (["", "It may contradict what is there now:"] + [f"  {c}" for c in conflicts]
                             if conflicts else [])
+                         + (["", "TRIAL: this fix can also be tried for 2 weeks without writing it (action "
+                             "trial): Parkho adds the line at session start in this repository and leaves it out of 1 "
+                             "session in 5 at random, then shows the result with Keep or Drop."]
+                            if trials.why_not(conn, d) is None else [])
                          + (["", f"CONSENT: before the Apply question, ask once: \"{offers.consent_question(ask)}\" "
                              "with Allow / Not now, then call apply with action allow_tests or tests_not_now."]
                             if ask else []))
@@ -828,7 +841,10 @@ TOOLS = {
               "after the user chose Apply; not_now: not offered again for 7 days; never: declined; undo: puts the "
               "file back. A change that no longer fits the file is not written: then use /parkho:apply-fix. "
               "allow_tests / tests_not_now: the user's answer to the one-time question about background tests "
-              "that show adds after CONSENT: (only after they answered it).",
+              "that show adds after CONSENT: (only after they answered it). trial: Try for 2 weeks (a CLAUDE.md line "
+              "only, when show says TRIAL:): nothing is written; Parkho adds the line at session start in its "
+              "repository, left out of 1 session in 5 at random. keep: writes it, as apply; drop: ends the trial and "
+              "writes nothing.",
               _schema({"ref": REF, "action": {"type": "string", "enum": list(APPLY_ACTIONS)}}, ["ref"]), tool_apply),
     "opportunity": ("One opportunity: what code saw, the cheapest fix, its rules, its runs and records.",
                     _schema({"ref": REF}, ["ref"]), via_query("opportunity", ref=None)),

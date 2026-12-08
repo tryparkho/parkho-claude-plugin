@@ -290,9 +290,14 @@ def apply(conn, data: Path, d) -> str:
 
 def act(conn, data: Path, d, ref: str, action: str, surface: str) -> tuple[bool, str, str | None]:
     """Your answer to a drafted fix, as /parkho:apply (surface "apply") and the band's buttons (surface "band", via
-    lib/card.py) both make it: apply, not_now, never or undo. Returns (done, what to tell you, the path written)."""
+    lib/card.py) both make it: apply, not_now, never, undo, or a 2-week trial (#19): trial, keep, drop. Returns (done,
+    what to tell you, the path written)."""
     import offers
+    import trials
     key = d["opportunity_key"]
+    t = trials.of_key(conn, key)
+    if t and t["status"] == "active" and action in ("apply", "never"):
+        action = "keep" if action == "apply" else "drop"  # a fix on trial: Apply keeps it, Never drops it
     if action == "apply":
         try:
             path = apply(conn, data, d)
@@ -314,6 +319,8 @@ def act(conn, data: Path, d, ref: str, action: str, surface: str) -> tuple[bool,
                         dict(row) if row else json.loads(d["opportunity"]))
         offers.answer(conn, key, ref, surface, "never")
         return True, f"recorded: {key} → never; it is not suggested again.", None
+    if action in ("trial", "keep", "drop"):
+        return trial_act(conn, data, d, ref, action, surface)
     if action == "undo":
         try:
             path = undo(conn, d)
@@ -342,3 +349,44 @@ def undo(conn, d) -> str:
     record_decision(conn, d["opportunity_key"], "dismissed", fix.get("fix_type"), str(path),
                     "undone with /parkho:apply undo", None)
     return str(path)
+
+
+# ---------------------------------------------------------------- Try for 2 weeks (#19, trials.py)
+
+
+def trial_act(conn, data: Path, d, ref: str, action: str, surface: str) -> tuple[bool, str, str | None]:
+    """trial: starts one (nothing written); keep: applies the stored diff, exactly as Apply; drop: ends it, writes
+    nothing, and records the fix as dismissed so it is not offered again."""
+    import offers
+    import trials
+    key = d["opportunity_key"]
+    if action == "trial":
+        try:
+            t = trials.start(conn, d)
+        except ValueError as e:
+            return False, f"Not started: {e}.", None
+        offers.answer(conn, key, ref, surface, "trial")
+        return True, (f"trying it for 2 weeks in {Path(t['repo']).name}: Parkho adds the line at the start of your "
+                      "sessions there, and leaves it out of 1 in 5 at random to compare; no file is written. "
+                      f"End it any time with /parkho:apply {ref} drop; /parkho:apply {ref} keep writes it."), None
+    t = trials.of_key(conn, key)
+    if t is None or t["status"] != "active":
+        return False, f"No trial of {key} is running.", None
+    if action == "keep":
+        try:
+            path = apply(conn, data, d)
+        except Stale as e:
+            return False, (f"Not kept: {e}. The file changed since the fix was drafted, so nothing was written; the "
+                           f"trial goes on. Run /parkho:apply-fix {ref} to draft it again with you."), None
+        except Refused as e:
+            return False, f"Not kept: {e}.", None
+        trials.end(conn, t, "kept")
+        offers.answer(conn, key, ref, surface, "applied")
+        return True, (f"kept and applied: {path} (the exact change shown). Undo with /parkho:apply {ref} undo. "
+                      "Parkho goes on scoring it on your runs."), path
+    trials.end(conn, t, "dropped")
+    row = conn.execute("SELECT * FROM opportunity WHERE opportunity_key = ?", (key,)).fetchone()
+    record_decision(conn, key, "dismissed", json.loads(d["fix"] or "{}").get("fix_type"), None,
+                    "dropped after a 2-week trial", dict(row) if row else json.loads(d["opportunity"]))
+    offers.answer(conn, key, ref, surface, "dismissed")
+    return True, "dropped: the trial ended and nothing was written; Parkho no longer adds the line.", None

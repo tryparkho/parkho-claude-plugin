@@ -11,11 +11,17 @@ The band is a mod (hooks/register.tsx, Claude Code 2.1.287+) that runs this scri
       band draws nothing. The band never picks an offer of its own, so the limits on offers (one a day, never the
       same one twice in 7 days) stay where they are. The session is $CLAUDE_CODE_SESSION_ID, which the mod passes
       from $.process.hookEnv(); without it, the last day's.
-  card.py --act apply|undo|not_now|never --key <opportunity key>
+  card.py --act apply|undo|not_now|never|trial|keep|drop --key <opportunity key>
       A button: {"ok": bool, "text": <what to tell you>, "path": <the file written, for apply and undo>}.
       Apply and Undo run exactly what /parkho:apply runs (applier.act): the stored diff, an undo copy, the
       decision. Not now and Never append your answer to <store>/pending/offer.jsonl, as hooks do, and the next
       digest records it (offers.record); the band and the session-start hook read the pending file meanwhile.
+      Try for 2 weeks (trial), Keep and Drop (#19) also run applier.act: a trial writes no file (trials.py); Keep
+      applies the stored diff as Apply does; Drop ends the trial and writes nothing.
+
+A fix on trial has no card while it runs; once its result is due (trials.due) and the session-start line showed it,
+the card is {"kind": "trial", "key", "ref", "head", "title" (the result), "text" (the line tried), "verdict"} with
+Keep / Drop. An offer card says "trial": true when the fix can be tried for 2 weeks (trials.why_not).
 
 The band also draws a card {"kind": "consent", "key": "consent", "head", "title", "text"} with Allow / Not now,
 which run --act allow / --act not_now --key consent: #16's one-time "Allow Parkho to test fixes in the background?"
@@ -40,13 +46,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import hook_io  # noqa: E402
 import offers  # noqa: E402
+import trials  # noqa: E402
 import units  # noqa: E402
 
-MIN_SCHEMA = 18
+MIN_SCHEMA = 19
 RECENT = timedelta(days=1)     # without a session id: what the last day showed
 MAX_CASES = 5
 MAX_CHANGES = 10               # as check-opportunities shows Your changes
-ACTIONS = ("apply", "undo", "not_now", "never", "allow")
+ACTIONS = ("apply", "undo", "not_now", "never", "allow", "trial", "keep", "drop")
 CONSENT_KEY = "consent"        # the key of the consent card's buttons
 EMPTY = {"card": None, "changes": []}
 
@@ -122,6 +129,9 @@ def offer_card(conn, data: Path, session: str | None, now: datetime) -> dict | N
     draft = _draft(conn, key)
     if draft is not None and draft["applied_ts"]:
         return None
+    t = trials.of_key(conn, key)
+    if t is not None and t["status"] == "active":
+        return trial_card(t, shown.get("ref") or key, now)
     row = conn.execute("SELECT * FROM opportunity WHERE opportunity_key = ?", (key,)).fetchone()
     opp = dict(row) if row else json.loads(draft["opportunity"]) if draft is not None else None
     if opp is None:
@@ -136,7 +146,17 @@ def offer_card(conn, data: Path, session: str | None, now: datetime) -> dict | N
         change = {"fix_type": fix.get("fix_type"), "target": draft["target"], "reason": fix.get("reason") or "",
                   "diff": draft["diff"], "conflicts": json.loads(draft["conflicts"] or "[]")}
     cases, how = _cases(conn, key, opp)
-    return {"kind": "offer", "key": key, **parts, "change": change, "cases": cases, "how_tested": how}
+    return {"kind": "offer", "key": key, **parts, "change": change, "cases": cases, "how_tested": how,
+            "trial": ready and trials.why_not(conn, draft) is None}
+
+
+def trial_card(t: dict, ref: str, now: datetime) -> dict | None:
+    """The result of a 2-week trial (#19) once it is due, with Keep and Drop; nothing while it runs."""
+    if not trials.due(t, now):
+        return None
+    return {"kind": "trial", "key": t["opportunity_key"], "ref": ref,
+            "head": f"Parkho · trial result · {Path(t['repo']).name}", "title": trials.result_text(t),
+            "text": t["text"], "verdict": t["verdict"] or "Measuring"}
 
 
 def consent_card(conn, data: Path, session: str | None, now: datetime) -> dict | None:
@@ -298,10 +318,15 @@ def act(data: Path, action: str, key: str, session: str | None) -> dict:
         ok, text, path = applier.act(conn, data, d, offers.reference(key, keys), action, "band")
     finally:
         conn.close()
-    if ok and action == "apply":
+    if ok and action in ("apply", "keep"):
         text = "Applied. Parkho measures it on your next runs like these."
-    elif ok:
+    elif ok and action == "undo":
         text = f"Undone: {path} is back as it was."
+    elif ok and action == "trial":
+        text = ("Trying it for 2 weeks: added at session start in this repository, left out of 1 session in 5 at "
+                "random. No file written.")
+    elif ok and action == "drop":
+        text = "Dropped: the trial ended and nothing was written."
     return {"ok": ok, "text": text, "path": path}
 
 
