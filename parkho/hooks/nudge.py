@@ -116,8 +116,11 @@ def check(hook: dict, data: Path, record: bool = True) -> str | None:
     if record:
         note = {"opportunity_key": row["opportunity_key"], "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "session_id": sessions[0], "event": hook.get("hook_event_name"), "ref": ref, "signal": row["signal"]}
-        if not hook_io.append_pending(data, TABLE, note):
-            return None  # not recorded (a digest is importing): no line, so the one-a-day limit holds
+        def taken(pending: list[dict]) -> bool:  # re-checked under the file's lock: another hook may have just shown one
+            return any(n.get("opportunity_key") == row["opportunity_key"]
+                       or (n.get("ts") and local_day(str(n["ts"])) == today) for n in pending)
+        if not hook_io.append_pending(data, TABLE, note, unless=taken):
+            return None  # not recorded (a digest is importing, or another hook just showed one): no line
     return line
 
 
