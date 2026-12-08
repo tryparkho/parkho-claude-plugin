@@ -204,31 +204,7 @@ def tool_apply(args: dict) -> str:
                           f"Why this fix: {fix.get('reason', '')}", "", d["diff"].rstrip("\n")]
                          + (["", "It may contradict what is there now:"] + [f"  {c}" for c in conflicts]
                             if conflicts else []))
-    if action == "apply":
-        try:
-            path = applier.apply(conn, STATE["data"], d)
-        except applier.Stale as e:
-            return (f"Not applied: {e}. The file changed since the fix was drafted and the change no longer fits, so "
-                    f"nothing was written. Run /parkho:apply-fix {ref} to draft it again with you.")
-        except applier.Refused as e:
-            return f"Not applied: {e}."
-        offers.answer(conn, key, ref, "apply", "applied")
-        return (f"applied: {path} (the exact change shown). Undo with /parkho:apply {ref} undo. Parkho scores it on "
-                "your next runs like these; check-opportunities shows its verdict under Your changes.")
-    if action == "not_now":
-        offers.answer(conn, key, ref, "apply", "not_now")
-        return f"not now: {key} is not offered again for 7 days. /parkho:apply {ref} still works meanwhile."
-    if action == "never":
-        row = conn.execute("SELECT * FROM opportunity WHERE opportunity_key = ?", (key,)).fetchone()
-        applier.record_decision(conn, key, "never", fix.get("fix_type"), None, "declined with /parkho:apply",
-                                dict(row) if row else json.loads(d["opportunity"]))
-        offers.answer(conn, key, ref, "apply", "never")
-        return f"recorded: {key} → never; it is not suggested again."
-    try:
-        path = applier.undo(conn, d)
-    except applier.Refused as e:
-        return f"Not undone: {e}."
-    return f"restored {path} to what it was before the fix was applied."
+    return applier.act(conn, STATE["data"], d, ref, action, "apply")[1]
 
 
 RECEIPT_EVERY = timedelta(days=30)  # the receipt line tops the list at most once a month

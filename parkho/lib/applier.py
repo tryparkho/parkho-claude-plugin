@@ -288,6 +288,41 @@ def apply(conn, data: Path, d) -> str:
     return str(path)
 
 
+def act(conn, data: Path, d, ref: str, action: str, surface: str) -> tuple[bool, str, str | None]:
+    """Your answer to a drafted fix, as /parkho:apply (surface "apply") and the band's buttons (surface "band", via
+    lib/card.py) both make it: apply, not_now, never or undo. Returns (done, what to tell you, the path written)."""
+    import offers
+    key = d["opportunity_key"]
+    if action == "apply":
+        try:
+            path = apply(conn, data, d)
+        except Stale as e:
+            return False, (f"Not applied: {e}. The file changed since the fix was drafted and the change no longer "
+                           f"fits, so nothing was written. Run /parkho:apply-fix {ref} to draft it again with you."), None
+        except Refused as e:
+            return False, f"Not applied: {e}.", None
+        offers.answer(conn, key, ref, surface, "applied")
+        return True, (f"applied: {path} (the exact change shown). Undo with /parkho:apply {ref} undo. Parkho scores it "
+                      "on your next runs like these; check-opportunities shows its verdict under Your changes."), path
+    if action == "not_now":
+        offers.answer(conn, key, ref, surface, "not_now")
+        return True, f"not now: {key} is not offered again for 7 days. /parkho:apply {ref} still works meanwhile.", None
+    if action == "never":
+        row = conn.execute("SELECT * FROM opportunity WHERE opportunity_key = ?", (key,)).fetchone()
+        record_decision(conn, key, "never", json.loads(d["fix"] or "{}").get("fix_type"), None,
+                        "declined with /parkho:apply" if surface == "apply" else "declined on Parkho's band",
+                        dict(row) if row else json.loads(d["opportunity"]))
+        offers.answer(conn, key, ref, surface, "never")
+        return True, f"recorded: {key} → never; it is not suggested again.", None
+    if action == "undo":
+        try:
+            path = undo(conn, d)
+        except Refused as e:
+            return False, f"Not undone: {e}.", None
+        return True, f"restored {path} to what it was before the fix was applied.", path
+    raise Refused(f"unknown action {action!r}")
+
+
 def undo(conn, d) -> str:
     """Puts the target back as it was before apply. Refused when it was not applied, or the file changed since."""
     if not d["applied_ts"] or not d["undo"]:

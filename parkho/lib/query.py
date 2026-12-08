@@ -217,39 +217,21 @@ def cmd_scorecard(conn, a) -> None:
 
 def _changes_scored(conn, a) -> None:
     import scorecard
-    changes = [dict(r) for r in conn.execute("SELECT * FROM setup_change ORDER BY ts DESC, id")]
-    if a.change:
-        changes = [c for c in changes if c["id"].startswith(a.change) or (c["opportunity_key"] or "").find(a.change) >= 0]
-    groups: dict[str, list[dict]] = {}
-    for c in changes:
-        groups.setdefault(c["opportunity_key"] or f"{c['ts']}|{c['scope']}|{c['kind']}", []).append(c)
-    if not groups:
+    entries = scorecard.your_changes(conn, a.change)
+    if not entries:
         print("no setup changes" + (" match" if a.change else " recorded yet: Parkho records them from the first digest on"))
         return
-    entries = []
-    for n, cs in enumerate(groups.values()):
-        rows = {r["measure"]: dict(r) for r in conn.execute("SELECT * FROM change_score WHERE change_id = ?",
-                                                             (cs[0]["id"],))}
-        entries.append((scorecard.show_order(rows, n), cs, rows))
-    entries.sort(key=lambda e: e[0])
     print("Your changes, each scored on runs like it before and after it: Hurts, then Helps (biggest benefit first), "
           "then Measuring, then No effect; changes measured on every run show numbers only")
     record = scorecard.track_record(conn)
     if record and not a.change:
         print(record)
-    for i, (_, cs, rows) in enumerate(entries):
+    for i, (cs, rows) in enumerate(entries):
         if i >= a.limit:
             print(f"… {len(entries) - a.limit} more changes (scorecard with limit, or change <id>)")
             break
         c = cs[0]
-        detail = json.loads(c["detail"] or "{}")
-        name = f"\"{detail['text']}\"" if detail.get("text") else c["name"]
-        if c["kind"] in ("model", "claude_code_version") and detail.get("before"):
-            name = f"{detail['before']} → {c['name']}"
-        kind = scorecard.KIND_WORDS.get(c["kind"], c["kind"].replace("_", " "))
-        head = f"{len(cs)} {kind}s {c['action']}" if len(cs) > 1 else f"{kind} {c['action']} {name}"
-        by = f"Parkho fix {c['opportunity_key']}" if c["opportunity_key"] else {"you": "you", "outside": "outside"}.get(
-            c["source"], c["source"])
+        head, by = scorecard.heading(cs)
         print(f"{local(c['ts'], '%Y-%m-%d')} · {one_line(head, 90)} · {c['scope']} · by {by} · change {c['id'][:8]}")
         if a.change:  # one fix or edit asked for: every file and line it changed
             for x in cs:
