@@ -694,12 +694,13 @@ CREATE TABLE IF NOT EXISTS fix_draft (
 
 -- Not rebuilt: fixes offered to you (hooks/offer.py at session start, the /parkho:apply card), one row per showing.
 -- The hook appends to pending/offer.jsonl; each digest imports those lines here (offers.py) and sets answers from
--- your decisions. /parkho:apply records Not now and Never itself.
+-- your decisions. /parkho:apply records Not now and Never itself; the band appends them to pending/offer.jsonl, and the
+-- digest turns a band Never into a decision.
 CREATE TABLE IF NOT EXISTS offer (
   opportunity_key TEXT NOT NULL,
   ts              TEXT NOT NULL,     -- UTC: when it was shown or answered
   session_id      TEXT,
-  surface         TEXT NOT NULL,     -- session_start | apply
+  surface         TEXT NOT NULL,     -- session_start | apply | band (the card above the prompt, lib/card.py)
   ref             TEXT,              -- the key prefix it named
   answer          TEXT,              -- applied | not_now | never | dismissed | ignored (none within 7 days) | NULL
   answer_ts       TEXT,

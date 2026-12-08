@@ -192,6 +192,20 @@ Apply with /parkho:apply 3f2a
 - **Apply.** `/parkho:apply <key>` shows the card and the exact change, then asks **Apply**, **Not now** (not offered again for 7 days) or **Never**. Apply writes exactly the change shown, with no model call, keeps a copy of the file as it was, and records the decision as `/parkho:apply-fix` does, so the scorecard measures it. `/parkho:apply <key> undo` puts the file back (if it has not changed since). If the file changed since drafting and the change no longer fits, nothing is written and Parkho sends you to `/parkho:apply-fix <key>`. Parkho never writes a Claude Code settings file this way: permission rules, hooks and MCP servers still go through `/parkho:apply-fix`.
 - **Speed.** The hook reads the store only and answers in under 150 ms on a store with 10,000 runs; any error prints nothing.
 
+### Buttons above the prompt
+
+On Claude Code 2.1.287 or later, the same offer also shows as a card above the prompt, in the terminal, the desktop app and VS Code, so one click does what `/parkho:apply` does:
+
+<!-- SCREENSHOT PLACEHOLDER (terminal): the Parkho card above the prompt, with Apply, See the change and Not now. -->
+<!-- SCREENSHOT PLACEHOLDER (desktop app): the same card in a Code session of the Claude desktop app. -->
+
+- **Fix offer.** What keeps happening, three tiles (**Happens**, **Costs you**, **You'd gain**), the "Tested on …" or "Not tested yet" line, and **Apply**, **See the change** and **Not now**. A fix with no draft yet has **Draft it**, which runs `/parkho:apply-fix <key>`.
+- **See the change** opens a pane with the exact change (a diff), the evidence for each case (the runs it rests on, or each replay of a paired test, without the fix and with it), how it was tested, and **Apply**, **Not now** and **Never**.
+- **Apply** writes exactly the change shown, as `/parkho:apply` does, and says "Applied. Parkho measures it on your next runs like these." An **Undo** button stays above the prompt for the rest of the session. **Not now** (not offered again for 7 days) and **Never** are recorded like any other answer.
+- **Your fix helps.** When the session-start line told you a verdict ([Does each change help?](#does-each-change-help)), the card says so, with tiles for **So far** (step-ins a month spared so far), **Predicted** (what the forecast said) and **Other runs** (your other runs over the same weeks, which the verdict is compared against), and **See your changes**: a pane with **Your changes** in the scorecard's order, a progress bar for each change still measuring, and **Roll back** or **Archive** where the scorecard proposes one (each runs `/parkho:apply-fix`).
+- **One card at a time,** and only what the session-start line showed in this session; nothing at all when there is no offer or verdict. **Not now** or **Close** takes the card away.
+- **Without it** (an older Claude Code, or another app), the session-start line and `/parkho:apply` work as above. The card is extra, never required. It reads the store with `lib/card.py` and uses no network.
+
 ## A fix when you finish a task
 
 You don't have to run `/parkho:check-opportunities` to hear about an opportunity. When Claude finishes a turn and the work in this session is part of an opportunity that qualifies, Parkho shows you one line:
@@ -237,6 +251,7 @@ Claude Code deletes CLI transcripts after 30 days by default. To give the digest
 
 - `python3` 3.9 or newer on your PATH (standard library only; nothing to install). On a new Mac, the first `python3` asks to install Apple's command-line tools.
 - macOS or Linux. Windows is not supported yet: the digest uses Unix file locking.
+- For the [buttons above the prompt](#buttons-above-the-prompt), Claude Code 2.1.287 or later. Older versions skip them and run everything else.
 
 ## Tools Claude gets
 
@@ -247,5 +262,7 @@ The plugin starts an MCP server, `transcript-store`, that the three commands use
 Tests use `unittest` with synthetic transcripts and a store in a temp folder; they never read your real store or `~/.claude`. From the repository root: `python3 -m unittest discover -s parkho/tests -t parkho`. See [tests/README.md](tests/README.md). After changing the store, also run `python3 parkho/lib/verify.py --data <a test store>`.
 
 Hooks that answer within a turn (`hooks/fix_memory.py`, `hooks/session_note.py`) use `lib/hook_io.py`: they open the store read-only, never write SQLite, append what they must record to `<store>/pending/<table>.jsonl` (the digest imports it into the kept table of that name with `hook_io.import_pending`), and print nothing and exit 0 on any error. Keep their imports light (`lib/lessons.py` imports only `extract`).
+
+The band above the prompt is a hooks module, `hooks/register.tsx`, listed under `modules` in `hooks/hooks.json` beside the command hooks; its `$.state` contract is `types/index.d.ts`. It draws only what `python3 lib/card.py --json` prints (read-only; see its docstring for the JSON), and each button runs `lib/card.py --act <apply|undo|not_now|never> --key <key>`: Apply and Undo through `applier.act`, the code `/parkho:apply` runs, and Not now and Never as a line in `pending/offer.jsonl`. Its tests (`hooks/register.test.tsx`) answer `process.run` with card.py's JSON and draw the band on the `terminal` and `desktop` surfaces; run them, and the module's checks, on a copy of the plugin: `claude plugin validate <copy>` and `claude plugin test <copy>`. `tests/test_card.py` checks card.py against a real temp store.
 
 Anything that shows step-ins, cost or time uses `lib/units.py` (pure, standard library): `step_ins(run)`, `request_cost`, `tally`, `fix_own_cost`, `net_gain`, `fmt(...)` for "N step-ins · $X at API prices · M min of Claude's time", and `cost_unit(conn)` for the setting. Never word minutes as the developer's time. Update `lib/prices.json` (its `date` and `source` too) with each release.
