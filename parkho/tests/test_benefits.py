@@ -1,10 +1,17 @@
 """#17 in the store: changes measured on runs like them, against your other runs, with the checks before a verdict."""
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
 import unittest
+from datetime import datetime, timedelta, timezone
 
-from tests.helpers import StoreTestCase
+from tests.helpers import LIB, StoreTestCase
 from tests.test_scorecard import ERROR, at
+
+HOOK = LIB.parent / "hooks" / "nudge.py"
 
 
 class BenefitsTest(StoreTestCase):
@@ -125,6 +132,85 @@ class BenefitsTest(StoreTestCase):
         self.assertLess(text.index("\n    Hurts ("), text.index("\n    Helps ("), text)
         self.assertIn("per run: 1 min less of Claude's time", text)  # in the units: step-ins, cost, Claude's time
         self.assertIn("per run: 1 min more of Claude's time", text)
+
+
+class VerdictLineTest(StoreTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        os.environ["PSL_HOOK_NO_SPAWN"] = "1"
+        self.addCleanup(os.environ.pop, "PSL_HOOK_NO_SPAWN", None)
+
+    def two_verdicts(self) -> list[dict]:
+        """Two hand edits in two repositories, both measured and Helps."""
+        out = []
+        for name in ("api", "web"):
+            repo = self.repo(name)
+            md = self.write(repo / "CLAUDE.md", "# x\n")
+            BenefitsTest.runs(self, repo, 5, -10, call_at=45)
+            self.digest()
+            md.write_text("# x\nRun the tests with `npm test`.\n")
+            self.digest()
+            BenefitsTest.runs(self, repo, 6, 1, call_at=5)
+        self.digest()
+        (self.data / ".checked").write_text("")
+        return self.rows("SELECT * FROM setup_change ORDER BY ts, id")
+
+    def session_start(self) -> str:
+        p = subprocess.run([sys.executable, str(HOOK)], capture_output=True, text=True, timeout=10, env=dict(os.environ),
+                           input=json.dumps({"session_id": "s-new", "hook_event_name": "SessionStart",
+                                             "source": "startup"}))
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        lines = json.loads(p.stdout)["systemMessage"].split("\n") if p.stdout.strip() else []
+        return "\n".join(x for x in lines if "/parkho:apply-fix" not in x)  # the fix offer, if any, comes first
+
+    def test_one_verdict_line_per_change_ever_and_never_more_than_one_a_day(self):
+        changes = self.two_verdicts()
+        first = self.session_start()
+        self.assertIn("Parkho: your CLAUDE.md line \"Run the tests with `npm test`.\"", first)
+        self.assertIn("helps: per run 1 min less of Claude's time (5 before, 6 after)", first)
+        self.assertEqual(self.session_start(), "")  # one a day: the other verdict waits
+        self.digest()
+        seen = self.rows("SELECT change_id, verdict, session_id FROM verdict_seen")
+        self.assertEqual(len(seen), 1)
+        self.assertEqual((seen[0]["verdict"], seen[0]["session_id"]), ("Helps", "s-new"))
+        self.assertEqual(self.session_start(), "")  # still today
+        yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
+        self.conn().execute("UPDATE verdict_seen SET ts = ?", (yesterday,))
+        second = self.session_start()  # a new day: the other change's verdict, not the first one's again
+        self.assertIn("Parkho: your CLAUDE.md line", second)
+        self.digest()
+        told = {r["change_id"] for r in self.rows("SELECT change_id FROM verdict_seen")}
+        self.assertEqual(told, {c["id"] for c in changes})
+        self.conn().execute("UPDATE verdict_seen SET ts = ?", (yesterday,))
+        self.assertEqual(self.session_start(), "")  # every change told once: nothing more, ever
+        out = self.verify()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+
+    def test_the_verdict_line_comes_after_a_fix_offer(self):
+        import importlib.util
+        self.two_verdicts()
+        spec = importlib.util.spec_from_file_location("nudge_hook", HOOK)
+        hook = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+        hook.check = lambda payload, data: "Parkho: a fix offer."
+        out = hook.main({"session_id": "s1", "hook_event_name": "SessionStart", "source": "startup"})
+        offer, told = out["systemMessage"].split("\n")
+        self.assertEqual(offer, "Parkho: a fix offer.")
+        self.assertIn("helps", told)
+        compact = hook.main({"session_id": "s1", "hook_event_name": "SessionStart", "source": "compact"})
+        self.assertEqual(compact, {"systemMessage": "Parkho: a fix offer."})  # no verdict line after a compaction
+
+    def test_broad_and_measuring_results_get_no_line(self):
+        import verdicts
+        repo = self.repo("api")
+        md = self.write(repo / "CLAUDE.md", "# x\n")
+        BenefitsTest.runs(self, repo, 5, -10, call_at=45)
+        self.digest()
+        md.write_text("# x\nBe brief.\n")  # names nothing: broad
+        self.digest()
+        BenefitsTest.runs(self, repo, 16, 1, call_at=5)
+        self.digest()
+        self.assertIsNone(verdicts.show(self.data, "s1"))
 
 
 if __name__ == "__main__":

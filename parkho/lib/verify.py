@@ -302,6 +302,7 @@ def verify_lessons(conn, c: Checks) -> None:
     c.check("help_delivery kind and held_back are known values", not bad, f"{bad} rows")
     verify_help_score(conn, c)
     verify_nudges(conn, c)
+    verify_verdict_seen(conn, c)
 
 
 def verify_help_score(conn, c: Checks) -> None:
@@ -335,6 +336,21 @@ def verify_nudges(conn, c: Checks) -> None:
                 or n["decision"] is not None and n["response"] == n["decision"], k)
     per_day = conn.execute("SELECT substr(ts, 1, 10) day, count(*) n FROM nudge GROUP BY day HAVING n > 2").fetchall()
     c.check("nudge at most one a day (two where UTC and local days differ)", not per_day, [tuple(r) for r in per_day])
+
+
+def verify_verdict_seen(conn, c: Checks) -> None:
+    """verdict_seen: a known verdict on a known change, at most one line a day (a line names every change measured
+    with it, so they share its time)."""
+    import verdicts
+    for r in conn.execute("SELECT * FROM verdict_seen"):
+        c.check("verdict_seen is a Helps, Hurts or No effect on a recorded change",
+                r["verdict"] in verdicts.SHOWN
+                and bool(conn.execute("SELECT 1 FROM setup_change WHERE id = ?", (r["change_id"],)).fetchone()),
+                r["change_id"])
+    per_day = conn.execute("SELECT substr(ts, 1, 10) day, count(DISTINCT ts) n FROM verdict_seen GROUP BY day "
+                           "HAVING n > 2").fetchall()
+    c.check("verdict lines at most one a day (two where UTC and local days differ)", not per_day,
+            [tuple(r) for r in per_day])
 
 
 def verify_scorecard(conn, c: Checks) -> None:

@@ -49,7 +49,7 @@ Every tool named here belongs to the `transcript-store` MCP server of this plugi
    - Apply: write the change with Write or Edit. Merge into existing files (settings JSON, CLAUDE.md, a skill); keep every line you are not changing. For a public skill, follow fix-types.md: print the `/plugin` commands for the user to run, or call `public_install`. Then call `decide` with decision `applied`, `target` the file path or plugin, `fix_type` the type you chose.
    - Dismiss / Never: change no file; call `decide` with `dismissed` or `never`. Never on a public skill row takes `entry` when the user meant one public skill; it is then not suggested anywhere again.
    Done when `decide` has returned.
-10. **Report** in two or three lines: what changed and where, how to undo it, and that applied fixes no longer show in `check-opportunities`. Say that Parkho now scores the change on the next runs like these, and that `check-opportunities` shows its verdict under **Your changes** ("Not enough runs yet" until there are 5 runs after it). After a public skill or plugin is added, tell the user to start a new session to load it.
+10. **Report** in two or three lines: what changed and where, how to undo it, and that applied fixes no longer show in `check-opportunities`. Say that Parkho now scores the change on the next runs like these, and that `check-opportunities` shows its verdict under **Your changes** ("Measuring" until it is clear, at least 5 runs after it), and that a line at a session's start says so once it has a verdict. After a public skill or plugin is added, tell the user to start a new session to load it.
 
 ## Guardrails
 

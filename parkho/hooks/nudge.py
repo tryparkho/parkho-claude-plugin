@@ -12,6 +12,9 @@ day (at a new session's start, once /parkho:check-opportunities has been run, so
 start to itself), you have made no decision on it, it was never offered before, and no line was shown today.
 It never uses Stop's `decision: "block"` or `additionalContext`: both make Claude carry on working.
 
+At a new session's start it then adds, after the offer if there is one, the verdict line (lib/verdicts.py, #17): the
+first time a change's verdict became Helps, Hurts or No effect, once per change ever and at most one a day.
+
 At Stop it then starts a digest of this session only (lib/ingest.py --session), detached, so the next Stop sees this
 turn's work. The check before it reads the store only (a read-only connection, a short timeout) and records a line
 shown by appending to pending/nudge.jsonl in the data folder (lib/hook_io.py, under the file's lock); the next digest
@@ -135,12 +138,26 @@ def start_session_digest(data: Path, session: str) -> None:
                          stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True, cwd=str(LIB))
 
 
+def verdict(hook: dict, data: Path) -> str | None:
+    """At a new session's start (not after a compaction, and once /parkho:check-opportunities has been run): the
+    first verdict on a change you have not been told about, at most one a day (lib/verdicts.py)."""
+    if hook.get("hook_event_name") != "SessionStart" or hook.get("source") == "compact" or not (data / CHECKED).exists():
+        return None
+    import verdicts
+    return verdicts.show(data, str(hook.get("session_id") or "") or None)
+
+
 def main(hook: dict) -> dict | None:
     data = hook_io.default_data_dir()
     try:
         line = check(hook, data)
     except Exception:  # noqa: BLE001 (a store being rebuilt, a locked file: no line this time, and nothing said)
         line = None
+    try:
+        told = verdict(hook, data)  # after the fix offer, if there is one (#17)
+    except Exception:  # noqa: BLE001
+        told = None
+    line = "\n".join(x for x in (line, told) if x) or None
     if hook.get("hook_event_name") == "Stop" and hook.get("session_id") and help_on(data):
         start_session_digest(data, str(hook["session_id"]))
     return {"systemMessage": line} if line else None

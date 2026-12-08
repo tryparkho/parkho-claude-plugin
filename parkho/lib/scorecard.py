@@ -2,23 +2,30 @@
 
 At every rollup, each setup_change row (setup_changes.py) is scored into change_score:
 
-  matching runs   a fix applied through apply-fix: the runs its opportunity's matcher finds (opportunities.MATCHERS),
-                  before = the row's own runs plus earlier matches, after = matches since the change.
-                  Any other change (yours, a new model or Claude Code version), or a fix whose signal has no matcher:
-                  every run in the change's scope, labelled broad.
+  runs like it    method matched: a fix applied through apply-fix, the runs its opportunity's matcher finds
+                  (opportunities.MATCHERS), before = the row's own runs plus earlier matches, after = matches since
+                  the change. A hand edit that names an open opportunity's subject is scored as its fix (matched too).
+                  method inferred: other hand edits, runs inferred from the change (inferred.py). method broad: a
+                  change nothing can be inferred from, every run in its scope; shown as numbers only.
+                  Matched and inferred runs stay inside the change's scope.
+  other runs      runs in the same scope, not matched, in the same weeks (from the first matched run before to the
+                  change, and from the change to the last matched run after), on the same model: the control of a
+                  difference in differences (sequential.effect).
   one model       when the runs compared were on more than one model, only the runs on the model with the most runs
                   on both sides are compared, and the note says so (a model change itself is not filtered).
   measures        done right (the last check passed; runs with no check left out), your corrections, step-ins,
                   struggle, time, tokens, and cost at API prices when every run compared has a price (units.py),
                   plus the primary measure of the fix's signal (PRIMARY). Done right and cost are guards: cost in
-                  dollars when priced, else in tokens.
-  statistics      the difference in medians (in the share, for done right), after - before, with a 90% bootstrap
-                  interval from 2,000 resamples of a random.Random seeded by the change, so reruns give the same
-                  numbers. Each resample's median is drawn straight from its order statistic (the same distribution
-                  as resampling every run and taking the median), so 2,000 resamples cost milliseconds.
-  verdict         Not enough runs yet below 5 runs before or after. Hurts: a primary or a guard got worse, its
-                  interval excluding 0. Helps: a primary improved, its interval excluding 0. No effect: 15+ runs after
-                  and every primary's interval within ±10% of its before value. Otherwise Not enough runs yet.
+                  dollars when priced, else in tokens. Inferred and broad changes: every measure is a primary.
+  statistics      sequential.py: means capped at the 95th percentile, adjusted for difficulty (CUPED), and an
+                  always-valid range on the effect, its alpha shared between the measures the verdict reads. The old
+                  fixed 90% bootstrap interval of after - before medians stays in low/high for reference only.
+  verdict         Measuring below 5 runs before or after. Hurts / Helps when the range clears 0 (guards first); No
+                  effect with 15+ runs after and every primary's range within ±10% of before (TOST); else Measuring,
+                  with runs_left. Checks first (Kohavi, Tang & Xu, Trustworthy Online Controlled Experiments, 2020):
+                  matched runs per week fell by more than half after the change (and their share of your runs too):
+                  Matching changed, no verdict; changes whose runs after mostly overlap share the earliest one's
+                  verdict and are named together.
 
 "Done right" in the spec also asks that the run's files were not reverted within a day. The store has no such
 fact (it would need git history per file after each run), so done right is the last check passing, alone.
@@ -341,6 +348,8 @@ def score(conn, runs: list[dict], steps: dict[str, list[dict]], commands: dict[i
         else:
             hit_keys = set()
             for r in ordered:
+                if not _in_scope(r, c["scope"]):  # a repository's CLAUDE.md line or setting acts only there
+                    continue
                 if match(r, steps.get(r["run_key"], []), ctx) or (r["run_key"] in own and r["_t"] < t0) \
                         or _used_fix(r, c):
                     hit_keys.add(r["run_key"])
