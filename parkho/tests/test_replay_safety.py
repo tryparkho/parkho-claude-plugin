@@ -118,6 +118,39 @@ class ReplaySafetyTest(StoreTestCase):
         self.assertFalse(replay.run_check("sleep 30 | cat", self.tmp))
         self.assertLess(time.monotonic() - started, 10)
 
+    # ------------------------------------------------------------ git runs only in the replay's own worktree
+
+    def test_a_replay_in_a_folder_with_no_repository_never_runs_git_in_one_around_the_store(self):
+        plain = self.tmp / "notes"
+        plain.mkdir()
+        for day in (1, 2, 3):
+            self.session(plain, ts=f"2026-12-0{day}T10:00:00Z", prompt=REQUEST, command=None)
+        self.digest()
+        key = self.rows("SELECT opportunity_key FROM opportunity WHERE signal = 'same_request'")[0]["opportunity_key"]
+        git(self.tmp, "init", "-q")  # the store sits inside a repository (a home folder kept in git, say)
+        t = self.run_paired(key, FakeClaude(judge_answer="A"))
+        self.assertNotEqual(t["result"], "error", t["details"].get("error"))
+        self.assertEqual(git(self.tmp, "ls-files"), "", "git add ran in the repository around the store")
+
+    def test_a_commit_that_cannot_be_checked_out_is_an_error_not_an_empty_folder(self):
+        repo, key = self.store_with_check("make test")
+        self.conn().execute("UPDATE run SET start_commit = ?", ("0" * 40,))
+        t = self.run_paired(key, FakeClaude())
+        self.assertEqual(t["result"], "error")
+        self.assertIn("could not check out", t["details"]["error"])
+
+    def test_a_no_skill_run_that_cannot_start_is_recorded_as_an_error_and_the_job_goes_on(self):
+        import replay
+        repo, key = self.store_with_check("make test")
+        self.mcp().tool_settings({"weekly_test_sessions": 20})
+        first = replay.start(self.conn(), self.data, key, None, ["no_skill"])
+        second = replay.start(self.conn(), self.data, key, None, ["no_skill"])
+        self.conn().execute("UPDATE run SET start_commit = ?", ("0" * 40,))
+        replay.run_job(self.data, first + second, runner=FakeClaude())
+        results = [r["result"] for r in self.rows("SELECT result FROM test_run ORDER BY started")]
+        self.assertEqual(results, ["error", "error"])
+        self.assertIn("could not check out", json.loads(self.rows("SELECT details FROM test_run")[0]["details"])["error"])
+
     # ------------------------------------------------------------ pipes fail when the tests fail
 
     def test_a_piped_check_fails_when_its_tests_fail(self):

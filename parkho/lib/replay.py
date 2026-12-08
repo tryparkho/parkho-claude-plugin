@@ -444,6 +444,7 @@ def make_folder(run, where: Path) -> tuple[Path, Path | None]:
                              capture_output=True, text=True, timeout=120)
         if out.returncode == 0:
             return where, repo
+        raise Refused(f"could not check out {commit[:10]} of {repo.name}: {out.stderr.strip()[:200]}")
     where.mkdir(parents=True, exist_ok=True)
     return where, None
 
@@ -624,7 +625,10 @@ def _turns_tokens(events: list[dict]) -> tuple[int, int]:
 
 
 def _changes(folder: Path) -> str:
-    """What the replay changed in its worktree, the placed fix left out (so a judge can't tell the arms apart)."""
+    """What the replay changed in its worktree, the placed fix left out (so a judge can't tell the arms apart). Only
+    in a worktree of its own: in a plain folder git would find, and change, a repository around the store."""
+    if not (folder / ".git").exists():
+        return ""
     try:
         subprocess.run(["git", "-C", str(folder), "add", "-A", "-N", "."], capture_output=True, timeout=60)
         out = subprocess.run(["git", "-C", str(folder), "diff", "--", ".", ":(exclude)CLAUDE.md", ":(exclude).claude"],
@@ -827,7 +831,14 @@ def run_job(data_dir: Path, ids: list[str], runner=None, rng=None) -> None:
         results, error = [], None
         for n, key in enumerate(details.get("runs", [])):
             run = conn.execute("SELECT * FROM run WHERE run_key = ?", (key,)).fetchone()
-            folder, repo = make_folder(run, replays_dir(data_dir) / tid / str(n))
+            if not run:
+                error = f"run {key} is no longer in the store"
+                break
+            try:
+                folder, repo = make_folder(run, replays_dir(data_dir) / tid / str(n))
+            except Exception as e:  # recorded, so the test does not stay running and the next one still runs
+                error = f"{type(e).__name__}: {e}"
+                break
             try:
                 if t["kind"] == "load_check":
                     results.append(load_check(conn, run, entry, folder, runner))
