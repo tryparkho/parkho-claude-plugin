@@ -35,11 +35,16 @@ FIELDS = ("trial_id", "session_id", "included", "ts")
 LEAVE_OUT = 0.2                  # 1 session in 5 does without it
 DAYS = timedelta(days=14)
 EXPIRE_AFTER = timedelta(days=14)  # unanswered this long after it was due: ended as dropped
-MAX_LINES, MAX_CHARS = 5, 600    # #1 rule 5: whatever Parkho adds to Claude's context
+MAX_LINES, MAX_CHARS = hook_io.CONTEXT_LINES, hook_io.CONTEXT_CHARS  # #1 rule 5, with CONTEXT counted in
 TRIAL_TYPES = ("claude_md", "use_what_you_have")
 DECIDED = ("Helps", "Hurts", "No effect")
-CONTEXT = ("A fix the user is trying for 2 weeks in this repository (Parkho adds it at session start in place of a "
-           "CLAUDE.md line). Follow it as you would their CLAUDE.md:\n")
+# On the text's first line, so the preamble costs no line of the 5
+CONTEXT = "Parkho: a CLAUDE.md line the user is trying here for 2 weeks; follow it as CLAUDE.md: "
+
+
+def room() -> int:
+    """Characters a trial's text may have: rule 5's 600 less the preamble it is added with."""
+    return MAX_CHARS - len(CONTEXT)
 
 
 def _now() -> datetime:
@@ -65,8 +70,8 @@ def over_cap(text: str) -> str | None:
     lines = [x for x in str(text).strip("\n").splitlines()]
     if len(lines) > MAX_LINES:
         return f"it has {len(lines)} lines; a trial adds at most {MAX_LINES}"
-    if len(str(text).strip("\n")) > MAX_CHARS:
-        return f"it has {len(str(text).strip())} characters; a trial adds at most {MAX_CHARS}"
+    if len(str(text).strip("\n")) > room():
+        return f"it has {len(str(text).strip())} characters; a trial adds at most {room()}"
     return None
 
 
@@ -211,7 +216,8 @@ def score(conn, runs: list[dict], steps: dict, commands: dict, errors: dict, sta
         if ctx is None and set(prim) & {"error_family", "blocked_calls", "typed_again"}:
             prim = ("step_ins", "struggle")
         guards = tuple(g for g in sc.GUARDS if g not in prim)
-        measures = list(dict.fromkeys(prim + guards + ("step_ins",)))
+        # the three units the result is said in are measured too; only the primaries and guards decide the verdict
+        measures = list(dict.fromkeys(prim + guards + ("step_ins", "dollars", "time")))
         data = {}
         for m in measures:
             data[m] = tuple([(v, *sc._features(r, steps.get(r["run_key"], [])))
@@ -236,21 +242,36 @@ def score(conn, runs: list[dict], steps: dict, commands: dict, errors: dict, sta
 # ---------------------------------------------------------------- words
 
 
+UNIT_TIME = " of Claude's time"
 HEADS = {"Helps": "helped", "Hurts": "made things worse", "No effect": "made no difference",
          "Measuring": "is not clear yet"}
 
 
-def result_text(t: dict) -> str:
-    """The result in one or two sentences: the verdict, then the deciding measure with it and left out."""
-    import scorecard as sc
+def result_text(t: dict, cost_unit: str = "dollars") -> str:
+    """The result in two sentences: the verdict, then per run with it and left out, in Parkho's three units in their
+    order (units.py): step-ins, then cost at API prices (tokens when unpriced or chosen), then Claude's time."""
+    import units
     res = json.loads(t.get("result") or "{}")
     verdict = t.get("verdict") or "Measuring"
     n = (f"{res.get('runs_with', 0)} runs in {res.get('sessions_with', 0)} sessions with it, "
          f"{res.get('runs_without', 0)} runs in {res.get('sessions_without', 0)} sessions left out at random")
-    m = res.get("decided_by") or (res.get("primary") or [None])[0]
-    row = (res.get("measures") or {}).get(m) if m else None
-    said = ""
-    if row and row.get("with") is not None and row.get("without") is not None:
-        said = f" {sc.MEASURES[m][0].capitalize()}: {sc.num(round(row['with'], 1))} a run with it, " \
-               f"{sc.num(round(row['without'], 1))} without."
+    measures = res.get("measures") or {}
+
+    def pair(m: str):
+        row = measures.get(m) or {}
+        return (row["with"], row["without"]) if row.get("with") is not None and row.get("without") is not None \
+            else None
+    parts = []
+    if (s := pair("step_ins")):
+        parts.append(f"{units.fmt_step_ins(round(s[0], 1))} a run with it, {units._num(round(s[1], 1))} without")
+    d, tok = pair("dollars"), pair("cost")
+    if d and cost_unit != "tokens":
+        parts.append(f"{units.fmt_dollars(d[0])} with it, {units.fmt_dollars(d[1]).removesuffix(' at API prices')} "
+                     "without")
+    elif tok:
+        parts.append(f"{units.fmt_tokens(tok[0])} with it, {units.fmt_tokens(tok[1]).removesuffix(' tokens')} without")
+    if (sec := pair("time")):
+        parts.append(f"{units.fmt_time(sec[0])} with it, "
+                     f"{units.fmt_time(sec[1]).removesuffix(UNIT_TIME)} without")
+    said = f" Per run: {'; '.join(parts)}." if parts else ""
     return f"The 2-week trial {HEADS.get(verdict, verdict)} ({n}).{said}"

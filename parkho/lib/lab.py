@@ -66,7 +66,6 @@ POLL_S = 30
 PAUSE_DEFAULT = timedelta(hours=5)    # a usage limit that does not say when it resets: Claude's usage window
 PAUSE_KEY = "lab_paused_until"
 BATTERY_KEY = "background_on_battery"  # on | off (default off)
-NO_SPAWN = "PSL_LAB_NO_SPAWN"         # tests: never start a process
 DRAFT_SCHEMA = {
     "type": "object", "additionalProperties": False,
     "required": ["fix_type", "target", "text", "reason"],
@@ -359,30 +358,6 @@ def why_not_now(conn, root: Path | None = None) -> str | None:
     if not idle(root):
         return "a Claude Code session is active"
     return None
-
-
-def low_priority() -> list[str]:
-    """The command prefix that runs a process at low priority: macOS background QoS, else nice 10."""
-    if sys.platform == "darwin" and Path("/usr/sbin/taskpolicy").exists():
-        return ["/usr/sbin/taskpolicy", "-b"]
-    found = shutil.which("nice")
-    return [found, "-n", "10"] if found else []
-
-
-def worker_command(data: Path) -> list[str]:
-    return [*low_priority(), sys.executable, str(Path(__file__).resolve()), "work", "--data", str(data)]
-
-
-def start(data: Path) -> bool:
-    """Starts the worker detached and returns at once (the SessionEnd hook has about 1.5 s). False when it did not."""
-    if os.environ.get(NO_SPAWN):
-        return False
-    folder = jobs_dir(data)
-    folder.mkdir(parents=True, exist_ok=True)
-    with (folder / "lab.log").open("a") as fh:
-        subprocess.Popen(worker_command(data), stdout=fh, stderr=fh, stdin=subprocess.DEVNULL, start_new_session=True,
-                         cwd=str(folder))
-    return True
 
 
 def log(text: str) -> None:

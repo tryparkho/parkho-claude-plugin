@@ -24,6 +24,8 @@ class CardTestCase(LabTestCase):
         self.claude_md = self.write(self.api / "CLAUDE.md", "# api\n\nUse pnpm, not npm, for installs.\n")
         self.key = self.qualifying()
         (self.data / ".checked").touch()
+        import offers  # the one-time background question answered, so the offer card is next (ConsentQuestionTest)
+        offers.record_consent(self.data, "not_now", "band")
 
     def start(self, sid: str = "s1") -> dict | None:
         """The session-start hook, as Claude Code runs it."""
@@ -185,7 +187,10 @@ class VerdictCardTest(StoreTestCase):
         self.assertIsNone(self.view()["card"])        # nothing told yet
         told = test_benefits.VerdictLineTest.session_start(self)
         card = self.view()["card"]
-        if card["kind"] == "offer":                    # one card at a time: the offer first, then the verdict
+        if card["kind"] == "consent":                  # one card at a time: the one-time question first
+            self.assertTrue(CardTestCase.card(self, "--act", "not_now", "--key", "consent", sid="s-new")["ok"])
+            card = self.view()["card"]
+        if card["kind"] == "offer":                    # then the offer, then the verdict
             self.assertTrue(CardTestCase.card(self, "--act", "not_now", "--key", card["key"], sid="s-new")["ok"])
             card = self.view()["card"]
         self.assertEqual(card["kind"], "verdict")

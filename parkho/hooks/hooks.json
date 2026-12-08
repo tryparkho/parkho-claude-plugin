@@ -34,14 +34,6 @@
             "type": "command",
             "command": "python3",
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/hooks/nudge.py"
-            ],
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "command": "python3",
-            "args": [
               "${CLAUDE_PLUGIN_ROOT}/hooks/session_note.py"
             ],
             "timeout": 2

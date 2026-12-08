@@ -166,9 +166,7 @@ def offer_card(conn, d) -> tuple[str, str, bool]:
     import offers
     import units
     key = d["opportunity_key"]
-    keys = [r[0] for r in conn.execute("SELECT opportunity_key FROM opportunity UNION SELECT opportunity_key "
-                                       "FROM fix_draft")]
-    ref = offers.reference(key, keys)
+    ref = offers.ref_of(conn, key)
     row = conn.execute("SELECT * FROM opportunity WHERE opportunity_key = ?", (key,)).fetchone()
     opp = dict(row) if row else json.loads(d["opportunity"])
     f = conn.execute("SELECT * FROM fix_forecast WHERE opportunity_key = ?", (key,)).fetchone()
@@ -203,10 +201,12 @@ def tool_apply(args: dict) -> str:
     ref, card, ready = offer_card(conn, d)
     fix = json.loads(d["fix"] or "{}")
     import trials
+    import units
     t = trials.of_key(conn, key)
     if action == "show" and t and t["status"] == "active":
         offers.answer(conn, key, ref, "apply", None)
-        state = trials.result_text(t) if t["verdict"] else "No result yet: too few sessions so far."
+        state = (trials.result_text(t, units.cost_unit(conn)) if t["verdict"] else
+                 "No result yet: too few sessions so far.")
         return "\n".join([card, "", f"TRIAL: trying it for 2 weeks since {t['started'][:10]} (ends {t['ends'][:10]}). "
                           f"{state}", f"Keep writes it: /parkho:apply {ref} keep. Drop ends it and writes nothing: "
                           f"/parkho:apply {ref} drop.", "", d["diff"].rstrip("\n") if d["diff"] else ""])
@@ -214,9 +214,11 @@ def tool_apply(args: dict) -> str:
         offers.answer(conn, key, ref, "apply", None)
         if not ready:
             why = "already applied; `undo` takes it out" if d["applied_ts"] else f"{d['status']}: {d['note'] or ''}"
-            return f"{card}\n\nThis draft cannot be applied ({why}). /parkho:apply-fix {ref} drafts it with you."
+            return f"{card}\n\nThis proposed fix cannot be applied ({why}). /parkho:apply-fix {ref} writes it with you."
         conflicts = json.loads(d["conflicts"] or "[]")
-        ask = offers.consent_needed(conn, STATE["data"], key, "apply")
+        ask = offers.consent_needed(conn, STATE["data"], key)
+        if ask:  # asked once overall: this card, the session-start line and the band share one record
+            offers.answer_consent(conn, "asked", "apply")
         return "\n".join([card, "", f"The change: {fix.get('fix_type')} in {d['target']}",
                           f"Why this fix: {fix.get('reason', '')}", "", d["diff"].rstrip("\n")]
                          + (["", "It may contradict what is there now:"] + [f"  {c}" for c in conflicts]

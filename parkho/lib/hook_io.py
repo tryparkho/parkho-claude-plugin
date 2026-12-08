@@ -24,6 +24,17 @@ PENDING = "pending"         # folder in the store for records hooks append
 LOCK_WAIT_S = 0.2           # how long a hook waits for the pending file while a digest imports it
 MIN_SCHEMA = 14             # the first store schema with lesson and help_delivery
 REPLAY_ENV = "PARKHO_REPLAY"  # set by replay.py for every session it starts: Parkho's hooks stay silent there
+CONTEXT_LINES, CONTEXT_CHARS = 5, 600  # #1 rule 5: all one hook adds to Claude's context (additionalContext)
+
+
+def fit_context(text: str, lines: int = CONTEXT_LINES, chars: int = CONTEXT_CHARS) -> str:
+    """Text cut to rule 5 (at most `lines` lines and `chars` characters), with "…" where it was cut. Callers fit
+    their text first (offers.context); this is the last guard."""
+    kept = text.splitlines()[:lines]
+    out = "\n".join(kept)
+    if len(out) > chars:
+        out = out[:chars - 1].rstrip() + "…"
+    return out
 
 
 def default_data_dir() -> Path:
@@ -145,6 +156,19 @@ def import_pending(conn: sqlite3.Connection, data: Path, name: str, columns: tup
     file. Holds the file's lock throughout, so a hook appending meanwhile waits (or gives up) rather than being lost.
     The table's key makes a re-import harmless. A record missing a `required` value is dropped; another missing
     value takes its `defaults` value, else NULL. Returns how many records were read."""
+    defaults = defaults or {}
+
+    def insert(recs: list[dict]) -> None:
+        rows = [tuple(r[c] if r.get(c) is not None else defaults.get(c) for c in columns)
+                for r in recs if all(r.get(c) is not None for c in required)]
+        conn.executemany(f"INSERT OR IGNORE INTO {name} ({', '.join(columns)}) "
+                         f"VALUES ({', '.join('?' for _ in columns)})", rows)
+    return drain_pending(conn, data, name, insert)
+
+
+def drain_pending(conn: sqlite3.Connection, data: Path, name: str, apply: Callable[[list[dict]], None]) -> int:
+    """For writers: hands the pending records of `name` to `apply` inside one transaction, then empties the file,
+    all under the file's lock (import_pending; offers.import_consent applies answers in order). Returns how many."""
     path = pending_path(data, name)
     if not path.exists() or not path.stat().st_size:
         return 0
@@ -152,13 +176,9 @@ def import_pending(conn: sqlite3.Connection, data: Path, name: str, columns: tup
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         recs = pending_records(data, name)
-        defaults = defaults or {}
-        rows = [tuple(r[c] if r.get(c) is not None else defaults.get(c) for c in columns)
-                for r in recs if all(r.get(c) is not None for c in required)]
-        conn.execute("BEGIN")
+        conn.execute("BEGIN IMMEDIATE")
         try:
-            conn.executemany(f"INSERT OR IGNORE INTO {name} ({', '.join(columns)}) "
-                             f"VALUES ({', '.join('?' for _ in columns)})", rows)
+            apply(recs)
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")
@@ -167,6 +187,40 @@ def import_pending(conn: sqlite3.Connection, data: Path, name: str, columns: tup
         return len(recs)
     finally:
         os.close(fd)
+
+
+# ---------------------------------------------------------------- the background worker (lib/lab.py)
+
+LAB_NO_SPAWN = "PSL_LAB_NO_SPAWN"   # tests: never start the worker
+
+
+def low_priority() -> list[str]:
+    """The command prefix that runs a process at low priority: macOS background QoS (taskpolicy -b), else nice 10."""
+    if sys.platform == "darwin" and Path("/usr/sbin/taskpolicy").exists():
+        return ["/usr/sbin/taskpolicy", "-b"]
+    import shutil
+    found = shutil.which("nice")
+    return [found, "-n", "10"] if found else []
+
+
+def worker_command(data: Path) -> list[str]:
+    """`lab.py work` for this store, at low priority."""
+    return [*low_priority(), sys.executable, str(Path(__file__).resolve().parent / "lab.py"), "work", "--data",
+            str(data)]
+
+
+def start_worker(data: Path) -> bool:
+    """Starts the background worker detached and returns at once (SessionEnd hooks have about 1.5 s). False when it
+    did not (PSL_LAB_NO_SPAWN)."""
+    if os.environ.get(LAB_NO_SPAWN):
+        return False
+    import subprocess
+    folder = data / "lab"
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / "lab.log").open("a") as log:
+        subprocess.Popen(worker_command(data), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                         start_new_session=True, cwd=str(folder))
+    return True
 
 
 def in_replay() -> bool:

@@ -193,7 +193,8 @@ class SpawnTest(LabTestCase):
         os.environ.pop("PSL_LAB_NO_SPAWN")
         os.environ["PSL_LAB_IDLE_S"] = "0"  # the transcripts were just written: count them as old
         self.addCleanup(os.environ.pop, "PSL_LAB_IDLE_S", None)
-        self.assertTrue(lab.start(self.data))
+        import hook_io  # what the SessionEnd hook calls (hooks/lab_start.py)
+        self.assertTrue(hook_io.start_worker(self.data))
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline and not self.rows("SELECT 1 FROM job WHERE status IN ('done', 'error')"):
             time.sleep(0.2)

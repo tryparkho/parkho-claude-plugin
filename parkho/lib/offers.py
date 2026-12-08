@@ -10,8 +10,9 @@ said hurts or within noise gets no card (NO_CARD); its row stays in /parkho:chec
 
 Background tests (#16) need your consent: the weekly limit `background_tests_per_week` (the plugin's userConfig, asked
 when the plugin is enabled and in /config, or /parkho:settings; default 0, off). The first time an offer could be
-tested but is not allowed, its card asks once (consent_question, CONSENT_CHOICES): on the session-start line, and on
-the /parkho:apply card until it is answered. Answers are recorded through pending/consent.jsonl (record_consent; also
+drafted or tested in the background but that is off, it asks once overall (consent_question, CONSENT_CHOICES): on
+whichever comes first of the session-start line (with the band's card in that session) and the /parkho:apply card;
+one record (ASKED_KEY and pending "asked" lines), never asked again once asked or answered. Answers are recorded through pending/consent.jsonl (record_consent; also
 `python3 offers.py consent allow|not_now`, for buttons), and the next digest or background run sets the limit from
 them (import_consent). The last change wins: a new value saved in /config, or a later answer or /parkho:settings.
 
@@ -32,6 +33,7 @@ import hook_io  # noqa: E402
 import units  # noqa: E402
 
 TABLE = "offer"
+MIN_SCHEMA = 19                    # the first store with fix_forecast, fix_draft, offer and trial: the hooks' floor
 FIELDS = ("opportunity_key", "ts", "session_id", "surface", "ref", "answer", "answer_ts", "snooze_until")
 AGAIN_AFTER = timedelta(days=7)    # the same opportunity is not offered again within this
 SNOOZE = timedelta(days=7)         # Not now
@@ -52,6 +54,8 @@ ASKED_KEY = "background_consent_asked"      # JSON list of surfaces it was asked
 PROPOSED_WEEKLY = 10                        # what Allow sets: a draft and one background test a week
 CONSENT_CHOICES = (("allow", "Allow"), ("not_now", "Not now"))
 TESTABLE = ("claude_md", "use_what_you_have", "skill", "skill_edit")  # drafts a paired test can place in a worktree
+# fix types background work drafts and /parkho:apply writes (applier.DRAFTABLE is this)
+DRAFTABLE = ("claude_md", "use_what_you_have", "skill", "skill_edit", "slash_command", "subagent", "script")
 MAX_LIMIT = 200
 
 
@@ -103,12 +107,14 @@ def consent_answer(conn, data: Path) -> str | None:
     return pending[-1] if pending else _setting(conn, CONSENT_KEY)
 
 
-def asked_on(conn, data: Path) -> set[str]:
+def asked(conn, data: Path) -> bool:
+    """Whether the question was ever asked, on any surface (it is asked once overall)."""
     try:
-        stored = set(json.loads(_setting(conn, ASKED_KEY) or "[]"))
+        if json.loads(_setting(conn, ASKED_KEY) or "[]"):
+            return True
     except ValueError:
-        stored = set()
-    return stored | {r.get("surface") for r in hook_io.pending_records(data, CONSENT) if r.get("answer") == "asked"}
+        pass
+    return any(r.get("answer") == "asked" for r in hook_io.pending_records(data, CONSENT))
 
 
 def testable_draft(draft) -> bool:
@@ -121,14 +127,17 @@ def testable_draft(draft) -> bool:
         return False
 
 
-def consent_needed(conn, data: Path, key: str, surface: str, env=None) -> int | None:
-    """The weekly limit to propose when this offer's card should ask for consent on `surface`, else None: its fix is
-    drafted and could be tested but is not yet, background tests are off, the question was never answered, and it was
-    not asked on this surface before (asked once)."""
-    if background_limit(conn, env) > 0 or consent_answer(conn, data) or surface in asked_on(conn, data):
+def consent_needed(conn, data: Path, key: str, env=None) -> int | None:
+    """The weekly limit to propose when this offer's card should ask for consent, else None: background work is off,
+    the question was never asked nor answered (asked once overall), and background work could do something for this
+    offer: draft it (no draft yet, a fix type it drafts) or test its ready draft (a CLAUDE.md line or a skill, not
+    tested yet). Under the default 0 nothing is drafted, so an undrafted offer is where it is usually asked."""
+    if background_limit(conn, env) > 0 or consent_answer(conn, data) or asked(conn, data):
         return None
-    draft = conn.execute("SELECT * FROM fix_draft WHERE opportunity_key = ? ORDER BY version DESC LIMIT 1",
-                         (key,)).fetchone()
+    draft = newest_draft(conn, key)
+    if draft is None:
+        row = conn.execute("SELECT fix_type FROM opportunity WHERE opportunity_key = ?", (key,)).fetchone()
+        return PROPOSED_WEEKLY if row and row[0] in DRAFTABLE else None
     if not testable_draft(draft):
         return None
     tested = conn.execute("SELECT 1 FROM test_run WHERE kind = 'paired' AND opportunity_key = ? "
@@ -161,27 +170,11 @@ def answer_consent(conn, answer: str, surface: str, weekly: int = PROPOSED_WEEKL
 
 def import_consent(conn, data: Path) -> int:
     """For writers: applies the pending consent records in order, then empties the file. Returns how many."""
-    path = hook_io.pending_path(data, CONSENT)
-    if not path.exists() or not path.stat().st_size:
-        return 0
-    import fcntl
-    fd = os.open(path, os.O_RDWR)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        recs = sorted(hook_io.pending_records(data, CONSENT), key=lambda r: str(r.get("ts") or ""))
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            for r in recs:
-                if r.get("answer") in ("asked", "allow", "not_now") and r.get("surface"):
-                    answer_consent(conn, r["answer"], str(r["surface"]), r.get("weekly") or PROPOSED_WEEKLY, r.get("ts"))
-            conn.execute("COMMIT")
-        except BaseException:
-            conn.execute("ROLLBACK")
-            raise
-        os.ftruncate(fd, 0)
-        return len(recs)
-    finally:
-        os.close(fd)
+    def apply(recs: list[dict]) -> None:
+        for r in sorted(recs, key=lambda r: str(r.get("ts") or "")):
+            if r.get("answer") in ("asked", "allow", "not_now") and r.get("surface"):
+                answer_consent(conn, r["answer"], str(r["surface"]), r.get("weekly") or PROPOSED_WEEKLY, r.get("ts"))
+    return hook_io.drain_pending(conn, data, CONSENT, apply)
 
 
 def utc_now() -> datetime:
@@ -205,6 +198,23 @@ def parse(ts) -> datetime | None:
 def local_day(ts) -> object:
     t = parse(ts)
     return t.astimezone().date() if t else None
+
+
+def all_keys(conn) -> list[str]:
+    """Every key a reference must tell apart: opportunities, and drafts whose row may have gone."""
+    return [r[0] for r in conn.execute("SELECT opportunity_key FROM opportunity UNION SELECT opportunity_key "
+                                       "FROM fix_draft")]
+
+
+def ref_of(conn, key: str) -> str:
+    """The key's short reference among all_keys (reference)."""
+    return reference(key, all_keys(conn))
+
+
+def newest_draft(conn, key: str):
+    """The newest version of the key's drafted fix, or None."""
+    return conn.execute("SELECT * FROM fix_draft WHERE opportunity_key = ? ORDER BY version DESC LIMIT 1",
+                        (key,)).fetchone()
 
 
 def reference(key: str, keys: list[str]) -> str:
@@ -313,7 +323,7 @@ def card(opp: dict, f, test: dict | None, ref: str, ready: bool, cost_unit: str 
     proposes (consent_needed), or None. `trial`: the fix can be tried for 2 weeks (trials.why_not, #19)."""
     p = card_parts(opp, f, test, ref, ready, cost_unit)
     act = f"/{p['command']} {ref}"
-    verb = "Apply with" if ready else "Draft it with"
+    verb = "Apply with" if ready else "Write the fix with"
     lines = [p["head"], p["title"]] + [f"{t['label']:<12} {t['value']}" for t in p["tiles"]] + [p["tested"],
                                                                                               f"{verb} {act}"]
     if trial:
@@ -322,8 +332,49 @@ def card(opp: dict, f, test: dict | None, ref: str, ready: bool, cost_unit: str 
         + f" {verb} `{act}`."
     if ask:
         lines.append(consent_question(ask) + " Allow or Not now.")
-        short += f" {consent_question(ask)} Answer in `/parkho:apply {ref}`."
+        short += f" {consent_question(ask)} To allow it: `/parkho:settings background {ask}`."
     return short, "\n".join(lines)
+
+
+CONTEXT_HEAD = "Parkho offered the user this fix at session start (act only if they ask; only they apply it):"
+
+
+def context(p: dict, ask: int | None = None, trial: bool = False, lines: int = hook_io.CONTEXT_LINES,
+            chars: int = hook_io.CONTEXT_CHARS) -> str | None:
+    """The offer for Claude at session start (card_parts), in at most `lines` lines and `chars` characters: what is
+    left of rule 5 after anything with priority (a trial's text). Kept in this order of priority, the rest dropped:
+    the offer and its title, the command (with Try for 2 weeks and the consent question), the gain, how it was
+    tested, then what it happens and costs. None when not even the first line fits."""
+    act = f"/{p['command']} {p['ref']}"
+    do = f"{'Apply with' if p['ready'] else 'Write the fix with'} {act}" \
+        + (f"; or try it for 2 weeks, unwritten: {act} trial" if trial else "") \
+        + (f". The line also asks: {consent_question(ask)}" if ask else "")
+    tiles = {t["label"]: t["value"] for t in p["tiles"]}
+    costs = " · ".join(x for x in (f"Happens {tiles['Happens']}" if "Happens" in tiles else None,
+                                   f"costs you {tiles['Costs you']}" if "Costs you" in tiles else None) if x)
+    first = f"{CONTEXT_HEAD} {p['head']}: {p['title']}"
+    # (place shown, text), in order of priority
+    gain = "You'd gain"
+    if chars < len(CONTEXT_HEAD) + len(p["head"]) + 2:
+        return None
+    return fit([(0, first), (4, do), (2, f"{gain} {tiles[gain]}" if gain in tiles else ""), (3, p["tested"]),
+                (1, costs)], lines, chars)
+
+
+def fit(items: list[tuple[int, str]], lines: int, chars: int) -> str | None:
+    """Lines for Claude within `lines` and `chars`: items are (place, text) in order of priority; each is kept if it
+    still fits, then they are put in place order. The first item is cut with "…" when it alone is too long. None when
+    nothing fits."""
+    if lines < 1 or chars < 2 or not items:
+        return None
+    place, first = items[0]
+    items = [(place, first if len(first) <= chars else first[:chars - 1].rstrip() + "…")] + items[1:]
+    kept: list[tuple[int, str]] = []
+    for place, text in items:
+        more = kept + [(place, text)]
+        if text and len(more) <= lines and sum(len(t) for _, t in more) + len(more) - 1 <= chars:
+            kept = more
+    return "\n".join(t for _, t in sorted(kept)) or None
 
 
 def ready_draft(draft) -> bool:

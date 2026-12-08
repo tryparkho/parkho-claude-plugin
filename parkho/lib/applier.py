@@ -26,9 +26,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import claude_setup
+from offers import DRAFTABLE  # noqa: F401 (the fix types it writes; offers.py keeps the list for hooks)
 
 APPEND_TYPES = {"claude_md", "use_what_you_have"}
-DRAFTABLE = ("claude_md", "use_what_you_have", "skill", "skill_edit", "slash_command", "subagent", "script")
 INSTRUCTION_FILES = {"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")

@@ -103,6 +103,52 @@ class SessionStartTest(TrialTestCase):
         rows = {r["session_id"]: r["included"] for r in self.rows("SELECT * FROM trial_assignment")}
         self.assertEqual(rows, {sid: int(v) for sid, v in got.items()})
 
+    def test_with_a_fix_offered_too_the_whole_context_keeps_rule_5_and_the_trial_text_stays_whole(self):
+        key = self.ready()
+        long = "\n".join(["Before a release, run the build, then bump the patch version, then publish the package."] * 3
+                         + ["Never publish from a branch other than main; ask the user first if you are elsewhere."])
+        self.assertIsNone(trials.over_cap(long))
+        conn = self.conn()
+        fix = json.loads(self.rows("SELECT fix FROM fix_draft")[0]["fix"])
+        conn.execute("UPDATE fix_draft SET fix = ?", (json.dumps({**fix, "text": long}),))
+        conn.commit()
+        self.assertIn("2 weeks", self.apply(key, "trial"))
+        # a second qualifying opportunity, so the session start also offers a fix
+        other = "script:same_commands:feedbeef"
+        for table in ("opportunity", "fix_forecast"):
+            row = self.rows(f"SELECT * FROM {table} WHERE opportunity_key = ?", key)[0]
+            conn.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                         tuple(dict(row, opportunity_key=other).values()))
+        conn.commit()
+        (self.data / ".checked").touch()
+        t = self.rows("SELECT id FROM trial")[0]
+        sid = next(s for s in (f"both-{i}" for i in range(50)) if not trials.left_out(t["id"], s))
+        out = self.start({"session_id": sid})
+        self.assertIn("fix found", out["systemMessage"])  # the offer is shown to you
+        ctx = out["hookSpecificOutput"]["additionalContext"]
+        self.assertIn(long, ctx)                          # the trial you chose comes first, whole
+        self.assertLessEqual(len(ctx.splitlines()), 5, ctx)
+        self.assertLessEqual(len(ctx), 600, ctx)
+
+    def test_a_trial_text_at_the_cap_still_fits_with_its_preamble(self):
+        key = self.ready()
+        room = trials.room()
+        text = "\n".join(["y" * 40] * 4 + ["z" * (room - 4 * 41)])
+        self.assertEqual(len(text), room)
+        self.assertIsNone(trials.over_cap(text))
+        self.assertIsNotNone(trials.over_cap(text + "z"))
+        conn = self.conn()
+        fix = json.loads(self.rows("SELECT fix FROM fix_draft")[0]["fix"])
+        conn.execute("UPDATE fix_draft SET fix = ?", (json.dumps({**fix, "text": text}),))
+        conn.commit()
+        self.apply(key, "trial")
+        t = self.rows("SELECT id FROM trial")[0]
+        sid = next(s for s in (f"cap-{i}" for i in range(50)) if not trials.left_out(t["id"], s))
+        ctx = self.context(sid)
+        self.assertIn(text, ctx)
+        self.assertLessEqual(len(ctx.splitlines()), 5)
+        self.assertLessEqual(len(ctx), 600)
+
     def test_sessions_outside_its_repository_get_nothing(self):
         key = self.ready()
         self.apply(key, "trial")
@@ -170,6 +216,34 @@ class ResultTest(TrialTestCase):
         self.assertEqual((res["sessions_with"], res["sessions_without"]), (8, 6))
         self.assertEqual((res["runs_with"], res["runs_without"]), (8, 6))
         self.assertEqual(t["verdict"], "Helps")
+
+    def test_the_result_names_step_ins_then_cost_at_api_prices_then_claudes_time(self):
+        res = {"sessions_with": 8, "sessions_without": 6, "runs_with": 8, "runs_without": 6, "decided_by": "own_commands",
+               "primary": ["own_commands", "time"],
+               "measures": {"own_commands": {"with": 0.0, "without": 3.0}, "step_ins": {"with": 0.5, "without": 3.0},
+                            "dollars": {"with": 0.12, "without": 0.4}, "time": {"with": 60.0, "without": 240.0},
+                            "cost": {"with": 1000.0, "without": 4000.0}}}
+        text = trials.result_text({"verdict": "Helps", "result": json.dumps(res)})
+        for label in ("active seconds", "Cost at API prices:", "Commands you ran yourself"):
+            self.assertNotIn(label, text)
+        self.assertIn("0.5 step-ins a run with it, 3 without", text)
+        self.assertIn("$0.12 at API prices with it, $0.40 without", text)
+        self.assertIn("1 min of Claude's time with it, 4 min without", text)
+        self.assertLess(text.index("step-in"), text.index("$"))
+        self.assertLess(text.index("$"), text.index("Claude's time"))
+        tokens = trials.result_text({"verdict": "Helps", "result": json.dumps(res)}, cost_unit="tokens")
+        self.assertIn("1k tokens with it, 4k without", tokens)
+
+    def test_the_trial_measures_step_ins_dollars_and_claudes_time(self):
+        key = self.ready()
+        self.apply(key, "trial")
+        t = self.rows("SELECT * FROM trial")[0]
+        start = datetime.fromisoformat(t["started"])
+        self.sessions(6, True, t, 0, start)
+        self.sessions(6, False, t, 2, start)
+        self.digest()
+        res = json.loads(self.rows("SELECT result FROM trial")[0]["result"])
+        self.assertTrue({"step_ins", "time", "dollars"} <= set(res["measures"]), res["measures"].keys())
 
     def test_the_result_card_comes_after_2_weeks_or_sooner_once_clear(self):
         key = self.ready()

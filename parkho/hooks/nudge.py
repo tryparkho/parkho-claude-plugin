@@ -4,7 +4,7 @@
 Claude Code calls it on Stop (Claude finished a turn). It prints at most one line for you, as `{"systemMessage": ...}`:
 
     Parkho: The same 3 commands, values aside, in 4 runs: npm run build → npm publish. Fix: a script or Makefile
-    target that runs these commands. `/parkho:apply-fix 3f2a` drafts it.
+    target that runs these commands. `/parkho:apply-fix 3f2a` writes it with you.
 
 when a qualifying opportunity has a run from this session, you have made no decision on it, it was never offered at
 the end of a task before nor in the last 7 days at a session start, and no offer was shown today (this line and the
@@ -50,10 +50,6 @@ def local_day(ts: str):
     return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone().date()
 
 
-def reference(key: str, keys: list[str]) -> str:
-    return offers.reference(key, keys)
-
-
 def sessions_to_check(conn, hook: dict) -> list[str]:
     event, session = hook.get("hook_event_name"), str(hook.get("session_id") or "")
     if event == "Stop":
@@ -65,7 +61,7 @@ def sessions_to_check(conn, hook: dict) -> list[str]:
 
 def check(hook: dict, data: Path, record: bool = True) -> str | None:
     """The line to show for this hook call, or None. With record, notes the line in pending/nudge.jsonl."""
-    conn = hook_io.open_store(data, min_schema=19)  # the first store with the offer and trial tables
+    conn = hook_io.open_store(data, min_schema=offers.MIN_SCHEMA)
     if conn is None:
         return None
     try:
@@ -98,9 +94,9 @@ def check(hook: dict, data: Path, record: bool = True) -> str | None:
         keys = [r[0] for r in conn.execute("SELECT opportunity_key FROM opportunity")]
     finally:
         conn.close()
-    ref = reference(row["opportunity_key"], keys)
+    ref = offers.reference(row["opportunity_key"], keys)
     line = (f"Parkho: {one_line(row['summary'], MAX_SUMMARY, code=True).rstrip('.')}. "
-            f"Fix: {one_line(row['fix'], MAX_FIX, code=True).rstrip('.')}. `/parkho:apply-fix {ref}` drafts it.")
+            f"Fix: {one_line(row['fix'], MAX_FIX, code=True).rstrip('.')}. `/parkho:apply-fix {ref}` writes it with you.")
     if record:
         note = {"opportunity_key": row["opportunity_key"], "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "session_id": sessions[0], "event": hook.get("hook_event_name"), "ref": ref, "signal": row["signal"]}

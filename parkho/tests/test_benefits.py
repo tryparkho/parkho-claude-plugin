@@ -192,7 +192,7 @@ class VerdictLineTest(StoreTestCase):
         spec = importlib.util.spec_from_file_location("offer_hook", HOOK)
         hook = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(hook)
-        hook.check = lambda payload, data, record=True: ("Parkho: a fix offer.", "the card")
+        hook.check = lambda payload, data, record=True, **budget: ("Parkho: a fix offer.", "the card")
         out = hook.main({"session_id": "s1", "hook_event_name": "SessionStart", "source": "startup"})
         offer, told = out["systemMessage"].split("\n")
         self.assertEqual(offer, "Parkho: a fix offer.")

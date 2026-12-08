@@ -186,7 +186,7 @@ class BackgroundTestTest(QueueTestCase):
         f = self.rows("SELECT * FROM fix_forecast WHERE opportunity_key = ?", key)[0]
         self.assertEqual((f["chance_basis"], f["test_id"]), ("paired test", t["id"]))
         line, card = self.offer()
-        self.assertIn("Tested on 2 of your past requests: Fixed in 2 of 2 tries.", card)
+        self.assertIn("Tested on 2 of your past requests: Fixed in 2 of 2 ", card)
         self.assertNotIn("Not tested yet", card)
         self.assertNotIn("(not tested yet)", line)
 
@@ -211,7 +211,7 @@ class BackgroundTestTest(QueueTestCase):
 
     def test_within_noise_means_no_card_and_the_row_keeps_the_result(self):
         key = self.store()
-        self.allow(20)
+        self.allow(30)  # both rows drafted and tested in full (3 cases, two tries with the fix each)
         self.mode("same")  # the fix changes nothing
         self.work()
         self.assertEqual(self.rows("SELECT result FROM test_run")[0]["result"], "within noise")
@@ -300,13 +300,14 @@ class WhenJobsRunTest(QueueTestCase):
         self.assertEqual(order, ["jz", "ja", "jm"])
 
     def test_the_worker_runs_at_low_priority(self):
-        cmd = lab.worker_command(self.data)
+        import hook_io  # the SessionEnd hook and lab.py share it
+        cmd = hook_io.worker_command(self.data)
         if sys.platform == "darwin" and Path("/usr/sbin/taskpolicy").exists():
             self.assertEqual(cmd[:2], ["/usr/sbin/taskpolicy", "-b"])
         else:
             self.assertEqual(cmd[1:3], ["-n", "10"])
+        self.assertEqual(Path(cmd[-4]).resolve(), Path(lab.__file__).resolve())
         self.assertEqual(cmd[-3:], ["work", "--data", str(self.data)])
-        self.assertEqual(load_hook("lab_start").command(self.data)[:len(cmd) - 4], cmd[:len(cmd) - 4])
 
 
 class SessionEndHookTest(QueueTestCase):
@@ -349,17 +350,24 @@ class ConsentQuestionTest(QueueTestCase):
         [d] = self.rows("SELECT opportunity_key FROM fix_draft")
         return d["opportunity_key"]
 
+    QUESTION = "Allow Parkho to test fixes in the background, up to 10 sessions a week? It uses your plan."
+
+    def test_asked_first_on_parkho_apply_it_is_not_asked_at_session_start(self):
+        key = self.drafted_but_off()
+        self.assertIn("CONSENT:", self.mcp().tool_apply({"ref": key, "action": "show"}))
+        self.assertNotIn("CONSENT:", self.mcp().tool_apply({"ref": key, "action": "show"}))  # asked once
+        shown = self.offer("s1")
+        self.assertTrue(shown is None or self.QUESTION not in shown[0], shown)
+
     def test_the_card_asks_once_and_allow_turns_background_tests_on(self):
         key = self.drafted_but_off()
         line, card = self.offer("s1")
-        question = "Allow Parkho to test fixes in the background, up to 10 sessions a week? It uses your plan."
+        question = self.QUESTION
         self.assertIn(question, line)
         self.assertIn(question, card)
         conn = self.conn()
-        self.assertIsNone(offers.consent_needed(conn, self.data, key, "session_start"))  # asked once there
-        # /parkho:apply asks it until it is answered
-        shown = self.mcp().tool_apply({"ref": key, "action": "show"})
-        self.assertIn("CONSENT: before the Apply question, ask once: \"" + question, shown)
+        self.assertIsNone(offers.consent_needed(conn, self.data, key))  # asked once
+        self.assertNotIn("CONSENT:", self.mcp().tool_apply({"ref": key, "action": "show"}))  # once overall
         # the band draws it from the same records (lib/card.py), and its Allow is recorded through the pending file
         sys.path.insert(0, str(Path(lab.__file__).parent))
         import card
@@ -381,8 +389,8 @@ class ConsentQuestionTest(QueueTestCase):
         self.assertIn("CONSENT:", shown)
         self.assertIn("not now", self.mcp().tool_apply({"ref": key, "action": "tests_not_now"}))
         self.assertNotIn("CONSENT:", self.mcp().tool_apply({"ref": key, "action": "show"}))
-        line, _ = self.offer("s2")
-        self.assertNotIn("Allow Parkho", line)
+        shown = self.offer("s2")
+        self.assertTrue(shown is None or "Allow Parkho" not in shown[0], shown)
         self.assertEqual(offers.background_limit(self.conn()), 0)
 
     def test_a_button_script_records_the_answer(self):

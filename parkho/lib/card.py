@@ -14,7 +14,7 @@ The band is a mod (hooks/register.tsx, Claude Code 2.1.287+) that runs this scri
   card.py --act apply|undo|not_now|never|trial|keep|drop --key <opportunity key>
       A button: {"ok": bool, "text": <what to tell you>, "path": <the file written, for apply and undo>}.
       Apply and Undo run exactly what /parkho:apply runs (applier.act): the stored diff, an undo copy, the
-      decision. Not now and Never append your answer to <store>/pending/offer.jsonl, as hooks do, and the next
+      decision. Not now and Ignore (action never) append your answer to <store>/pending/offer.jsonl, as hooks do, and the next
       digest records it (offers.record); the band and the session-start hook read the pending file meanwhile.
       Try for 2 weeks (trial), Keep and Drop (#19) also run applier.act: a trial writes no file (trials.py); Keep
       applies the stored diff as Apply does; Drop ends the trial and writes nothing.
@@ -49,7 +49,7 @@ import offers  # noqa: E402
 import trials  # noqa: E402
 import units  # noqa: E402
 
-MIN_SCHEMA = 19
+MIN_SCHEMA = offers.MIN_SCHEMA
 RECENT = timedelta(days=1)     # without a session id: what the last day showed
 MAX_CASES = 5
 MAX_CHANGES = 10               # as check-opportunities shows Your changes
@@ -72,11 +72,6 @@ def _this_session(records: list[dict], session: str | None, now: datetime) -> li
 # ---------------------------------------------------------------- the offer card
 
 
-def _draft(conn, key: str):
-    return conn.execute("SELECT * FROM fix_draft WHERE opportunity_key = ? ORDER BY version DESC LIMIT 1",
-                        (key,)).fetchone()
-
-
 def _answered(conn, records: list[dict], key: str, since: str) -> bool:
     if conn.execute("SELECT 1 FROM decision WHERE opportunity_key = ?", (key,)).fetchone():
         return True
@@ -97,7 +92,7 @@ def _cases(conn, key: str, opp: dict) -> tuple[list[dict], str | None]:
             def said(arm: dict) -> str:
                 parts = [f"{arm['failed_calls']:g} failed calls" if arm.get("failed_calls") is not None else None,
                          f"{arm['turns']:g} turns" if arm.get("turns") is not None else None,
-                         {True: "check passed", False: "check failed"}.get(arm.get("check_ok"))]
+                         {True: "test passed", False: "test failed"}.get(arm.get("check_ok"))]
                 return ", ".join(p for p in parts if p) or "-"
             out.append({"ref": str(c.get("run") or ""), "when": "",
                         "text": f"without the fix: {said(c.get('without') or {})} · with it: {said(c.get('with') or {})}"})
@@ -126,12 +121,12 @@ def offer_card(conn, data: Path, session: str | None, now: datetime) -> dict | N
     key = shown["opportunity_key"]
     if _answered(conn, records, key, shown["ts"]):
         return None
-    draft = _draft(conn, key)
+    draft = offers.newest_draft(conn, key)
     if draft is not None and draft["applied_ts"]:
         return None
     t = trials.of_key(conn, key)
     if t is not None and t["status"] == "active":
-        return trial_card(t, shown.get("ref") or key, now)
+        return trial_card(t, shown.get("ref") or key, now, units.cost_unit(conn))
     row = conn.execute("SELECT * FROM opportunity WHERE opportunity_key = ?", (key,)).fetchone()
     opp = dict(row) if row else json.loads(draft["opportunity"]) if draft is not None else None
     if opp is None:
@@ -150,12 +145,12 @@ def offer_card(conn, data: Path, session: str | None, now: datetime) -> dict | N
             "trial": ready and trials.why_not(conn, draft) is None}
 
 
-def trial_card(t: dict, ref: str, now: datetime) -> dict | None:
+def trial_card(t: dict, ref: str, now: datetime, cost_unit: str = "dollars") -> dict | None:
     """The result of a 2-week trial (#19) once it is due, with Keep and Drop; nothing while it runs."""
     if not trials.due(t, now):
         return None
     return {"kind": "trial", "key": t["opportunity_key"], "ref": ref,
-            "head": f"Parkho · trial result · {Path(t['repo']).name}", "title": trials.result_text(t),
+            "head": f"Parkho · trial result · {Path(t['repo']).name}", "title": trials.result_text(t, cost_unit),
             "text": t["text"], "verdict": t["verdict"] or "Measuring"}
 
 
@@ -303,7 +298,7 @@ def act(data: Path, action: str, key: str, session: str | None) -> dict:
         if not hook_io.append_pending(data, offers.TABLE, rec):
             return {"ok": False, "text": "Parkho is busy updating its store; try again in a moment."}
         return {"ok": True, "text": "Not now: Parkho won't offer this again for 7 days." if action == "not_now" else
-                "Never: Parkho won't suggest this again."}
+                "Ignored: Parkho won't suggest this again."}
     import applier
     from ingest import NewerStore, StoreNeedsUpgrade, connect
     try:
@@ -311,13 +306,10 @@ def act(data: Path, action: str, key: str, session: str | None) -> dict:
     except (NewerStore, StoreNeedsUpgrade) as e:
         return {"ok": False, "text": f"Parkho's store needs a digest first ({e}); /parkho:apply works meanwhile."}
     try:
-        d = conn.execute("SELECT * FROM fix_draft WHERE opportunity_key = ? ORDER BY version DESC LIMIT 1",
-                         (key,)).fetchone()
+        d = offers.newest_draft(conn, key)
         if d is None:
-            return {"ok": False, "text": "Parkho has no drafted fix for this; /parkho:apply-fix drafts one with you."}
-        keys = [r[0] for r in conn.execute("SELECT opportunity_key FROM opportunity UNION SELECT opportunity_key "
-                                           "FROM fix_draft")]
-        ok, text, path = applier.act(conn, data, d, offers.reference(key, keys), action, "band")
+            return {"ok": False, "text": "Parkho has no proposed fix for this yet; /parkho:apply-fix writes one with you."}
+        ok, text, path = applier.act(conn, data, d, offers.ref_of(conn, key), action, "band")
     finally:
         conn.close()
     if ok and action in ("apply", "keep"):

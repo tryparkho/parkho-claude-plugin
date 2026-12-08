@@ -54,9 +54,12 @@ class OfferTest(LabTestCase):
         ctx = out["hookSpecificOutput"]
         self.assertEqual(ctx["hookEventName"], "SessionStart")
         card = ctx["additionalContext"]
-        for words in ("Parkho · fix ready · api", "Happens", "Costs you", "You'd gain", "Not tested yet",
+        for words in ("Parkho · fix ready · api", "Happens", "costs you", "You'd gain", "Not tested yet",
                       "Apply with /parkho:apply "):
             self.assertIn(words, card)
+        # #1 rule 5: whatever Parkho adds to Claude's context, at most 5 lines and 600 characters
+        self.assertLessEqual(len(card.splitlines()), 5, card)
+        self.assertLessEqual(len(card), 600, card)
         [rec] = hook_io.pending_records(self.data, "offer")
         self.assertEqual((rec["opportunity_key"], rec["surface"], rec["session_id"]),
                          (self.key, "session_start", "new-session"))
@@ -65,6 +68,24 @@ class OfferTest(LabTestCase):
         out = self.start()
         self.assertIn("Parkho · fix found · api", out["systemMessage"])
         self.assertIn("/parkho:apply-fix ", out["systemMessage"])
+
+    def test_under_the_default_0_an_offer_with_no_draft_asks_about_background_work_once_overall(self):
+        import offers
+        question = "Allow Parkho to test fixes in the background, up to 10 sessions a week? It uses your plan."
+        self.assertEqual(offers.background_limit(self.conn()), 0)  # the default: nothing is ever drafted
+        out = self.start(sid="s1")
+        self.assertIn("fix found", out["systemMessage"])
+        self.assertIn(question, out["systemMessage"])
+        self.assertIn("/parkho:settings background 10", out["systemMessage"])
+        self.assertIn(question, out["hookSpecificOutput"]["additionalContext"])
+        self.assertIsNone(offers.consent_needed(self.conn(), self.data, self.key))  # asked: never again anywhere
+        self.limit(5)  # later a draft exists: /parkho:apply does not ask again (one record across surfaces)
+        self.draft()
+        self.limit(0)
+        self.assertNotIn("CONSENT:", self.mcp().tool_apply({"ref": self.key, "action": "show"}))
+        self.age_pending(8)
+        again = self.start(sid="s2")
+        self.assertNotIn(question, (again or {}).get("systemMessage", ""))
 
     def test_only_at_startup(self):
         for source in ("resume", "compact", "clear"):
