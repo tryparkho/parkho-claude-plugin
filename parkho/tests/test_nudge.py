@@ -159,18 +159,20 @@ class NudgeTest(StoreTestCase):
 
     # ------------------------------------------------------------ the next session's start
 
-    def test_the_next_session_start_offers_what_the_last_session_did(self):
+    def test_session_start_belongs_to_the_offer_hook(self):
+        # #15: hooks/offer.py shows the one offer at session start; this hook says nothing there
         sid = self.fourth_run()
-        start = {"session_id": "new-one", "cwd": str(self.api), "hook_event_name": "SessionStart", "source": "startup"}
-        # Until check-opportunities has been run once, the welcome line has the start to itself
-        self.assertEqual(self.hook(start).stdout, "")
         (self.data / ingest.CHECKED).touch()
-        self.assertEqual(self.hook({**start, "source": "compact"}).stdout, "")
-        # The last session ended long ago (December 4th): nothing
-        self.assertEqual(self.hook(start).stdout, "")
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self.conn().execute("UPDATE session SET end_ts = ? WHERE session_id = ?", (now, sid))
-        self.assertIn("/parkho:apply-fix", self.line(self.hook(start)))
+        start = {"session_id": "new-one", "cwd": str(self.api), "hook_event_name": "SessionStart", "source": "startup"}
+        self.assertEqual(self.hook(start).stdout, "")
+
+    def test_an_offer_shown_at_session_start_today_takes_the_days_line(self):
+        sid = self.fourth_run()
+        hook_io.append_pending(self.data, "offer", {"opportunity_key": "other", "surface": "session_start",
+                                                    "ts": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+        self.assertEqual(self.stop(sid).stdout, "")
 
     # ------------------------------------------------------------ recording
 

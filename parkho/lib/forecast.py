@@ -266,8 +266,3 @@ def build(conn, stamp: str, keys: list[str] | None = None) -> int:
         n += 1
     return n
 
-
-def rank(row) -> tuple:
-    """Expected monthly gain, for choosing which offer to show: step-ins first, then cost, then Claude's time."""
-    return (row["step_ins_mid"] or 0, row["dollars_mid"] if row["dollars_mid"] is not None else 0,
-            row["tokens_mid"] or 0, row["seconds_mid"] or 0)

@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Parkho hook: at most one fix offer when a session starts (SessionStart, source `startup` only).
+
+It prints, as JSON, a short line for you (`systemMessage`) and the card for Claude (`additionalContext`), so Claude can
+answer "what's that?":
+
+    Parkho · fix ready · myapp
+    Jest "cannot find module" keeps coming back
+    Happens      9 runs a month
+    Costs you    2 step-ins a run · $0.40 at API prices · 4 min of Claude's time
+    You'd gain   ~18 fewer step-ins a month (likely 12 to 25) · ~$3.00 at API prices · ~35 min of Claude's time
+    Not tested yet: the gain is a forecast from your history alone.
+    Apply with /parkho:apply 3f2a
+
+Which one: a qualifying opportunity you have not decided, not snoozed (Not now), not offered in the last 7 days, with
+something to gain; a fix drafted in the background and ready to apply first (lab.py), then the largest expected
+monthly gain (fix_forecast). One without a draft is offered as "fix found", to draft with /parkho:apply-fix. At most
+one offer a day, counting the end-of-task line (hooks/nudge.py): one surface. Only once /parkho:check-opportunities
+has been run (the welcome line has the first starts), and not with proactive_help off.
+
+It reads the store only (read-only, a short timeout) and records the offer by appending to pending/offer.jsonl under
+the file's lock (hook_io); the next digest moves it into the `offer` table (offers.py). An offer that could not be
+recorded is not shown. Any error: prints nothing, exits 0. Standard library only; imports hook_io, units and offers.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+LIB = Path(__file__).resolve().parent.parent / "lib"
+sys.path.insert(0, str(LIB))
+
+try:
+    import hook_io  # noqa: E402
+    import offers  # noqa: E402
+except Exception:  # noqa: BLE001 (rule 3: an import that fails is an error too: nothing printed, exit 0)
+    if __name__ == "__main__":
+        sys.exit(0)
+    raise
+
+CHECKED = ".checked"   # ingest.CHECKED (not imported: ingest is heavy)
+MIN_SCHEMA = 17        # the first store with fix_forecast, fix_draft and offer
+CONTEXT = ("Parkho showed the user this offer as their session started. It is for your information: do not act on it "
+           "unless the user asks about it. Only the user applies it, by typing the command it names.\n\n")
+
+
+def check(hook: dict, data: Path, record: bool = True) -> tuple[str, str] | None:
+    """(the line, the card) to show, or None. With record, notes the offer in pending/offer.jsonl."""
+    if hook.get("hook_event_name") != "SessionStart" or hook.get("source") != "startup":
+        return None
+    if not (data / CHECKED).exists():
+        return None
+    conn = hook_io.open_store(data, min_schema=MIN_SCHEMA)
+    if conn is None:
+        return None
+    try:
+        if not hook_io.help_on(conn):
+            return None
+        records = offers.shown(conn, data)
+        if offers.shown_today(records):
+            return None
+        now = offers.utc_now()
+        held = offers.held(records, now)
+        rows = conn.execute(
+            "SELECT o.opportunity_key, o.signal, o.summary, o.subject, o.repo, f.*, "
+            "       x.status AS draft_status, x.applied_ts AS draft_applied, x.diff IS NOT NULL AS has_diff "
+            "FROM opportunity o JOIN fix_forecast f ON f.opportunity_key = o.opportunity_key "
+            "LEFT JOIN decision d ON d.opportunity_key = o.opportunity_key "
+            "LEFT JOIN fix_draft x ON x.opportunity_key = o.opportunity_key AND x.version = "
+            "  (SELECT max(version) FROM fix_draft y WHERE y.opportunity_key = o.opportunity_key) "
+            "WHERE o.qualifies = 1 AND d.opportunity_key IS NULL").fetchall()
+
+        def ready(r) -> bool:
+            return r["draft_status"] == "ready" and not r["draft_applied"] and bool(r["has_diff"])
+
+        def gains(r) -> bool:
+            return (r["step_ins_mid"] or 0) > 0 or (r["dollars_mid"] or 0) > 0 or (r["seconds_mid"] or 0) >= 30
+
+        rows = [r for r in rows if r["opportunity_key"] not in held and r["signal"] not in offers.NOT_OFFERED
+                and r["draft_status"] not in ("duplicate",) and not r["draft_applied"] and gains(r)]
+        if not rows:
+            return None
+        row = max(rows, key=lambda r: (ready(r), offers_rank(r)))
+        key = row["opportunity_key"]
+        keys = [r[0] for r in conn.execute("SELECT opportunity_key FROM opportunity UNION SELECT opportunity_key "
+                                           "FROM fix_draft")]
+        ref = offers.reference(key, keys)
+        line, card = offers.card(dict(row), row, offers.test_of(conn, key), ref, ready(row),
+                                 hook_io.setting(conn, "cost_unit", "dollars"))
+    finally:
+        conn.close()
+    if record:
+        note = {"opportunity_key": key, "ts": offers.iso(now), "session_id": str(hook.get("session_id") or ""),
+                "surface": "session_start", "ref": ref}
+
+        def taken(pending: list[dict]) -> bool:  # re-checked under the file's lock: another start may have just shown one
+            return offers.shown_today(pending) or key in offers.held(pending, now)
+        if not hook_io.append_pending(data, offers.TABLE, note, unless=taken):
+            return None
+    return line, card
+
+
+def offers_rank(r) -> tuple:
+    return ((r["step_ins_mid"] or 0), (r["dollars_mid"] if r["dollars_mid"] is not None else 0),
+            (r["tokens_mid"] or 0), (r["seconds_mid"] or 0))
+
+
+def main(hook: dict) -> dict | None:
+    try:
+        shown = check(hook, hook_io.default_data_dir())
+    except Exception:  # noqa: BLE001 (a store being rebuilt, a locked file: no offer this time, and nothing said)
+        shown = None
+    if not shown:
+        return None
+    line, card = shown
+    return {"systemMessage": line,
+            "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": CONTEXT + card}}
+
+
+if __name__ == "__main__":
+    hook_io.answer(main)

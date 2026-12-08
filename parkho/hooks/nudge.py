@@ -1,23 +1,22 @@
 #!/usr/bin/env python3
 """Parkho hook: offers a fix at the end of a task, when the work just done is an opportunity that qualifies.
 
-Claude Code calls it on Stop (Claude finished a turn) and on SessionStart (hooks/hooks.json). It prints at most one
-line for you, as `{"systemMessage": ...}`:
+Claude Code calls it on Stop (Claude finished a turn). It prints at most one line for you, as `{"systemMessage": ...}`:
 
     Parkho: The same 3 commands, values aside, in 4 runs: npm run build → npm publish. Fix: a script or Makefile
     target that runs these commands. `/parkho:apply-fix 3f2a` drafts it.
 
-when a qualifying opportunity has a run from this session (at Stop) or from the last session that ended in the past
-day (at a new session's start, once /parkho:check-opportunities has been run, so the welcome line has the first
-start to itself), you have made no decision on it, it was never offered before, and no line was shown today.
-It never uses Stop's `decision: "block"` or `additionalContext`: both make Claude carry on working.
+when a qualifying opportunity has a run from this session, you have made no decision on it, it was never offered at
+the end of a task before nor in the last 7 days at a session start, and no offer was shown today (this line and the
+session-start offer, hooks/offer.py, share one a day: offers.py). Session start belongs to hooks/offer.py; this hook
+says nothing there. It never uses Stop's `decision: "block"` or `additionalContext`: both make Claude carry on working.
 
-At Stop it then starts a digest of this session only (lib/ingest.py --session), detached, so the next Stop sees this
-turn's work. The check before it reads the store only (a read-only connection, a short timeout) and records a line
-shown by appending to pending/nudge.jsonl in the data folder (lib/hook_io.py, under the file's lock); the next digest
-moves it into the `nudge` table (lib/nudges.py). A line that could not be recorded is not shown. Off when the
-`proactive_help` setting is off. Any error: prints nothing, exits 0.
-Standard library only. It imports only hook_io and extract: importing lib/ingest.py would cost more than the check.
+It then starts a digest of this session only (lib/ingest.py --session), detached, so the next Stop sees this turn's
+work. The check before it reads the store only (a read-only connection, a short timeout) and records a line shown by
+appending to pending/nudge.jsonl in the data folder (lib/hook_io.py, under the file's lock); the next digest moves it
+into the `nudge` table (lib/nudges.py). A line that could not be recorded is not shown. Off when the `proactive_help`
+setting is off. Any error: prints nothing, exits 0.
+Standard library only. It imports only hook_io, offers and extract: importing lib/ingest.py would cost more.
 """
 from __future__ import annotations
 
@@ -32,6 +31,7 @@ sys.path.insert(0, str(LIB))
 
 try:
     import hook_io  # noqa: E402
+    import offers  # noqa: E402
     from extract import one_line  # noqa: E402
 except Exception:  # noqa: BLE001 (rule 3: an import that fails is an error too: nothing printed, exit 0)
     if __name__ == "__main__":
@@ -39,13 +39,10 @@ except Exception:  # noqa: BLE001 (rule 3: an import that fails is an error too:
     raise
 
 TABLE = "nudge"           # the kept table, and its pending file pending/nudge.jsonl
-CHECKED = ".checked"      # ingest.CHECKED (not imported: ingest is heavy): /parkho:check-opportunities was run once
-RECENT = timedelta(days=1)  # at a session's start: only work from a session that ended in the past day
 # Rows about Parkho's own bookkeeping, not about the work just done
 NOT_ABOUT_THE_WORK = {"no_effect", "hurts", "model_changed", "public_update", "unused_public_skill"}
 MAX_SUMMARY = 220         # the whole line stays under about 400 characters
 MAX_FIX = 100
-MIN_REF = 4
 
 
 def local_day(ts: str):
@@ -53,14 +50,7 @@ def local_day(ts: str):
 
 
 def reference(key: str, keys: list[str]) -> str:
-    """The shortest start of the key's hash (4 characters or more) that is in no other current key, which
-    /parkho:apply-fix resolves to this row. Never digits only (apply-fix reads a number as a list position)."""
-    digest = key.rsplit(":", 1)[-1]
-    for n in range(MIN_REF, len(digest) + 1):
-        ref = digest[:n]
-        if not ref.isdigit() and sum(ref in k for k in keys) == 1:
-            return ref
-    return key
+    return offers.reference(key, keys)
 
 
 def sessions_to_check(conn, hook: dict) -> list[str]:
@@ -69,19 +59,12 @@ def sessions_to_check(conn, hook: dict) -> list[str]:
         if hook.get("stop_hook_active") or hook.get("background_tasks"):
             return []  # Claude is carrying on, or work is still running: not the end of a task
         return [session] if session else []
-    if event == "SessionStart" and hook.get("source") != "compact":
-        row = conn.execute("SELECT session_id, end_ts FROM session WHERE session_id != ? AND end_ts IS NOT NULL "
-                           "ORDER BY end_ts DESC LIMIT 1", (session,)).fetchone()
-        if row and datetime.now(timezone.utc) - datetime.fromisoformat(row["end_ts"].replace("Z", "+00:00")) <= RECENT:
-            return [row["session_id"]]
-    return []
+    return []  # session start belongs to hooks/offer.py
 
 
 def check(hook: dict, data: Path, record: bool = True) -> str | None:
     """The line to show for this hook call, or None. With record, notes the line in pending/nudge.jsonl."""
-    if hook.get("hook_event_name") == "SessionStart" and not (data / CHECKED).exists():
-        return None
-    conn = hook_io.open_store(data)
+    conn = hook_io.open_store(data, min_schema=17)  # the first store with the session-start offers (offer table)
     if conn is None:
         return None
     try:
@@ -90,12 +73,12 @@ def check(hook: dict, data: Path, record: bool = True) -> str | None:
         sessions = sessions_to_check(conn, hook)
         if not sessions:
             return None
-        shown = [dict(r) for r in conn.execute("SELECT opportunity_key, ts FROM nudge")] + \
-            hook_io.pending_records(data, TABLE)
+        shown = offers.shown(conn, data)  # this hook's lines and the session-start offers: one surface
         today = datetime.now().astimezone().date()
-        if any(n.get("ts") and local_day(str(n["ts"])) == today for n in shown):
+        if offers.shown_today(shown):
             return None  # one a day
-        offered = {n.get("opportunity_key") for n in shown}
+        offered = {n.get("opportunity_key") for n in shown if n.get("surface", "nudge") == "nudge"} | \
+            offers.held(shown, datetime.now(timezone.utc))
         like = " OR ".join("o.run_keys LIKE ?" for _ in sessions)
         rows = conn.execute(
             f"SELECT o.opportunity_key, o.signal, o.summary, o.fix FROM opportunity o "

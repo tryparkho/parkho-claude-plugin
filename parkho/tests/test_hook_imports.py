@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 PARKHO = Path(__file__).resolve().parent.parent
-HOOKS = ("fix_memory.py", "nudge.py", "session_note.py", "digest.py")
+HOOKS = ("fix_memory.py", "nudge.py", "session_note.py", "digest.py", "offer.py")
 
 
 class HookImportTest(unittest.TestCase):
@@ -20,7 +20,8 @@ class HookImportTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, tmp, True)
         shutil.copytree(PARKHO / "hooks", tmp / "hooks")
         shutil.copytree(PARKHO / "lib", tmp / "lib")
-        (tmp / "lib" / "extract.py").write_text("raise ImportError('broken on purpose')\n")
+        for broken in ("extract.py", "units.py"):  # units.py: offer.py imports no extract
+            (tmp / "lib" / broken).write_text("raise ImportError('broken on purpose')\n")
         env = {**os.environ, "PSL_DATA": str(tmp / "data"), "PSL_HOOK_NO_SPAWN": "1"}
         payload = json.dumps({"session_id": "s1", "cwd": str(tmp), "hook_event_name": "Stop", "tool_name": "Bash",
                               "tool_input": {"command": "npm test"}, "error": "boom"})
