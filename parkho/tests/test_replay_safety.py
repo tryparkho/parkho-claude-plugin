@@ -9,6 +9,7 @@ import os
 import random
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from tests.helpers import StoreTestCase
@@ -87,6 +88,35 @@ class ReplaySafetyTest(StoreTestCase):
                          "cd /store/replays/t1/0-with/web && npm test 2>/dev/null")
         with self.assertRaises(replay.Refused):  # a sibling folder whose name starts the same is outside
             replay.confine_check("cd /r/api-old && npm test", "/r/api", folder)
+
+    # ------------------------------------------------------------ replay sessions are marked, so Parkho's hooks stay silent
+
+    def test_every_session_a_replay_starts_is_marked_as_a_replay(self):
+        import hook_io
+        import replay
+        fake = self.write(self.tmp / "fake-claude", "#!/bin/sh\nprintf '{\"type\":\"result\",\"marked\":\"%s\"}\\n' "
+                                                    f"\"${hook_io.REPLAY_ENV}\"\n")
+        fake.chmod(0o755)
+        events, ended = replay.stream([str(fake)], self.tmp, 10)
+        self.assertEqual((ended, events[0]["marked"]), ("finished", "1"))
+
+    def test_the_digest_hook_does_nothing_in_a_replay_session(self):
+        import hook_io
+        env = {**os.environ, hook_io.REPLAY_ENV: "1"}
+        p = subprocess.run([sys.executable, str(HOOKS / "digest.py")], input=json.dumps(
+            {"session_id": "replay", "hook_event_name": "SessionStart", "cwd": str(self.tmp)}), env=env,
+            capture_output=True, text=True, timeout=10)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))  # outside a replay: the welcome line
+        self.assertFalse(self.data.exists(), "no digest started, no welcome recorded")
+
+    def test_a_check_that_hangs_is_stopped_with_everything_it_started(self):
+        import replay
+        old = replay.CHECK_TIMEOUT_S
+        replay.CHECK_TIMEOUT_S = 1
+        self.addCleanup(setattr, replay, "CHECK_TIMEOUT_S", old)
+        started = time.monotonic()
+        self.assertFalse(replay.run_check("sleep 30 | cat", self.tmp))
+        self.assertLess(time.monotonic() - started, 10)
 
     # ------------------------------------------------------------ pipes fail when the tests fail
 

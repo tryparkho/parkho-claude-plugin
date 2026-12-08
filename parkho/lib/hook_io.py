@@ -164,9 +164,17 @@ def import_pending(conn: sqlite3.Connection, data: Path, name: str, columns: tup
         os.close(fd)
 
 
+def in_replay() -> bool:
+    """Whether this hook runs inside a session replay.py started: there Parkho neither helps nor records anything."""
+    return bool(os.environ.get(REPLAY_ENV))
+
+
 def answer(main: Callable[[dict], dict | None]) -> None:
-    """Runs a hook: main(payload) returns the JSON to print, or None for nothing. Any error: nothing, exit 0."""
+    """Runs a hook: main(payload) returns the JSON to print, or None for nothing. Any error: nothing, exit 0. Inside
+    a replay session it does nothing at all."""
     try:
+        if in_replay():
+            sys.exit(0)
         out = main(read_input())
         if out:
             text = json.dumps(out)

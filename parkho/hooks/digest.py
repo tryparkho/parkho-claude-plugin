@@ -26,6 +26,7 @@ from pathlib import Path
 LIB = Path(__file__).resolve().parent.parent / "lib"
 sys.path.insert(0, str(LIB))
 
+import hook_io  # noqa: E402
 from ingest import CHECKED, DEFAULT_ROOT, WELCOMED, default_data_dir  # noqa: E402
 
 
@@ -48,6 +49,8 @@ def welcomed(data: Path, session: str) -> bool:
 
 
 def main() -> None:
+    if hook_io.in_replay():  # a session replay.py started: no digest, no welcome
+        return
     try:
         hook = json.load(sys.stdin)
     except (json.JSONDecodeError, ValueError, OSError):

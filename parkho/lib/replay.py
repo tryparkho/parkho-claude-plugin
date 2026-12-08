@@ -465,7 +465,7 @@ def claude_args(request: str, allow: list[str]) -> list[str]:
 def stream(args: list[str], cwd: Path, timeout: int, stop=None) -> tuple[list[dict], str]:
     """Runs claude, reading its stream-json events; `stop(event)` true ends it early. Returns (events, how it ended)."""
     proc = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                            text=True, start_new_session=True)
+                            text=True, start_new_session=True, env=replay_env())
     events: list[dict] = []
     timed_out = threading.Event()
 
