@@ -571,6 +571,18 @@ def update_catalog(data_dir: Path) -> None:
         conn.close()
 
 
+def start_background(data_dir: Path) -> None:
+    """Drafts a fix in the background when one qualifies and your weekly limit allows it (lab.py). It only records a
+    job and starts it detached, so the digest's lock is released at once."""
+    try:
+        import lab
+        jid = lab.after_digest(data_dir)
+        if jid:
+            print(f"{datetime.now().astimezone():%Y-%m-%d %H:%M} drafting a fix in the background ({jid})")
+    except Exception as e:  # the digest itself already finished
+        print(f"{datetime.now().astimezone():%Y-%m-%d %H:%M} background draft not started: {type(e).__name__}: {e}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", type=Path, default=DEFAULT_ROOT, help=f"transcripts folder (default {DEFAULT_ROOT})")
@@ -599,6 +611,7 @@ def main() -> None:
                   f"· {time.monotonic() - started:.1f}s")
         if not a.session:  # the end-of-turn digest stays short; session start and end check the catalog
             update_catalog(a.data)
+            start_background(a.data)
         return
     if a.rederive:
         conn = connect(a.data)

@@ -95,7 +95,9 @@ def weekly_limit(conn) -> int | None:
 
 def used_this_week(conn) -> int:
     since = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(timespec="seconds")
-    return int(conn.execute("SELECT coalesce(sum(sessions), 0) FROM test_run WHERE started >= ?", (since,)).fetchone()[0])
+    tests = conn.execute("SELECT coalesce(sum(sessions), 0) FROM test_run WHERE started >= ?", (since,)).fetchone()[0]
+    jobs = conn.execute("SELECT coalesce(sum(sessions), 0) FROM job WHERE started >= ?", (since,)).fetchone()[0]
+    return int(tests) + int(jobs)  # tests you started, and Parkho's own background work (lab.py)
 
 
 # ---------------------------------------------------------------- what a test needs from the store

@@ -10,7 +10,8 @@
             rows = self.conn().execute("SELECT * FROM run").fetchall()
 
 Every test gets its own temp folder with PSL_HOME, PSL_DATA, PSL_CATALOG_DIR set to it (CLAUDE_PLUGIN_DATA unset),
-so nothing reads or writes the real store or ~/.claude. The environment is restored after each test.
+so nothing reads or writes the real store or ~/.claude. PSL_CLAUDE_BIN points at a file that does not exist, so no
+test can start the real claude (tests that need one write a fake). The environment is restored after each test.
 """
 from __future__ import annotations
 
@@ -111,7 +112,9 @@ class StoreTestCase(unittest.TestCase):
         self._env = {k: os.environ.get(k) for k in ENV_KEYS}
         os.environ.pop("CLAUDE_PLUGIN_DATA", None)
         os.environ.update({"PSL_HOME": str(self.home), "PSL_DATA": str(self.data), "PSL_ROOT": str(self.root),
-                           "PSL_CATALOG_DIR": str(self.tmp / "catalog")})
+                           "PSL_CATALOG_DIR": str(self.tmp / "catalog"),
+                           # never the real claude: background work in a test fails at once unless it sets a fake
+                           "PSL_CLAUDE_BIN": str(self.tmp / "no-claude-in-tests")})
         self._conns = []
 
     def tearDown(self) -> None:
