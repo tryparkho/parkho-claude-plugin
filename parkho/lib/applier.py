@@ -161,6 +161,63 @@ def check(fix_type: str, before: str | None, after: str, text: str, path: Path) 
     return "ready", [], None
 
 
+ITEM_KINDS = {"skill": ("skill",), "skill_edit": ("skill",), "slash_command": ("skill", "command"),
+              "subagent": ("agent",)}
+
+
+def _item_name(fix_type: str, path: Path) -> str:
+    return path.parent.name if path.name == "SKILL.md" else path.stem
+
+
+def setup_check(conn, fix_type: str, text: str, path: Path, repo: str | None) -> tuple[str | None, list[str]]:
+    """Beyond the target file, the rest of your setup as the last digest saw it (setup_state, installed): (why it is a
+    duplicate, or None; conflicts). A CLAUDE.md line already in another CLAUDE.md of its scope or your global one is a
+    duplicate; a line there naming the same code, or a permission rule that denies a command the line names, is a
+    conflict; a skill, command or agent of the same name somewhere else is a conflict (one would shadow the other)."""
+    import setup_changes as sc
+    roots = [sc.GLOBAL] + ([str(repo)] if repo else [])
+    marks = ",".join("?" * len(roots))
+    target = _norm(path)
+    conflicts: list[str] = []
+    if fix_type in APPEND_TYPES:
+        new = [x for x in text.splitlines() if x.strip()]
+        mine = {sc.h(sc._norm(x)) for x in new}
+        names = set().union(*(_tokens(x) for x in new)) if new else set()
+        have: dict[str, list[str]] = {}
+        for key, value in conn.execute(f"SELECT key, value FROM setup_state WHERE kind = 'claude_md_line' AND key != '' "
+                                       f"AND root IN ({marks})", roots):
+            file, _, line = key.partition("\t")
+            if _norm(Path(file)) == target:
+                continue  # the target file itself: check() above
+            have.setdefault(line, []).append(file)
+            if line not in mine and value and _tokens(value) & names:
+                conflicts.append(f"{_short(file)}: {value}")
+        if mine and all(h in have for h in mine):
+            return f"{', '.join(sorted({_short(f) for h in mine for f in have[h]}))} already has it", []
+        for key in (r[0] for r in conn.execute(f"SELECT key FROM setup_state WHERE kind = 'permission' "
+                                               f"AND root IN ({marks})", roots)):
+            file, kind, rule = (key.split("\t", 2) + ["", ""])[:3]
+            if kind != "deny" or not (rule.startswith("Bash(") and rule.endswith(")")):
+                continue
+            denied = " ".join(rule[5:-1].removesuffix("*").removesuffix(":").split()).lower()
+            if denied and any(n.startswith(denied) or denied.startswith(n) for n in names):
+                conflicts.append(f"{_short(file)}: your permission rule denies {rule}, which this line asks Claude "
+                                 "to run")
+    kinds = ITEM_KINDS.get(fix_type)
+    if kinds and fix_type != "skill_edit":
+        name = _item_name(fix_type, path)
+        for r in conn.execute(f"SELECT kind, source, path FROM installed WHERE name = ? AND removed_at IS NULL AND kind "
+                              f"IN ({','.join('?' * len(kinds))})", (name, *kinds)):
+            if not r["path"] or _norm(Path(r["path"])) not in (target, _norm(path.parent)):
+                conflicts.append(f"a {r['kind']} named {name} already exists ({r['source']}): one would hide the other")
+    return None, conflicts
+
+
+def _short(file: str) -> str:
+    home = str(claude_setup.home())
+    return "~" + file[len(home):] if file.startswith(home + "/") else file
+
+
 # ---------------------------------------------------------------- the diff
 
 

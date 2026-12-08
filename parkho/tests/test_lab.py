@@ -116,6 +116,21 @@ class DraftTest(LabTestCase):
         self.assertIn("LEARN FROM", argv[-1])
         self.assertNotEqual(Path(call["cwd"]).resolve(), self.api.resolve())
 
+    def test_the_draft_prompt_is_the_apply_fix_skills_own_steps_draft_only(self):
+        self.qualifying()
+        self.limit(5)
+        self.draft()
+        prompt = self.calls()[0]["argv"][-1]
+        skill = (Path(lab.__file__).resolve().parent.parent / "skills" / "apply-fix" / "SKILL.md").read_text()
+        for step in ("4. **Choose**", "5. **Draft**"):  # the skill's own words, so the two cannot drift
+            start = skill.index(step)
+            self.assertIn(skill[start:skill.index("\n", start)], prompt)
+        self.assertIn("Secrets stay out of every file you write", prompt)  # its guardrails too
+        types = (Path(lab.__file__).resolve().parent.parent / "skills" / "apply-fix" / "fix-types.md").read_text()
+        self.assertIn(types.strip().splitlines()[-1], prompt)
+        self.assertIn("Draft only", prompt)
+        self.assertIn("write nothing", prompt)
+
     def test_with_no_background_limit_drafting_does_not_run(self):
         self.qualifying()
         self.mcp().tool_settings({"weekly_test_sessions": 20})  # tests you start are not consent to background work
@@ -153,6 +168,46 @@ class DraftTest(LabTestCase):
         conflicts = json.loads(d["conflicts"])
         self.assertEqual(len(conflicts), 1)
         self.assertIn("Never run `npm publish` yourself", conflicts[0])
+
+    # ------------------------------------------------------------ the rest of your setup, not only the target file (P2)
+
+    def test_a_line_already_in_your_global_claude_md_is_a_duplicate(self):
+        self.write(self.home / ".claude" / "CLAUDE.md", "# me\n" + LINE + "\n")
+        self.qualifying()
+        self.limit(5)
+        d = self.draft()
+        self.assertEqual(d["status"], "duplicate", d["note"])
+        self.assertIn(".claude/CLAUDE.md", d["note"])
+        self.assertIsNone(d["diff"])
+
+    def test_a_line_elsewhere_that_names_the_same_command_is_a_conflict(self):
+        self.write(self.home / ".claude" / "CLAUDE.md", "# me\nNever run `npm publish` yourself; ask me.\n")
+        self.qualifying()
+        self.limit(5)
+        d = self.draft()
+        self.assertEqual(d["status"], "ready")
+        self.assertTrue(any("Never run `npm publish` yourself" in c for c in json.loads(d["conflicts"])), d["conflicts"])
+
+    def test_a_permission_rule_that_denies_a_command_the_line_names_is_a_conflict(self):
+        self.write_json(self.api / ".claude" / "settings.json", {"permissions": {"deny": ["Bash(npm publish:*)"]}})
+        self.qualifying()
+        self.limit(5)
+        d = self.draft()
+        self.assertEqual(d["status"], "ready")
+        conflicts = json.loads(d["conflicts"])
+        self.assertTrue(any("Bash(npm publish:*)" in c and "denies" in c for c in conflicts), conflicts)
+
+    def test_a_skill_of_the_same_name_elsewhere_is_a_conflict(self):
+        self.write(self.home / ".claude" / "skills" / "release" / "SKILL.md",
+                   "---\nname: release\ndescription: Release the package.\n---\nRun make release.\n")
+        self.qualifying()
+        self.limit(5)
+        self.answer({"fix_type": "skill", "target": ".claude/skills/release/SKILL.md",
+                     "text": "---\nname: release\ndescription: Release it.\n---\nSteps.\n", "reason": "x"})
+        d = self.draft()
+        self.assertEqual(d["status"], "ready")
+        conflicts = json.loads(d["conflicts"])
+        self.assertTrue(any("skill named release already exists" in c for c in conflicts), conflicts)
 
     def test_a_settings_file_or_a_path_outside_the_repository_is_refused(self):
         self.qualifying()
