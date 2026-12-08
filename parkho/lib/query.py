@@ -375,6 +375,11 @@ def cmd_opportunities(conn, a) -> None:
                 print(f"{'':>6}also   {m['key']} · {one_line(m['summary'], 200)}")
             for c in candidates_of(conn, o):
                 print(f"{'':>6}public {c}")
+            t = conn.execute("SELECT result, details FROM test_run WHERE kind = 'paired' AND opportunity_key = ? "
+                             "AND result NOT IN ('running', 'error') ORDER BY started DESC LIMIT 1",
+                             (o["opportunity_key"],)).fetchone()
+            if t:  # a fix tested as hurts or within noise gets no card, so its result is said here
+                print(f"{'':>6}tested {t['result']} · {one_line(json.loads(t['details'] or '{}').get('text') or '', 400)}")
 
 
 def candidates_of(conn, o) -> list[str]:

@@ -85,6 +85,8 @@ def check(hook: dict, data: Path, record: bool = True) -> str | None:
             f"SELECT o.opportunity_key, o.signal, o.summary, o.fix FROM opportunity o "
             f"LEFT JOIN decision d ON d.opportunity_key = o.opportunity_key "
             f"WHERE o.qualifies = 1 AND d.opportunity_key IS NULL AND ({like}) "
+            f"AND NOT EXISTS (SELECT 1 FROM fix_forecast f JOIN test_run t ON t.id = f.test_id "
+            f"  WHERE f.opportunity_key = o.opportunity_key AND t.result IN ('hurts', 'within noise')) "
             f"ORDER BY o.runs DESC, o.occurrences DESC, o.opportunity_key",
             [f'%"{s}@%' for s in sessions]).fetchall()
         row = next((r for r in rows if r["signal"] not in NOT_ABOUT_THE_WORK and r["opportunity_key"] not in offered),

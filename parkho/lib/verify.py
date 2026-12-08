@@ -382,8 +382,16 @@ def verify_offers(conn, c: Checks) -> None:
         c.check("fix_draft never targets a settings file", not d["target"] or not Path(d["target"]).name.endswith(".json"), k)
         c.check("fix_draft keeps its opportunity's copy", bool(json.loads(d["opportunity"]).get("signal")), k)
     for j in conn.execute("SELECT * FROM job"):
-        c.check("job kind and status are known", j["kind"] == "draft" and j["status"] in ("running", "done", "error")
+        import lab
+        c.check("job kind and status are known", j["kind"] in lab.KINDS and j["status"] in lab.STATUSES
                 and j["sessions"] >= 0, j["id"])
+        c.check("a cancelled job used no session", j["status"] != "cancelled" or j["sessions"] == 0, j["id"])
+        if j["kind"] == "test" and j["status"] == "done":
+            tid = json.loads(j["details"] or "{}").get("test_id")
+            t = conn.execute("SELECT sessions, details FROM test_run WHERE id = ?", (tid,)).fetchone()
+            c.check("a done test job has its test_run, whose sessions it counts once",
+                    t is not None and t["sessions"] == j["sessions"]
+                    and json.loads(t["details"] or "{}").get("job") == j["id"], j["id"])
     for f in conn.execute("SELECT f.*, o.qualifies FROM fix_forecast f LEFT JOIN opportunity o USING (opportunity_key)"):
         k = f["opportunity_key"]
         c.check("fix_forecast only for a qualifying opportunity", f["qualifies"] == 1, k)

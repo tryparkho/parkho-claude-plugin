@@ -15,10 +15,12 @@ answer "what's that?":
     Apply with /parkho:apply 3f2a
 
 Which one: a qualifying opportunity you have not decided, not snoozed (Not now), not offered in the last 7 days, with
-something to gain; a fix drafted in the background and ready to apply first (lab.py), then the largest expected
+something to gain, and not tested as hurts or within noise (#16); a fix drafted in the background and ready to apply first (lab.py), then the largest expected
 monthly gain (fix_forecast). One without a draft is offered as "fix found", to draft with /parkho:apply-fix. At most
 one offer a day, counting the end-of-task line (hooks/nudge.py): one surface. Only once /parkho:check-opportunities
-has been run (the welcome line has the first starts), and not with proactive_help off.
+has been run (the welcome line has the first starts), and not with proactive_help off. When a ready draft could be
+tested but background tests are off and nobody answered, the line also asks once "Allow Parkho to test fixes in the
+background, up to 10 sessions a week? It uses your plan." (offers.consent_needed; noted in pending/consent.jsonl).
 
 It reads the store only (read-only, a short timeout) and records the offer by appending to pending/offer.jsonl under
 the file's lock (hook_io); the next digest moves it into the `offer` table (offers.py). An offer that could not be
@@ -65,8 +67,10 @@ def check(hook: dict, data: Path, record: bool = True) -> tuple[str, str] | None
         held = offers.held(records, now)
         rows = conn.execute(
             "SELECT o.opportunity_key, o.signal, o.summary, o.subject, o.repo, f.*, "
-            "       x.status AS draft_status, x.applied_ts AS draft_applied, x.diff IS NOT NULL AS has_diff "
+            "       x.status AS draft_status, x.applied_ts AS draft_applied, x.diff IS NOT NULL AS has_diff, "
+            "       t.result AS test_result "
             "FROM opportunity o JOIN fix_forecast f ON f.opportunity_key = o.opportunity_key "
+            "LEFT JOIN test_run t ON t.id = f.test_id "
             "LEFT JOIN decision d ON d.opportunity_key = o.opportunity_key "
             "LEFT JOIN fix_draft x ON x.opportunity_key = o.opportunity_key AND x.version = "
             "  (SELECT max(version) FROM fix_draft y WHERE y.opportunity_key = o.opportunity_key) "
@@ -79,7 +83,8 @@ def check(hook: dict, data: Path, record: bool = True) -> tuple[str, str] | None
             return (r["step_ins_mid"] or 0) > 0 or (r["dollars_mid"] or 0) > 0 or (r["seconds_mid"] or 0) >= 30
 
         rows = [r for r in rows if r["opportunity_key"] not in held and r["signal"] not in offers.NOT_OFFERED
-                and r["draft_status"] not in ("duplicate",) and not r["draft_applied"] and gains(r)]
+                and r["draft_status"] not in ("duplicate",) and not r["draft_applied"] and gains(r)
+                and r["test_result"] not in offers.NO_CARD]  # tested: hurts or within noise means no card
         if not rows:
             return None
         row = max(rows, key=lambda r: (ready(r), offers_rank(r)))
@@ -87,8 +92,9 @@ def check(hook: dict, data: Path, record: bool = True) -> tuple[str, str] | None
         keys = [r[0] for r in conn.execute("SELECT opportunity_key FROM opportunity UNION SELECT opportunity_key "
                                            "FROM fix_draft")]
         ref = offers.reference(key, keys)
+        ask = offers.consent_needed(conn, data, key, "session_start") if ready(row) else None
         line, card = offers.card(dict(row), row, offers.test_of(conn, key), ref, ready(row),
-                                 hook_io.setting(conn, "cost_unit", "dollars"))
+                                 hook_io.setting(conn, "cost_unit", "dollars"), ask=ask)
     finally:
         conn.close()
     if record:
@@ -99,6 +105,8 @@ def check(hook: dict, data: Path, record: bool = True) -> tuple[str, str] | None
             return offers.shown_today(pending) or key in offers.held(pending, now)
         if not hook_io.append_pending(data, offers.TABLE, note, unless=taken):
             return None
+        if ask:  # asked once on this surface; the band draws its buttons from this record (lib/card.py)
+            offers.record_consent(data, "asked", "session_start", note["session_id"] or None, ask)
     return line, card
 
 

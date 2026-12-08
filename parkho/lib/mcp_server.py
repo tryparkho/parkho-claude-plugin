@@ -157,7 +157,7 @@ def tool_decide(args: dict) -> str:
     return f"recorded: {key} → {decision}" + (f" ({args.get('target')})" if args.get("target") else "") + extra
 
 
-APPLY_ACTIONS = ("show", "apply", "not_now", "never", "undo")
+APPLY_ACTIONS = ("show", "apply", "not_now", "never", "undo", "allow_tests", "tests_not_now")
 
 
 def offer_card(conn, d) -> tuple[str, str, bool]:
@@ -192,6 +192,13 @@ def tool_apply(args: dict) -> str:
     except applier.Refused as e:
         raise ToolError(str(e))
     key = d["opportunity_key"]
+    if action in ("allow_tests", "tests_not_now"):
+        offers.take_config(conn)
+        weekly = int(args.get("weekly") or offers.PROPOSED_WEEKLY)
+        offers.answer_consent(conn, "allow" if action == "allow_tests" else "not_now", "apply", weekly)
+        return (f"allowed: Parkho tests fixes in the background, up to {weekly} sessions a week, when no Claude Code "
+                "session is active (/parkho:settings changes it)." if action == "allow_tests" else
+                "not now: Parkho won't ask again; /parkho:settings turns background tests on.")
     ref, card, ready = offer_card(conn, d)
     fix = json.loads(d["fix"] or "{}")
     if action == "show":
@@ -200,10 +207,14 @@ def tool_apply(args: dict) -> str:
             why = "already applied; `undo` takes it out" if d["applied_ts"] else f"{d['status']}: {d['note'] or ''}"
             return f"{card}\n\nThis draft cannot be applied ({why}). /parkho:apply-fix {ref} drafts it with you."
         conflicts = json.loads(d["conflicts"] or "[]")
+        ask = offers.consent_needed(conn, STATE["data"], key, "apply")
         return "\n".join([card, "", f"The change: {fix.get('fix_type')} in {d['target']}",
                           f"Why this fix: {fix.get('reason', '')}", "", d["diff"].rstrip("\n")]
                          + (["", "It may contradict what is there now:"] + [f"  {c}" for c in conflicts]
-                            if conflicts else []))
+                            if conflicts else [])
+                         + (["", f"CONSENT: before the Apply question, ask once: \"{offers.consent_question(ask)}\" "
+                             "with Allow / Not now, then call apply with action allow_tests or tests_not_now."]
+                            if ask else []))
     return applier.act(conn, STATE["data"], d, ref, action, "apply")[1]
 
 
@@ -815,7 +826,9 @@ TOOLS = {
     "apply": ("/parkho:apply: a fix Parkho drafted in the background. show (the default): its card, forecast and the "
               "exact change; apply: writes exactly that change, keeps an undo copy and records the decision, only "
               "after the user chose Apply; not_now: not offered again for 7 days; never: declined; undo: puts the "
-              "file back. A change that no longer fits the file is not written: then use /parkho:apply-fix.",
+              "file back. A change that no longer fits the file is not written: then use /parkho:apply-fix. "
+              "allow_tests / tests_not_now: the user's answer to the one-time question about background tests "
+              "that show adds after CONSENT: (only after they answered it).",
               _schema({"ref": REF, "action": {"type": "string", "enum": list(APPLY_ACTIONS)}}, ["ref"]), tool_apply),
     "opportunity": ("One opportunity: what code saw, the cheapest fix, its rules, its runs and records.",
                     _schema({"ref": REF}, ["ref"]), via_query("opportunity", ref=None)),
