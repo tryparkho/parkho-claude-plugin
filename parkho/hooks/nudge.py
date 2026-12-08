@@ -30,8 +30,13 @@ from pathlib import Path
 LIB = Path(__file__).resolve().parent.parent / "lib"
 sys.path.insert(0, str(LIB))
 
-import hook_io  # noqa: E402
-from extract import one_line  # noqa: E402
+try:
+    import hook_io  # noqa: E402
+    from extract import one_line  # noqa: E402
+except Exception:  # noqa: BLE001 (rule 3: an import that fails is an error too: nothing printed, exit 0)
+    if __name__ == "__main__":
+        sys.exit(0)
+    raise
 
 TABLE = "nudge"           # the kept table, and its pending file pending/nudge.jsonl
 CHECKED = ".checked"      # ingest.CHECKED (not imported: ingest is heavy): /parkho:check-opportunities was run once
