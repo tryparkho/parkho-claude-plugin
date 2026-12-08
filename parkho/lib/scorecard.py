@@ -299,6 +299,8 @@ def score(conn, runs: list[dict], steps: dict[str, list[dict]], commands: dict[i
     ordered = sorted(by_key.values(), key=lambda r: r["_t"])
     now = parse_ts(stamp)
     recent = now - timedelta(days=RECEIPT_DAYS) if now else None
+    if now and ordered and ordered[-1]["_t"] > now:  # a clock ahead of this machine's: the newest run is "now"
+        now = ordered[-1]["_t"]
     cache: dict = {}
     found: list[tuple[dict, dict]] = []  # (change, its result) for fixes, for the Archive and Roll back rows
     scored: list[tuple[dict, dict]] = []  # every change and its result
