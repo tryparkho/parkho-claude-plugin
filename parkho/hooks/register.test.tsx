@@ -216,6 +216,62 @@ test('a consent question from the store is drawn with Allow and Not now', async 
   await ui.unmount()
 })
 
+test('a fix that can be tried has Try for 2 weeks, which runs the trial action with the offer key', async ($, on) => {
+  const seen = engine(on, { card: { ...OFFER, trial: true }, changes: [] },
+    { trial: { ok: true, text: 'Trying it for 2 weeks: added at session start in this repository, left out of 1 session in 5 at random. No file written.' } })
+  await start($, seen)
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect((await ui.find({ key: 'trial' }))?.props?.label).toBe('Try for 2 weeks')
+    await ui.unmount()
+  }
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'trial' })
+  expect(seen.argv.find(a => a.includes('--act'))!.slice(-4)).toEqual(['--act', 'trial', '--key', OFFER.key])
+  expect(seen.toasts[0]).toMatch(/^Trying it for 2 weeks/)
+  await ui.unmount()
+})
+
+test('a fix that cannot be tried has no Try for 2 weeks', async ($, on) => {
+  const seen = engine(on, { card: OFFER, changes: [] })
+  await start($, seen)
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ key: 'trial' })).toBeUndefined()
+  await ui.unmount()
+})
+
+const TRIAL = {
+  kind: 'trial', key: OFFER.key, ref: '3f2a', head: 'Parkho · trial result · api',
+  title: 'The 2-week trial helped (9 runs in 8 sessions with it, 3 runs in 2 sessions left out at random).',
+  text: 'Release with `make release`.', verdict: 'Helps',
+}
+
+test('a trial result card draws Keep and Drop; Keep applies and leaves an Undo, Drop writes nothing', async ($, on) => {
+  const seen = engine(on, { card: TRIAL, changes: [] }, {
+    keep: { ok: true, text: 'Applied. Parkho measures it on your next runs like these.', path: '/r/api/CLAUDE.md' },
+    drop: { ok: true, text: 'Dropped: the trial ended and nothing was written.' },
+  })
+  await start($, seen)
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect(await ui.find({ type: 'Text', text: /^The 2-week trial helped/ })).toBeDefined()
+    expect((await ui.find({ key: 'keep' }))?.props?.variant).toBe('primary')
+    expect((await ui.find({ key: 'drop' }))?.props?.role).toBe('dismiss')
+    await ui.unmount()
+  }
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'drop' })
+  expect(seen.argv.find(a => a.includes('--act'))!.slice(-4)).toEqual(['--act', 'drop', '--key', OFFER.key])
+  await ui.unmount()
+  const again = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await again.press({ key: 'keep' })
+  expect(seen.argv.find(a => a.includes('keep'))!.slice(-4)).toEqual(['--act', 'keep', '--key', OFFER.key])
+  await again.unmount()
+  const after = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await after.find({ key: 'undo' })).toBeDefined()
+  await after.unmount()
+})
+
 test('a band answer that fails says so and draws nothing new', async ($, on) => {
   const seen = engine(on, { card: OFFER, changes: [] }, { apply: { ok: false, text: 'Not applied: the lines around the change are no longer there.' } })
   await start($, seen)

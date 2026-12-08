@@ -141,4 +141,6 @@ class RunTest(AblateTestCase):
         self.allow(replay.used_this_week(self.conn()) + 2)  # an ablation needs at least 5
         self.work()
         self.assertEqual(self.ablations(), [])
-        self.assertEqual(lab.left_this_week(self.conn(), lab.offers.background_limit(self.conn())), 2)
+        self.assertEqual(self.rows("SELECT * FROM job WHERE kind = 'ablate'"), [])
+        self.assertLessEqual(replay.used_this_week(self.conn()) + lab.reserved(self.conn()),
+                             lab.offers.background_limit(self.conn()))

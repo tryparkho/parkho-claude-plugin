@@ -26,6 +26,8 @@ export type OfferCard = {
   change: ProposedChange | null
   cases: Case[]
   how_tested: string | null
+  /** The fix can also be tried for 2 weeks without writing it (#19): a "Try for 2 weeks" button. */
+  trial?: boolean
 }
 
 export type VerdictCard = {
@@ -48,7 +50,18 @@ export type ConsentCard = {
   text?: string
 }
 
-export type Card = OfferCard | VerdictCard | ConsentCard
+/** A 2-week trial's result once it is due (#19): Keep (writes it, through Apply) / Drop (writes nothing). */
+export type TrialCard = {
+  kind: 'trial'
+  key: string
+  ref: string
+  head: string
+  title: string
+  text: string
+  verdict: string
+}
+
+export type Card = OfferCard | VerdictCard | ConsentCard | TrialCard
 
 export type ChangeEntry = {
   id: string

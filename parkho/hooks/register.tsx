@@ -1,14 +1,15 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { ActResult, Applied, Card, ChangeEntry, OfferCard, Tile, View } from '../types'
+import type { ActResult, Applied, Card, ChangeEntry, OfferCard, Tile, TrialCard, View } from '../types'
 
 // Parkho's band above the prompt (#18): one card at a time, with buttons.
 //
 // What it shows comes from `python3 lib/card.py --json`, read-only from the store: the fix offer the session-start
 // line showed in this session, else the verdict it told; nothing at all when there is neither. Every button runs
 // the same script (`--act <action> --key <key>`): Apply and Undo the applier /parkho:apply runs, Not now and Never
-// a line in the store's pending file for the next digest. Claude Code 2.1.287+ only; without mods, the
+// a line in the store's pending file for the next digest. A CLAUDE.md fix can also be tried for 2 weeks (#19, Try
+// for 2 weeks: nothing written); once the trial's result is due, its card has Keep (Apply) and Drop. Claude Code 2.1.287+ only; without mods, the
 // session-start line and /parkho:apply do the same work. No network.
 
 type $ = EngineInterface
@@ -49,7 +50,7 @@ async function act($: $, action: string, key: string): Promise<void> {
   if (!out.ok) {
     return
   }
-  if (action === 'apply') {
+  if (action === 'apply' || action === 'keep') {
     await update($, applied, () => ({ key, path: out.path ?? '' }))
   } else if (action === 'undo') {
     await update($, applied, () => null)
@@ -135,6 +136,20 @@ export const register: Register = on => {
         </Box>
       )
     }
+    if (shown.kind === 'trial') {
+      const trial: TrialCard = shown
+      return (
+        <Box flexDirection="column">
+          <Text bold>{trial.head}</Text>
+          <Text>{trial.title}</Text>
+          <Text dimColor>The line tried: {trial.text}</Text>
+          <Box flexDirection="row" gap={1}>
+            <Button key="keep" label="Keep" variant="primary" onPress={() => act($, 'keep', trial.key)} />
+            <Button key="drop" label="Drop" role="dismiss" onPress={() => act($, 'drop', trial.key)} />
+          </Box>
+        </Box>
+      )
+    }
     const offer: OfferCard = shown
     return (
       <Box flexDirection="column">
@@ -149,6 +164,9 @@ export const register: Register = on => {
             <Button key="draft" label="Draft it" variant="primary"
               onPress={() => $.command.run({ command: 'parkho:apply-fix', args: offer.ref })} />
           )}
+          {offer.ready && offer.trial ? (
+            <Button key="trial" label="Try for 2 weeks" onPress={() => act($, 'trial', offer.key)} />
+          ) : null}
           <Button key="see" label={offer.ready ? 'See the change' : 'See why'}
             onPress={() => $.ui.open({ id: CHANGE, title: 'Parkho: the change' })} />
           <Button key="not-now" label="Not now" role="dismiss" onPress={() => act($, 'not_now', offer.key)} />
