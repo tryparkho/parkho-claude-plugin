@@ -7,7 +7,7 @@ import type { ActResult, Applied, Card, ChangeEntry, OfferCard, Tile, TrialCard,
 //
 // What it shows comes from `python3 lib/card.py --json`, read-only from the store: the fix offer the session-start
 // line showed in this session, else the verdict it told; nothing at all when there is neither. Every button runs
-// the same script (`--act <action> --key <key>`): Apply and Undo the applier /parkho:apply runs, Not now and Never
+// the same script (`--act <action> --key <key>`): Apply and Undo the applier /parkho:apply runs, Not now and Ignore
 // a line in the store's pending file for the next digest. A CLAUDE.md fix can also be tried for 2 weeks (#19, Try
 // for 2 weeks: nothing written); once the trial's result is due, its card has Keep (Apply) and Drop. Claude Code 2.1.287+ only; without mods, the
 // session-start line and /parkho:apply do the same work. No network.
@@ -84,7 +84,7 @@ export const register: Register = on => {
     if (e.props.hasSurvey || (await read($, isHidden))) {
       return next(e)
     }
-    const { Box, Button, Text } = $.ui.resolve(e)
+    const { Box, Button, Code, Text } = $.ui.resolve(e)
     const done = await read($, applied)
     if (done) {
       return (
@@ -157,11 +157,18 @@ export const register: Register = on => {
         <Text>{offer.title}</Text>
         {tiles(offer.tiles)}
         <Text dimColor>{offer.tested}</Text>
+        {offer.ready && offer.change ? (
+          // The exact change Apply writes, shown before Apply (#12 rule 2): Apply is one keystroke after it
+          <Box flexDirection="column">
+            <Text dimColor>The change: {offer.change.fix_type ?? 'fix'} in {offer.change.target}</Text>
+            <Code source={offer.change.diff} format="diff" />
+          </Box>
+        ) : null}
         <Box flexDirection="row" gap={1}>
           {offer.ready ? (
             <Button key="apply" label="Apply" variant="primary" onPress={() => act($, 'apply', offer.key)} />
           ) : (
-            <Button key="draft" label="Draft it" variant="primary"
+            <Button key="draft" label="Write the fix" variant="primary"
               onPress={() => $.command.run({ command: 'parkho:apply-fix', args: offer.ref })} />
           )}
           {offer.ready && offer.trial ? (
@@ -202,7 +209,7 @@ export const register: Register = on => {
             ))}
           </Box>
         ) : (
-          <Text dimColor>No change drafted yet: /parkho:apply-fix {shown.ref} drafts it with you.</Text>
+          <Text dimColor>No change proposed yet: /parkho:apply-fix {shown.ref} writes it with you.</Text>
         )}
         <Box flexDirection="column">
           <Text bold>The evidence</Text>
@@ -219,7 +226,7 @@ export const register: Register = on => {
             <Button key="pane-apply" label="Apply" variant="primary" onPress={() => act($, 'apply', shown.key)} />
           ) : null}
           <Button key="pane-not-now" label="Not now" onPress={() => act($, 'not_now', shown.key)} />
-          <Button key="pane-never" label="Never" onPress={() => act($, 'never', shown.key)} />
+          <Button key="pane-never" label="Ignore" onPress={() => act($, 'never', shown.key)} />
         </Box>
       </Box>
     )

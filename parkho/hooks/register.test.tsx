@@ -118,6 +118,20 @@ test('the offer card draws its tiles and buttons on the terminal and the desktop
   }
 })
 
+test('the offer card shows the exact change Apply writes before Apply, on every surface', async ($, on) => {
+  const seen = engine(on, { card: OFFER, changes: [] })
+  await start($, seen)
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    const code = await ui.find({ type: 'Code' })
+    expect(code?.props?.source).toBe(DIFF)
+    expect(code?.props?.format).toBe('diff')
+    expect(await ui.find({ type: 'Text', text: /^The change: claude_md in \/r\/api\/CLAUDE\.md$/ })).toBeDefined()
+    expect(await ui.find({ key: 'apply' })).toBeDefined()
+    await ui.unmount()
+  }
+})
+
 test('Apply runs the applier with the offer key, toasts, and leaves an Undo for the session', async ($, on) => {
   const seen = engine(on, { card: OFFER, changes: [] }, { apply: { ok: true, text: 'Applied. Parkho measures it on your next runs like these.', path: '/r/api/CLAUDE.md' } })
   await start($, seen)
@@ -143,7 +157,7 @@ test('Not now runs the same script with the offer key', async ($, on) => {
   await ui.unmount()
 })
 
-test('See the change opens a pane with the diff, the evidence and how it was tested; Never is there', async ($, on) => {
+test('See the change opens a pane with the diff, the evidence and how it was tested; Ignore is there', async ($, on) => {
   const seen = engine(on, { card: OFFER, changes: [] })
   await start($, seen)
   const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
@@ -157,7 +171,7 @@ test('See the change opens a pane with the diff, the evidence and how it was tes
     expect(code?.props?.source).toBe(DIFF)
     expect(await pane.find({ type: 'Text', text: /s1@3/ })).toBeDefined()
     expect(await pane.find({ type: 'Text', text: /^Not tested yet/ })).toBeDefined()
-    expect(await pane.find({ key: 'pane-never' })).toBeDefined()
+    expect((await pane.find({ key: 'pane-never' }))?.props?.label).toBe('Ignore')
     await pane.unmount()
   }
   const pane = await $.ui.mount({ ...PANE('parkho-change'), surface: 'terminal' })
@@ -171,6 +185,7 @@ test('an offer with no draft runs /parkho:apply-fix with its ref', async ($, on)
   await start($, seen)
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect(await ui.find({ key: 'apply' })).toBeUndefined()
+  expect((await ui.find({ key: 'draft' }))?.props?.label).toBe('Write the fix')
   await ui.press({ key: 'draft' })
   expect(seen.commands).toEqual(['parkho:apply-fix 3f2a'])
   await ui.unmount()
