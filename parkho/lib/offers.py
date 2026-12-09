@@ -53,6 +53,7 @@ CONSENT = "consent"                         # pending/consent.jsonl; the answer 
 CONSENT_KEY = "background_consent"          # allow | not_now
 ASKED_KEY = "background_consent_asked"      # JSON list of surfaces it was asked on
 ASKED_IN_KEY = "background_consent_asked_in"  # JSON {ts, surface, session_id, weekly}: the last time it was asked
+OLD_LINE = "session_start"                  # the surface of the old long session-start line, which asked it inline
 PROPOSED_WEEKLY = 10                        # what Allow sets: a draft and one background test a week
 CONSENT_CHOICES = (("allow", "Allow"), ("not_now", "Not now"))
 TESTABLE = ("claude_md", "use_what_you_have", "skill", "skill_edit")  # drafts a paired test can place in a worktree
@@ -110,13 +111,16 @@ def consent_answer(conn, data: Path) -> str | None:
 
 
 def asked(conn, data: Path) -> bool:
-    """Whether the question was ever asked, on any surface (it is asked once overall)."""
+    """Whether the question was ever asked, on any surface (it is asked once overall). Asked inside the old long
+    session-start line (surface session_start, before the band's own card) does not count: it is asked once more,
+    on the band or in /parkho:apply."""
     try:
-        if json.loads(_setting(conn, ASKED_KEY) or "[]"):
+        if set(json.loads(_setting(conn, ASKED_KEY) or "[]")) - {OLD_LINE}:
             return True
-    except ValueError:
+    except (ValueError, TypeError):
         pass
-    return any(r.get("answer") == "asked" for r in hook_io.pending_records(data, CONSENT))
+    return any(r.get("answer") == "asked" and r.get("surface") != OLD_LINE
+               for r in hook_io.pending_records(data, CONSENT))
 
 
 def testable_draft(draft) -> bool:

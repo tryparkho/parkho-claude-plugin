@@ -1,23 +1,29 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { ActResult, Applied, Card, ChangeEntry, OfferCard, Tile, TrialCard, View } from '../types'
+import type { ActResult, Applied, Card, ChangeEntry, ConsentCard, Figure, OfferCard, Tile, TrialCard, View } from '../types'
 
-// Parkho's band above the prompt (#18): one card at a time, with buttons.
+// Parkho's band above the prompt (#18): Parkho's main surface. One card at a time, as boxes with buttons, and the
+// one-time consent question as its own small card under it.
 //
-// What it shows comes from `python3 lib/card.py --json`, read-only from the store: the fix offer the session-start
-// line showed in this session, else the verdict it told; nothing at all when there is neither. Every button runs
-// the same script (`--act <action> --key <key>`): Apply and Undo the applier /parkho:apply runs, Not now and Ignore
-// a line in the store's pending file for the next digest. A CLAUDE.md fix can also be tried for 2 weeks (#19, Try
-// for 2 weeks: nothing written); once the trial's result is due, its card has Keep (Apply) and Drop. Claude Code 2.1.287+ only; without mods, the
-// session-start line and /parkho:apply do the same work. No network.
+// What it shows comes from `python3 lib/card.py --json --band`, read-only from the store: the fix offer session
+// start chose in this session, else the verdict; nothing at all when there is neither. `--band` also touches a file
+// beside the store, so the next session start knows the band draws and prints no line of its own. The offer card:
+// a header row, a title in plain words, three tiles (Happens, Costs you, You'd gain: a big number and its unit), a
+// badge (Not tested yet / Tested on 3 of your requests), and Apply (or Write the fix) · See the change · Not now.
+// The details (the exact diff, the evidence, how it was tested, Try for 2 weeks, Ignore) are in the See the change
+// pane. Every button runs the same script (`--act <action> --key <key>`): Apply and Undo the applier /parkho:apply
+// runs, Not now and Ignore a line in the store's pending file for the next digest. Once a 2-week trial's result is
+// due (#19), its card has Keep (Apply) and Drop. Claude Code 2.1.287+ only; without mods, one short session-start
+// line and /parkho:apply do the same work. No network. VS Code ignores a Button's role and variant: the labels say
+// it all.
 
 type $ = EngineInterface
 
 const CHANGE = 'parkho-change'
 const CHANGES = 'parkho-changes'
 // Change a shape tag when the value's fields change: it declines what an earlier version stored.
-const view = atom({ plugin: 'parkho', key: 'view' } as const, null, { shape: 'view-1' })
+const view = atom({ plugin: 'parkho', key: 'view' } as const, null, { shape: 'view-2' })
 const loads = atom({ plugin: 'parkho', key: 'loads' } as const, 0)
 const isHidden = atom({ plugin: 'parkho', key: 'isHidden' } as const, false)
 const applied = atom({ plugin: 'parkho', key: 'applied' } as const, null, { shape: 'applied-1' })
@@ -30,7 +36,7 @@ async function card($: $, args: string[]): Promise<unknown> {
 
 async function load($: $): Promise<void> {
   try {
-    const got = (await card($, ['--json'])) as View
+    const got = (await card($, ['--json', '--band'])) as View
     await update($, view, () => got)
   } catch {
     // no store, no python3, a store being rebuilt: nothing drawn
@@ -84,7 +90,7 @@ export const register: Register = on => {
     if (e.props.hasSurvey || (await read($, isHidden))) {
       return next(e)
     }
-    const { Box, Button, Code, Text } = $.ui.resolve(e)
+    const { Box, Button, Text } = $.ui.resolve(e)
     const done = await read($, applied)
     if (done) {
       return (
@@ -94,40 +100,43 @@ export const register: Register = on => {
         </Box>
       )
     }
-    const shown: Card | null = (await read($, view))?.card ?? null
-    if (!shown) {
+    const got = await read($, view)
+    const shown: Card | null = got?.card ?? null
+    const consent: ConsentCard | null = got?.consent ?? null
+    if (!shown && !consent) {
       return next(e)
     }
-    const tiles = (list: Tile[]) => (
-      <Box flexDirection="row" gap={2} flexWrap="wrap">
-        {list.map(t => (
-          <Box key={`tile-${t.label}`} flexDirection="column">
-            <Text dimColor>{t.label}</Text>
-            <Text>{t.value}</Text>
-          </Box>
-        ))}
+    // A tile: its label, a big number with a short unit, and a smaller line under it
+    const tile = (f: Figure) => (
+      <Box key={`tile-${f.label}`} flexDirection="column" borderStyle="round" paddingX={1} flexGrow={1}>
+        <Text dimColor>{f.label}</Text>
+        <Box flexDirection="row" gap={1}>
+          <Text bold size="title">{f.value}</Text>
+          <Text>{f.unit}</Text>
+        </Box>
+        {f.more ? <Text dimColor size="footnote">{f.more}</Text> : null}
       </Box>
     )
-    if (shown.kind === 'consent') {
-      return (
-        <Box flexDirection="column">
+    const textTile = (t: Tile) => (
+      <Box key={`tile-${t.label}`} flexDirection="column" borderStyle="round" paddingX={1} flexGrow={1}>
+        <Text dimColor>{t.label}</Text>
+        <Text bold>{t.value}</Text>
+      </Box>
+    )
+    const consentCard = consent ? (
+      <Box key="consent" flexDirection="row" gap={1} borderStyle="round" paddingX={1} flexWrap="wrap">
+        <Text>{consent.title}</Text>
+        <Button key="allow" label="Allow" variant="primary" onPress={() => act($, 'allow', consent.key)} />
+        <Button key="consent-not-now" label="Not now" role="dismiss" onPress={() => act($, 'not_now', consent.key)} />
+      </Box>
+    ) : null
+    let main = null
+    if (shown?.kind === 'verdict') {
+      main = (
+        <Box key="card" flexDirection="column" borderStyle="round" paddingX={1}>
           <Text bold>{shown.head}</Text>
           <Text>{shown.title}</Text>
-          {shown.text ? <Text dimColor>{shown.text}</Text> : null}
-          <Box flexDirection="row" gap={1}>
-            <Button key="allow" label="Allow" variant="primary" onPress={() => act($, 'allow', shown.key)} />
-            <Button key="not-now" label="Not now" role="dismiss" onPress={() => act($, 'not_now', shown.key)} />
-          </Box>
-        </Box>
-      )
-    }
-    if (shown.kind === 'verdict') {
-      return (
-        <Box flexDirection="column">
-          <Text bold>{shown.head}</Text>
-          <Text>{shown.title}</Text>
-          {tiles(shown.tiles)}
-          <Text dimColor>{[shown.per_run, shown.runs].filter(Boolean).join(' · ')}</Text>
+          <Box flexDirection="row" gap={1}>{shown.tiles.map(textTile)}</Box>
           <Box flexDirection="row" gap={1}>
             <Button key="changes" label="See your changes" variant="primary"
               onPress={() => $.ui.open({ id: CHANGES, title: 'Parkho: your changes' })} />
@@ -135,11 +144,10 @@ export const register: Register = on => {
           </Box>
         </Box>
       )
-    }
-    if (shown.kind === 'trial') {
+    } else if (shown?.kind === 'trial') {
       const trial: TrialCard = shown
-      return (
-        <Box flexDirection="column">
+      main = (
+        <Box key="card" flexDirection="column" borderStyle="round" paddingX={1}>
           <Text bold>{trial.head}</Text>
           <Text>{trial.title}</Text>
           <Text dimColor>The line tried: {trial.text}</Text>
@@ -149,35 +157,34 @@ export const register: Register = on => {
           </Box>
         </Box>
       )
+    } else if (shown?.kind === 'offer') {
+      const offer: OfferCard = shown
+      main = (
+        <Box key="card" flexDirection="column" borderStyle="round" paddingX={1}>
+          <Box flexDirection="row" justifyContent="space-between" gap={2}>
+            <Text bold>{offer.head}</Text>
+            <Text color={offer.badge === 'Not tested yet' ? 'warning' : 'success'}>{offer.badge}</Text>
+          </Box>
+          <Text>{offer.plain}</Text>
+          <Box flexDirection="row" gap={1}>{offer.boxes.map(tile)}</Box>
+          <Box flexDirection="row" gap={1}>
+            {offer.ready ? (
+              <Button key="apply" label="Apply" variant="primary" onPress={() => act($, 'apply', offer.key)} />
+            ) : (
+              <Button key="draft" label="Write the fix" variant="primary"
+                onPress={() => $.command.run({ command: 'parkho:apply-fix', args: offer.ref })} />
+            )}
+            <Button key="see" label="See the change"
+              onPress={() => $.ui.open({ id: CHANGE, title: 'Parkho: the change' })} />
+            <Button key="not-now" label="Not now" role="dismiss" onPress={() => act($, 'not_now', offer.key)} />
+          </Box>
+        </Box>
+      )
     }
-    const offer: OfferCard = shown
     return (
       <Box flexDirection="column">
-        <Text bold>{offer.head}</Text>
-        <Text>{offer.title}</Text>
-        {tiles(offer.tiles)}
-        <Text dimColor>{offer.tested}</Text>
-        {offer.ready && offer.change ? (
-          // The exact change Apply writes, shown before Apply (#12 rule 2): Apply is one keystroke after it
-          <Box flexDirection="column">
-            <Text dimColor>The change: {offer.change.fix_type ?? 'fix'} in {offer.change.target}</Text>
-            <Code source={offer.change.diff} format="diff" />
-          </Box>
-        ) : null}
-        <Box flexDirection="row" gap={1}>
-          {offer.ready ? (
-            <Button key="apply" label="Apply" variant="primary" onPress={() => act($, 'apply', offer.key)} />
-          ) : (
-            <Button key="draft" label="Write the fix" variant="primary"
-              onPress={() => $.command.run({ command: 'parkho:apply-fix', args: offer.ref })} />
-          )}
-          {offer.ready && offer.trial ? (
-            <Button key="trial" label="Try for 2 weeks" onPress={() => act($, 'trial', offer.key)} />
-          ) : null}
-          <Button key="see" label={offer.ready ? 'See the change' : 'See why'}
-            onPress={() => $.ui.open({ id: CHANGE, title: 'Parkho: the change' })} />
-          <Button key="not-now" label="Not now" role="dismiss" onPress={() => act($, 'not_now', offer.key)} />
-        </Box>
+        {main}
+        {consentCard}
       </Box>
     )
   })
@@ -194,7 +201,8 @@ export const register: Register = on => {
       <Box flexDirection="column" gap={1}>
         <Box flexDirection="column">
           <Text bold>{shown.head}</Text>
-          <Text>{shown.title}</Text>
+          <Text>{shown.plain}</Text>
+          <Text dimColor>{shown.title}</Text>
           {shown.tiles.map(t => (
             <Text key={`pane-tile-${t.label}`}>{t.label}: {t.value}</Text>
           ))}
@@ -224,6 +232,12 @@ export const register: Register = on => {
         <Box flexDirection="row" gap={1}>
           {shown.ready ? (
             <Button key="pane-apply" label="Apply" variant="primary" onPress={() => act($, 'apply', shown.key)} />
+          ) : (
+            <Button key="pane-draft" label="Write the fix" variant="primary"
+              onPress={() => $.command.run({ command: 'parkho:apply-fix', args: shown.ref })} />
+          )}
+          {shown.ready && shown.trial ? (
+            <Button key="pane-trial" label="Try for 2 weeks" onPress={() => act($, 'trial', shown.key)} />
           ) : null}
           <Button key="pane-not-now" label="Not now" onPress={() => act($, 'not_now', shown.key)} />
           <Button key="pane-never" label="Ignore" onPress={() => act($, 'never', shown.key)} />

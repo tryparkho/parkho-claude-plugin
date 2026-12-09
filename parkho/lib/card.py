@@ -8,8 +8,8 @@ The band is a mod (hooks/register.tsx, Claude Code 2.1.287+) that runs this scri
       to it): {"card": <card or null>, "consent": <consent card or null>, "changes": [<entry>, ...]}. With --band
       (the mod passes it), it also touches <store>/.band, a file beside the store (offers.mark_band): the
       session-start hook then knows the band can draw and prints no line of its own (offers.band_seen).
-      The card is the fix offer the session-start line showed in this session (hooks/offer.py), while it has no
-      answer; else the verdict the session-start line told in this session (lib/verdicts.py); else null, and the
+      The card is the fix offer session start (hooks/offer.py) chose in this session, while it has no
+      answer; else the verdict session start chose in this session (lib/verdicts.py); else null, and the
       band draws nothing. The band never picks an offer of its own, so the limits on offers (one a day, never the
       same one twice in 7 days) stay where they are. The session is $CLAUDE_CODE_SESSION_ID, which the mod passes
       from $.process.hookEnv(); without it, the last day's.
@@ -21,7 +21,7 @@ The band is a mod (hooks/register.tsx, Claude Code 2.1.287+) that runs this scri
       Try for 2 weeks (trial), Keep and Drop (#19) also run applier.act: a trial writes no file (trials.py); Keep
       applies the stored diff as Apply does; Drop ends the trial and writes nothing.
 
-A fix on trial has no card while it runs; once its result is due (trials.due) and the session-start line showed it,
+A fix on trial has no card while it runs; once its result is due (trials.due) and session start chose it,
 the card is {"kind": "trial", "key", "ref", "head", "title" (the result), "text" (the line tried), "verdict"} with
 Keep / Drop. An offer card says "trial": true when the fix can be tried for 2 weeks (trials.why_not); its band
 fields are "plain" (the title in plain words), "boxes" (Happens, Costs you, You'd gain: a big number, its unit and a

@@ -230,6 +230,15 @@ class BandTest(CardTestCase):
         self.assertTrue(self.act("allow", "consent", sid="s1")["ok"])
         self.assertIsNone(self.view(sid="s1")["consent"])
 
+    def test_asked_only_inside_the_old_long_line_it_is_asked_once_more_on_the_band(self):
+        import offers
+        offers.record_consent(self.data, "asked", "session_start", "old")  # the old line, before this change
+        self.digest()
+        self.assertFalse(offers.asked(self.conn(), self.data))
+        self.card("--json", "--band")
+        self.start(sid="s1")
+        self.assertEqual(self.view(sid="s1")["consent"]["title"], QUESTION)
+
     def test_without_the_band_the_line_never_asks_and_parkho_apply_does(self):
         import offers
         line = self.start(sid="s1")["systemMessage"]

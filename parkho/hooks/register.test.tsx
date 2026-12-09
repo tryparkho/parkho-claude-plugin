@@ -23,6 +23,13 @@ const OFFER = {
     { label: 'Costs you', value: '2 step-ins a run · $0.40 at API prices · 4 min of Claude\'s time' },
     { label: "You'd gain", value: '~18 fewer step-ins a month (likely 12 to 25)' },
   ],
+  plain: 'You run the same commands by hand',
+  boxes: [
+    { label: 'Happens', value: '9', unit: 'runs a month', more: '' },
+    { label: 'Costs you', value: '2', unit: 'step-ins a run', more: '$0.40 at API prices · 4 min of Claude\'s time' },
+    { label: "You'd gain", value: '~18', unit: 'fewer step-ins a month', more: '~$3.60 at API prices' },
+  ],
+  badge: 'Not tested yet', repo: 'api',
   gain: '~18 fewer step-ins a month', tested: 'Not tested yet: the gain is a forecast from your history alone.',
   command: 'parkho:apply',
   change: { fix_type: 'claude_md', target: '/r/api/CLAUDE.md', reason: 'the same steps each release', diff: DIFF, conflicts: [] },
@@ -48,7 +55,7 @@ const CHANGES = [
     action: null },
 ]
 
-type Reply = { card: unknown; changes: unknown[] }
+type Reply = { card: unknown; consent?: unknown; changes: unknown[] }
 
 /** The engine beneath the band: card.py's answers, and a record of every call the band makes. */
 function engine(on: any, view: Reply, acts: Record<string, unknown> = {}) {
@@ -96,40 +103,41 @@ test('nothing is drawn when there is no offer or verdict', async ($, on) => {
     expect((await ui.find({ type: 'Text' }))?.text).toBe('engine')
     await ui.unmount()
   }
-  expect(seen.argv[0]!.slice(-1)).toEqual(['--json'])
+  expect(seen.argv[0]!.slice(-2)).toEqual(['--json', '--band'])  // --band: session start then prints no line
   expect(seen.argv[0]![1]!.endsWith('/lib/card.py')).toBe(true)
 })
 
-test('the offer card draws its tiles and buttons on the terminal and the desktop', async ($, on) => {
+test('the offer card draws as boxes: header, a plain title, three tiles, a badge and three buttons', async ($, on) => {
   const seen = engine(on, { card: OFFER, changes: [] })
   await start($, seen)
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...BAND, surface })
     expect((await ui.find({ type: 'Text', text: /fix ready/ }))?.text).toBe('Parkho · fix ready · api')
-    expect(await ui.find({ type: 'Text', text: /release steps/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'You run the same commands by hand' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /release steps/ })).toBeUndefined()  // the detector's words: in the pane
     for (const label of ['Happens', 'Costs you', "You'd gain"]) {
       expect(await ui.find({ type: 'Text', text: label })).toBeDefined()
     }
-    expect(await ui.find({ type: 'Text', text: /^Not tested yet/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '~18' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'fewer step-ins a month' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^\$0\.40 at API prices/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'Not tested yet' })).toBeDefined()
     expect((await ui.find({ key: 'apply' }))?.props?.variant).toBe('primary')
-    expect(await ui.find({ key: 'see' })).toBeDefined()
+    expect((await ui.find({ key: 'see' }))?.props?.label).toBe('See the change')
     expect((await ui.find({ key: 'not-now' }))?.props?.role).toBe('dismiss')
+    expect(await ui.find({ key: 'trial' })).toBeUndefined()   // in the pane
+    expect(await ui.find({ type: 'Code' })).toBeUndefined()   // the diff: in the pane
+    expect(await ui.find({ key: 'allow' })).toBeUndefined()   // no consent question inside the offer
     await ui.unmount()
   }
 })
 
-test('the offer card shows the exact change Apply writes before Apply, on every surface', async ($, on) => {
-  const seen = engine(on, { card: OFFER, changes: [] })
+test('a tested offer says so on its badge', async ($, on) => {
+  const seen = engine(on, { card: { ...OFFER, badge: 'Tested on 3 of your requests' }, changes: [] })
   await start($, seen)
-  for (const surface of SURFACES) {
-    const ui = await $.ui.mount({ ...BAND, surface })
-    const code = await ui.find({ type: 'Code' })
-    expect(code?.props?.source).toBe(DIFF)
-    expect(code?.props?.format).toBe('diff')
-    expect(await ui.find({ type: 'Text', text: /^The change: claude_md in \/r\/api\/CLAUDE\.md$/ })).toBeDefined()
-    expect(await ui.find({ key: 'apply' })).toBeDefined()
-    await ui.unmount()
-  }
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: 'Tested on 3 of your requests' })).toBeDefined()
+  await ui.unmount()
 })
 
 test('Apply runs the applier with the offer key, toasts, and leaves an Undo for the session', async ($, on) => {
@@ -170,6 +178,7 @@ test('See the change opens a pane with the diff, the evidence and how it was tes
     expect(code?.props?.format).toBe('diff')
     expect(code?.props?.source).toBe(DIFF)
     expect(await pane.find({ type: 'Text', text: /s1@3/ })).toBeDefined()
+    expect(await pane.find({ type: 'Text', text: /release steps/ })).toBeDefined()
     expect(await pane.find({ type: 'Text', text: /^Not tested yet/ })).toBeDefined()
     expect((await pane.find({ key: 'pane-never' }))?.props?.label).toBe('Ignore')
     await pane.unmount()
@@ -221,27 +230,47 @@ test('the benefit card has its tiles and opens Your changes, with progress and R
   await pane.unmount()
 })
 
-test('a consent question from the store is drawn with Allow and Not now', async ($, on) => {
-  const seen = engine(on, { card: { kind: 'consent', key: 'background_tests', head: 'Parkho', title: 'Allow background tests?' }, changes: [] })
+const CONSENT = { kind: 'consent', key: 'consent', head: 'Parkho · test fixes in the background?',
+  title: 'Allow Parkho to test fixes in the background, up to 10 sessions a week? It uses your plan.', weekly: 10 }
+
+test('the consent question is its own small card under the offer, with Allow and Not now', async ($, on) => {
+  const seen = engine(on, { card: OFFER, consent: CONSENT, changes: [] })
   await start($, seen)
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect(await ui.find({ key: 'apply' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: CONSENT.title })).toBeDefined()
+    expect((await ui.find({ key: 'allow' }))?.props?.variant).toBe('primary')
+    expect((await ui.find({ key: 'consent-not-now' }))?.props?.label).toBe('Not now')
+    await ui.unmount()
+  }
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await ui.find({ key: 'allow' }))?.props?.variant).toBe('primary')
   await ui.press({ key: 'allow' })
-  expect(seen.argv.find(a => a.includes('--act'))!.slice(-4)).toEqual(['--act', 'allow', '--key', 'background_tests'])
+  expect(seen.argv.find(a => a.includes('--act'))!.slice(-4)).toEqual(['--act', 'allow', '--key', 'consent'])
   await ui.unmount()
 })
 
-test('a fix that can be tried has Try for 2 weeks, which runs the trial action with the offer key', async ($, on) => {
+test('the consent card draws alone when there is no offer', async ($, on) => {
+  const seen = engine(on, { card: null, consent: CONSENT, changes: [] })
+  await start($, seen)
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ key: 'allow' })).toBeDefined()
+  await ui.press({ key: 'consent-not-now' })
+  expect(seen.argv.find(a => a.includes('--act'))!.slice(-4)).toEqual(['--act', 'not_now', '--key', 'consent'])
+  await ui.unmount()
+})
+
+test('a fix that can be tried has Try for 2 weeks in the change pane, which runs the trial action', async ($, on) => {
   const seen = engine(on, { card: { ...OFFER, trial: true }, changes: [] },
     { trial: { ok: true, text: 'Trying it for 2 weeks: added at session start in this repository, left out of 1 session in 5 at random. No file written.' } })
   await start($, seen)
   for (const surface of SURFACES) {
-    const ui = await $.ui.mount({ ...BAND, surface })
-    expect((await ui.find({ key: 'trial' }))?.props?.label).toBe('Try for 2 weeks')
+    const ui = await $.ui.mount({ ...PANE('parkho-change'), surface })
+    expect((await ui.find({ key: 'pane-trial' }))?.props?.label).toBe('Try for 2 weeks')
     await ui.unmount()
   }
-  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await ui.press({ key: 'trial' })
+  const ui = await $.ui.mount({ ...PANE('parkho-change'), surface: 'terminal' })
+  await ui.press({ key: 'pane-trial' })
   expect(seen.argv.find(a => a.includes('--act'))!.slice(-4)).toEqual(['--act', 'trial', '--key', OFFER.key])
   expect(seen.toasts[0]).toMatch(/^Trying it for 2 weeks/)
   await ui.unmount()
@@ -250,8 +279,8 @@ test('a fix that can be tried has Try for 2 weeks, which runs the trial action w
 test('a fix that cannot be tried has no Try for 2 weeks', async ($, on) => {
   const seen = engine(on, { card: OFFER, changes: [] })
   await start($, seen)
-  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await ui.find({ key: 'trial' })).toBeUndefined()
+  const ui = await $.ui.mount({ ...PANE('parkho-change'), surface: 'terminal' })
+  expect(await ui.find({ key: 'pane-trial' })).toBeUndefined()
   await ui.unmount()
 })
 
