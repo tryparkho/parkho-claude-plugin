@@ -140,11 +140,31 @@ test('a tested offer says so on its badge', async ($, on) => {
   await ui.unmount()
 })
 
-test('Apply runs the applier with the offer key, toasts, and leaves an Undo for the session', async ($, on) => {
+test("the card's Apply never writes: it opens See the change, the diff on top, whose Apply writes", async ($, on) => {
+  const seen = engine(on, { card: OFFER, changes: [] })
+  await start($, seen)
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await band.press({ key: 'apply' })
+  expect(seen.argv.some(a => a.includes('--act'))).toBe(false)
+  expect(seen.opened).toEqual(['parkho-change'])
+  await band.unmount()
+  for (const surface of SURFACES) {
+    const pane = await $.ui.mount({ ...PANE('parkho-change'), surface })
+    expect((await pane.find({ type: 'Code' }))?.props?.source).toBe(DIFF)
+    const texts = (await pane.findAll({ type: 'Text' })).map((x: any) => String(x.text))
+    const first = texts.findIndex(x => /^The change:/.test(x))
+    expect(first).toBeGreaterThan(-1)
+    expect(first).toBeLessThan(texts.findIndex(x => /release steps/.test(x)))  // the change on top
+    expect((await pane.find({ key: 'pane-apply' }))?.props?.label).toBe('Apply')
+    await pane.unmount()
+  }
+})
+
+test("the pane's Apply runs the applier with the offer key, toasts, and leaves an Undo for the session", async ($, on) => {
   const seen = engine(on, { card: OFFER, changes: [] }, { apply: { ok: true, text: 'Applied. Parkho measures it on your next runs like these.', path: '/r/api/CLAUDE.md' } })
   await start($, seen)
-  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await ui.press({ key: 'apply' })
+  const ui = await $.ui.mount({ ...PANE('parkho-change'), surface: 'terminal' })
+  await ui.press({ key: 'pane-apply' })
   const act = seen.argv.find(a => a.includes('--act'))!
   expect(act.slice(-4)).toEqual(['--act', 'apply', '--key', OFFER.key])
   expect(seen.toasts).toEqual(['Applied. Parkho measures it on your next runs like these.'])
@@ -319,8 +339,8 @@ test('a trial result card draws Keep and Drop; Keep applies and leaves an Undo, 
 test('a band answer that fails says so and draws nothing new', async ($, on) => {
   const seen = engine(on, { card: OFFER, changes: [] }, { apply: { ok: false, text: 'Not applied: the lines around the change are no longer there.' } })
   await start($, seen)
-  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await ui.press({ key: 'apply' })
+  const ui = await $.ui.mount({ ...PANE('parkho-change'), surface: 'terminal' })
+  await ui.press({ key: 'pane-apply' })
   expect(seen.toasts).toEqual(['Not applied: the lines around the change are no longer there.'])
   await ui.unmount()
   const again = await $.ui.mount({ ...BAND, surface: 'terminal' })

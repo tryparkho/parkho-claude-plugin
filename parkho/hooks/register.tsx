@@ -12,7 +12,7 @@ import type { ActResult, Applied, Card, ChangeEntry, ConsentCard, Figure, OfferC
 // a header row, a title in plain words, three tiles (Happens, Costs you, You'd gain: a big number and its unit), a
 // badge (Not tested yet / Tested on 3 of your requests), and Apply (or Write the fix) · See the change · Not now.
 // The details (the exact diff, the evidence, how it was tested, Try for 2 weeks, Ignore) are in the See the change
-// pane. Every button runs the same script (`--act <action> --key <key>`): Apply and Undo the applier /parkho:apply
+// pane; the card's Apply opens that pane (the diff on top) and only the pane's Apply writes (#12 rule 2). Every button runs the same script (`--act <action> --key <key>`): Apply and Undo the applier /parkho:apply
 // runs, Not now and Ignore a line in the store's pending file for the next digest. Once a 2-week trial's result is
 // due (#19), its card has Keep (Apply) and Drop. Claude Code 2.1.287+ only; without mods, one short session-start
 // line and /parkho:apply do the same work. No network. VS Code ignores a Button's role and variant: the labels say
@@ -169,7 +169,10 @@ export const register: Register = on => {
           <Box flexDirection="row" gap={1}>{offer.boxes.map(tile)}</Box>
           <Box flexDirection="row" gap={1}>
             {offer.ready ? (
-              <Button key="apply" label="Apply" variant="primary" onPress={() => act($, 'apply', offer.key)} />
+              // #12 rule 2: Apply writes one keystroke after the exact change is shown, so the band's Apply opens
+              // See the change (the diff on top), whose own Apply writes
+              <Button key="apply" label="Apply" variant="primary"
+                onPress={() => $.ui.open({ id: CHANGE, title: 'Parkho: the change' })} />
             ) : (
               <Button key="draft" label="Write the fix" variant="primary"
                 onPress={() => $.command.run({ command: 'parkho:apply-fix', args: offer.ref })} />
@@ -199,14 +202,6 @@ export const register: Register = on => {
     const change = shown.change
     return (
       <Box flexDirection="column" gap={1}>
-        <Box flexDirection="column">
-          <Text bold>{shown.head}</Text>
-          <Text>{shown.plain}</Text>
-          <Text dimColor>{shown.title}</Text>
-          {shown.tiles.map(t => (
-            <Text key={`pane-tile-${t.label}`}>{t.label}: {t.value}</Text>
-          ))}
-        </Box>
         {change ? (
           <Box flexDirection="column">
             <Text bold>The change: {change.fix_type ?? 'fix'} in {change.target}</Text>
@@ -219,16 +214,6 @@ export const register: Register = on => {
         ) : (
           <Text dimColor>No change proposed yet: /parkho:apply-fix {shown.ref} writes it with you.</Text>
         )}
-        <Box flexDirection="column">
-          <Text bold>The evidence</Text>
-          {shown.cases.map(c => (
-            <Text key={`case-${c.ref}`}>{[c.when, c.ref].filter(Boolean).join(' ')}: {c.text}</Text>
-          ))}
-        </Box>
-        <Box flexDirection="column">
-          <Text bold>How it was tested</Text>
-          <Text>{shown.how_tested ?? shown.tested}</Text>
-        </Box>
         <Box flexDirection="row" gap={1}>
           {shown.ready ? (
             <Button key="pane-apply" label="Apply" variant="primary" onPress={() => act($, 'apply', shown.key)} />
@@ -241,6 +226,24 @@ export const register: Register = on => {
           ) : null}
           <Button key="pane-not-now" label="Not now" onPress={() => act($, 'not_now', shown.key)} />
           <Button key="pane-never" label="Ignore" onPress={() => act($, 'never', shown.key)} />
+        </Box>
+        <Box flexDirection="column">
+          <Text bold>{shown.head}</Text>
+          <Text>{shown.plain}</Text>
+          <Text dimColor>{shown.title}</Text>
+          {shown.tiles.map(t => (
+            <Text key={`pane-tile-${t.label}`}>{t.label}: {t.value}</Text>
+          ))}
+        </Box>
+        <Box flexDirection="column">
+          <Text bold>The evidence</Text>
+          {shown.cases.map(c => (
+            <Text key={`case-${c.ref}`}>{[c.when, c.ref].filter(Boolean).join(' ')}: {c.text}</Text>
+          ))}
+        </Box>
+        <Box flexDirection="column">
+          <Text bold>How it was tested</Text>
+          <Text>{shown.how_tested ?? shown.tested}</Text>
         </Box>
       </Box>
     )
