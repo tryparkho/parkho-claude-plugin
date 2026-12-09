@@ -47,10 +47,10 @@ class OfferTest(LabTestCase):
         self.draft()
         out = self.start()
         line = out["systemMessage"]
-        self.assertTrue(line.startswith("Parkho · fix ready · api: "), line)
-        self.assertIn("/parkho:apply ", line)
-        self.assertIn("not tested yet", line)
-        self.assertNotIn("\n", line)
+        import offers
+        # without the band: one short line, the one command that shows the rest
+        self.assertEqual(line, f"Parkho · fix ready for api · /parkho:apply {offers.ref_of(self.conn(), self.key)}")
+        self.assertLessEqual(len(line), 80)
         ctx = out["hookSpecificOutput"]
         self.assertEqual(ctx["hookEventName"], "SessionStart")
         card = ctx["additionalContext"]
@@ -66,18 +66,41 @@ class OfferTest(LabTestCase):
 
     def test_an_opportunity_with_no_draft_is_offered_to_draft_with_apply_fix(self):
         out = self.start()
-        self.assertIn("Parkho · fix found · api", out["systemMessage"])
-        self.assertIn("/parkho:apply-fix ", out["systemMessage"])
+        self.assertTrue(out["systemMessage"].startswith("Parkho · fix found for api · /parkho:apply "), out)
+        self.assertIn("Write the fix with /parkho:apply-fix ", out["hookSpecificOutput"]["additionalContext"])
+
+    def test_a_long_repository_name_is_cut_to_keep_the_line_short(self):
+        import offers
+        line = offers.short_line("fix found", "a-very-long-repository-name-" * 4, "/parkho:apply 3f2a")
+        self.assertEqual(len(line), 80)
+        self.assertTrue(line.endswith("… · /parkho:apply 3f2a"), line)
+
+    def test_the_band_tiles_lead_with_step_ins_then_cost_then_claudes_time(self):
+        import offers
+        f = {"runs_month": 9, "step_ins_run": 2, "dollars_run": 0.4, "tokens_run": 1000, "seconds_run": 240,
+             "step_ins_mid": 18, "dollars_mid": 3.6, "tokens_mid": 9000, "seconds_mid": 2160}
+        happens, costs, gain = offers.boxes(f)
+        self.assertEqual((happens["value"], happens["unit"], happens["more"]), ("9", "runs a month", ""))
+        self.assertEqual((costs["value"], costs["unit"], costs["more"]),
+                         ("2", "step-ins a run", "$0.40 at API prices · 4 min of Claude's time"))
+        self.assertEqual((gain["value"], gain["unit"], gain["more"]),
+                         ("~18", "fewer step-ins a month", "~$3.60 at API prices · ~36 min of Claude's time"))
+        self.assertEqual(offers.badge(None), "Not tested yet")
+        self.assertEqual(offers.badge({"cases": 3, "text": ""}), "Tested on 3 of your requests")
+        self.assertEqual(offers.plain_title({"signal": "struggle",
+                                             "summary": "A workflow that qualifies: 3 runs on 2 days, struggle in 2"}),
+                         "Claude struggles with a workflow you repeat")
 
     def test_under_the_default_0_an_offer_with_no_draft_asks_about_background_work_once_overall(self):
         import offers
         question = "Allow Parkho to test fixes in the background, up to 10 sessions a week? It uses your plan."
         self.assertEqual(offers.background_limit(self.conn()), 0)  # the default: nothing is ever drafted
+        (self.data / offers.BAND_MARK).touch()  # the band asks it, as its own card; the line never does
         out = self.start(sid="s1")
-        self.assertIn("fix found", out["systemMessage"])
-        self.assertIn(question, out["systemMessage"])
-        self.assertIn("/parkho:settings background 10", out["systemMessage"])
+        self.assertNotIn("systemMessage", out)
         self.assertIn(question, out["hookSpecificOutput"]["additionalContext"])
+        [asked] = hook_io.pending_records(self.data, "consent")
+        self.assertEqual((asked["answer"], asked["surface"], asked["session_id"]), ("asked", "band", "s1"))
         self.assertIsNone(offers.consent_needed(self.conn(), self.data, self.key))  # asked: never again anywhere
         self.limit(5)  # later a draft exists: /parkho:apply does not ask again (one record across surfaces)
         self.draft()

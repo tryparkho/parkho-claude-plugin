@@ -116,10 +116,10 @@ class QueueTestCase(StoreTestCase):
         with redirect_stdout(io.StringIO()):
             return lab.work(self.data, wait=kw.pop("wait", False), **kw)
 
-    def offer(self, session: str = "s-new"):
+    def offer(self, session: str = "s-new", band: bool = False):
         (self.data / ".checked").touch()
         return load_hook("offer").check({"hook_event_name": "SessionStart", "source": "startup",
-                                         "session_id": session}, self.data)
+                                         "session_id": session}, self.data, band=band)
 
 
 class ConsentAndCounterTest(QueueTestCase):
@@ -361,9 +361,9 @@ class ConsentQuestionTest(QueueTestCase):
 
     def test_the_card_asks_once_and_allow_turns_background_tests_on(self):
         key = self.drafted_but_off()
-        line, card = self.offer("s1")
+        line, card = self.offer("s1", band=True)  # the band asks it, on its own small card
         question = self.QUESTION
-        self.assertIn(question, line)
+        self.assertNotIn(question, line)
         self.assertIn(question, card)
         conn = self.conn()
         self.assertIsNone(offers.consent_needed(conn, self.data, key))  # asked once
@@ -374,11 +374,10 @@ class ConsentQuestionTest(QueueTestCase):
         os.environ["CLAUDE_CODE_SESSION_ID"] = "s1"
         self.addCleanup(os.environ.pop, "CLAUDE_CODE_SESSION_ID", None)
         view = card.view(self.data, "s1")
-        self.assertEqual((view["card"]["kind"], view["card"]["key"], view["card"]["title"]), ("consent", "consent",
-                                                                                              question))
+        self.assertEqual((view["consent"]["kind"], view["consent"]["key"], view["consent"]["title"]),
+                         ("consent", "consent", question))
         self.assertTrue(card.act(self.data, "allow", "consent", "s1")["ok"])
-        after = card.view(self.data, "s1")["card"]
-        self.assertTrue(after is None or after["kind"] != "consent", after)  # answered: the band moves on
+        self.assertIsNone(card.view(self.data, "s1")["consent"])  # answered: the band moves on
         lab.after_digest(self.data)  # the next digest takes the answer in
         self.assertEqual(offers.background_limit(self.conn()), 10)
         self.assertNotIn("CONSENT:", self.mcp().tool_apply({"ref": key, "action": "show"}))

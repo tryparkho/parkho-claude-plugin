@@ -177,6 +177,57 @@ def offer_card(conn, d) -> tuple[str, str, bool]:
     return ref, text, ready
 
 
+def not_written(conn, ref: str) -> dict | None:
+    """The one opportunity a ref names that has no proposed fix yet (a "fix found" offer), or None."""
+    ref = ref.strip()
+    if not ref:
+        return None
+    rows = conn.execute("SELECT * FROM opportunity WHERE opportunity_key LIKE ? AND opportunity_key NOT IN "
+                        "(SELECT opportunity_key FROM fix_draft)", (f"%{ref}%",)).fetchall()
+    return dict(rows[0]) if len(rows) == 1 else None
+
+
+def consent_answer(conn, action: str, args: dict) -> str:
+    import offers
+    offers.take_config(conn)
+    weekly = int(args.get("weekly") or offers.PROPOSED_WEEKLY)
+    offers.answer_consent(conn, "allow" if action == "allow_tests" else "not_now", "apply", weekly)
+    return (f"allowed: Parkho tests fixes in the background, up to {weekly} sessions a week, when no Claude Code "
+            "session is active (/parkho:settings changes it)." if action == "allow_tests" else
+            "not now: Parkho won't ask again; /parkho:settings turns background tests on.")
+
+
+def apply_not_written(conn, opp: dict, action: str, args: dict) -> str:
+    """/parkho:apply on an offer with no proposed fix yet (the line without the band names /parkho:apply for every
+    offer): its card, the one-time consent question, Not now and Ignore; the fix itself is written with
+    /parkho:apply-fix."""
+    import applier
+    import offers
+    import units
+    key = opp["opportunity_key"]
+    ref = offers.ref_of(conn, key)
+    if action in ("allow_tests", "tests_not_now"):
+        return consent_answer(conn, action, args)
+    if action == "not_now":
+        offers.answer(conn, key, ref, "apply", "not_now")
+        return f"not now: {key} is not offered again for 7 days."
+    if action == "never":
+        applier.record_decision(conn, key, "never", opp.get("fix_type"), None, "declined with /parkho:apply", opp)
+        offers.answer(conn, key, ref, "apply", "never")
+        return f"recorded: {key} → never; it is not suggested again."
+    if action != "show":
+        raise ToolError(f"no fix is written for {ref} yet; /parkho:apply-fix {ref} writes it with you")
+    offers.answer(conn, key, ref, "apply", None)
+    f = conn.execute("SELECT * FROM fix_forecast WHERE opportunity_key = ?", (key,)).fetchone()
+    _, card = offers.card(opp, f, offers.test_of(conn, key), ref, False, units.cost_unit(conn))
+    ask = offers.consent_needed(conn, STATE["data"], key)
+    if ask:  # asked once overall, as on a written fix's card
+        offers.answer_consent(conn, "asked", "apply")
+    return "\n".join([card, "", f"NOT WRITTEN: no fix is written yet; /parkho:apply-fix {ref} writes it with you."]
+                     + (["", f"CONSENT: before the question, ask once: \"{offers.consent_question(ask)}\" with Allow / "
+                         "Not now, then call apply with action allow_tests or tests_not_now."] if ask else []))
+
+
 def tool_apply(args: dict) -> str:
     """/parkho:apply: a drafted fix's card and exact change, then apply it, snooze it, decline it, or undo it. No
     model writes anything here: apply writes exactly the stored diff (applier.py)."""
@@ -189,15 +240,13 @@ def tool_apply(args: dict) -> str:
     try:
         d = applier.latest(conn, str(args.get("ref", "")))
     except applier.Refused as e:
-        raise ToolError(str(e))
+        opp = not_written(conn, str(args.get("ref", "")))
+        if opp is None:
+            raise ToolError(str(e))
+        return apply_not_written(conn, opp, action, args)
     key = d["opportunity_key"]
     if action in ("allow_tests", "tests_not_now"):
-        offers.take_config(conn)
-        weekly = int(args.get("weekly") or offers.PROPOSED_WEEKLY)
-        offers.answer_consent(conn, "allow" if action == "allow_tests" else "not_now", "apply", weekly)
-        return (f"allowed: Parkho tests fixes in the background, up to {weekly} sessions a week, when no Claude Code "
-                "session is active (/parkho:settings changes it)." if action == "allow_tests" else
-                "not now: Parkho won't ask again; /parkho:settings turns background tests on.")
+        return consent_answer(conn, action, args)
     ref, card, ready = offer_card(conn, d)
     fix = json.loads(d["fix"] or "{}")
     import trials
@@ -839,7 +888,8 @@ TOOLS = {
                         "fix_type": {"type": "string"}, "target": {"type": "string"}, "note": {"type": "string"},
                         "entry": {"type": "string", "description": "public_skill rows: the public skill's catalog id"}},
                        ["ref", "decision"]), tool_decide),
-    "apply": ("/parkho:apply: a fix Parkho drafted in the background. show (the default): its card, forecast and the "
+    "apply": ("/parkho:apply: a fix Parkho drafted in the background, or an offer with none yet (show says NOT "
+              "WRITTEN:, and only show, not_now, never and the consent answers apply). show (the default): its card, forecast and the "
               "exact change; apply: writes exactly that change, keeps an undo copy and records the decision, only "
               "after the user chose Apply; not_now: not offered again for 7 days; never: declined; undo: puts the "
               "file back. A change that no longer fits the file is not written: then use /parkho:apply-fix. "

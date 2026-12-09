@@ -13,7 +13,8 @@ no run on this repository and branch in the past 7 days, or the branch's commits
 It reads the store only (hook_io) and runs git with short timeouts; each note given is appended to
 pending/help_delivery.jsonl (kind session_note), which the next digest moves into help_delivery. With the holdout
 setting on (the default), 1 in 10 sessions, chosen by a stable hash of the session, repository and branch, has the
-note held back (Eval 4, #8): recorded with held_back = 1 and not shown. Any error: nothing, exit 0.
+note held back (Eval 4, #8): recorded with held_back = 1 and not shown. Nothing is shown to you: the note is for
+Claude only (additionalContext). Any error: nothing, exit 0.
 """
 from __future__ import annotations
 
@@ -46,7 +47,6 @@ MAX_WHAT = 80              # a command class or branch name
 MAX_LINES = 5              # rule 5: at most 5 lines and 600 characters
 MAX_CHARS = 600
 MAX_DEAD_ENDS = 2
-NOTICE = "Parkho gave Claude a short note on where the work on this branch stands."
 
 
 # ---------------------------------------------------------------- git (short timeouts; None when it fails)
@@ -213,8 +213,7 @@ def main(p: dict) -> dict | None:
               "text_hash": hashlib.sha1(text.encode()).hexdigest()[:16]}
     if not hook_io.append_pending(data, "help_delivery", record) or held:
         return None  # not recorded: say nothing rather than help that is never counted; held back: say nothing
-    return {"systemMessage": NOTICE,
-            "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
+    return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
 
 
 if __name__ == "__main__":

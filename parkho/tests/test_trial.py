@@ -292,8 +292,8 @@ class CardTest(TrialTestCase):
         conn.execute("UPDATE offer SET ts = '2020-01-01T00:00:00+00:00'")
         conn.commit()
         line, card = self.offer("s-result")
-        self.assertIn("2-week trial", line)
-        self.assertIn("keep", line)
+        self.assertEqual(line, f"Parkho · trial result for api · /parkho:apply {key.rsplit(':', 1)[-1][:4]}")
+        self.assertIn("keep", card)
         self.assertIn(LINE, card)
         shown = self.band("s-result")["card"]
         self.assertEqual((shown["kind"], shown["key"], shown["verdict"]), ("trial", key, "Helps"))

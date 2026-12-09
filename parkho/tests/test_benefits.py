@@ -166,8 +166,8 @@ class VerdictLineTest(StoreTestCase):
     def test_one_verdict_line_per_change_ever_and_never_more_than_one_a_day(self):
         changes = self.two_verdicts()
         first = self.session_start()
-        self.assertIn("Parkho: your CLAUDE.md line \"Run the tests with `npm test`.\"", first)
-        self.assertIn("helps: per run 1 min less of Claude's time (5 before, 6 after)", first)
+        self.assertEqual(first, "Parkho · your change helps · /parkho:check-opportunities")  # without the band
+        self.assertLessEqual(len(first), 80)
         self.assertEqual(self.session_start(), "")  # one a day: the other verdict waits
         self.digest()
         seen = self.rows("SELECT change_id, verdict, session_id FROM verdict_seen")
@@ -177,7 +177,7 @@ class VerdictLineTest(StoreTestCase):
         yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
         self.conn().execute("UPDATE verdict_seen SET ts = ?", (yesterday,))
         second = self.session_start()  # a new day: the other change's verdict, not the first one's again
-        self.assertIn("Parkho: your CLAUDE.md line", second)
+        self.assertTrue(second.startswith("Parkho · your change "), second)
         self.digest()
         told = {r["change_id"] for r in self.rows("SELECT change_id FROM verdict_seen")}
         self.assertEqual(told, {c["id"] for c in changes})

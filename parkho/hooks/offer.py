@@ -1,23 +1,28 @@
 #!/usr/bin/env python3
-"""Parkho hook: the lines Parkho shows when a session starts: at most one fix offer (source `startup` only), then
-the verdict line (lib/verdicts.py, #17; also after resume and clear, not after compaction): the first time a change's
-verdict became Helps, Hurts or No effect, once per change ever and at most one a day.
+"""Parkho hook: what Parkho shows when a session starts: at most one fix offer (source `startup` only), then the
+verdict (lib/verdicts.py, #17; also after resume and clear, not after compaction): the first time a change's verdict
+became Helps, Hurts or No effect, once per change ever and at most one a day.
 
-It prints, as JSON, a short line for you (`systemMessage`) and the offer for Claude (`additionalContext`), so Claude
-can answer "what's that?". The line:
+Where it shows. When Parkho's band above the prompt can draw (it read its card in the last 14 days:
+offers.band_seen), the band shows the offer, the verdict or a trial's result as a card with buttons, and this hook
+prints no line for you at all: it only records what it chose, for the band to draw. Without the band, one short
+line (at most 80 characters) names it and the one command that shows the rest:
 
-    Parkho · fix ready · myapp: Jest "cannot find module" keeps coming back. ~18 fewer step-ins a month (not tested
-    yet). Apply with `/parkho:apply 3f2a`.
+    Parkho · fix ready for myapp · /parkho:apply 3f2a
+
+Claude gets the offer itself in `additionalContext` either way, so it can answer "what's that?".
 
 Which one (choose): a trial you started whose result is due (#19: Keep or Drop; shown even with proactive_help off,
 since you chose the trial); else a qualifying opportunity you have not decided, not snoozed (Not now), not offered in
 the last 7 days, with something to gain, and not tested as hurts or within noise (#16); a fix drafted in the
 background and ready to apply first (lab.py), then the largest expected monthly gain (fix_forecast). One without a
-proposal yet is offered as "fix found", to write with /parkho:apply-fix. At most one offer a day, counting the
-end-of-task line (hooks/nudge.py): one surface. Only once /parkho:check-opportunities has been run (the welcome line
-has the first starts), and not with proactive_help off. When background work could draft or test the offer but is
-off and the question was never asked, the line also asks once (overall) "Allow Parkho to test fixes in the
-background, up to 10 sessions a week? It uses your plan." (offers.consent_needed; noted in pending/consent.jsonl).
+proposal yet is a "fix found" (Write the fix). At most one offer a day, counting the end-of-task line
+(hooks/nudge.py): one surface. Only once /parkho:check-opportunities has been run (the welcome line has the first
+starts), and not with proactive_help off.
+
+Consent to background tests is never in the line. With the band, when background work could draft or test the offer
+but is off and the question was never asked, the hook notes it as asked on the band (pending/consent.jsonl, once
+overall) and the band draws it as its own small card (Allow / Not now). Without the band, /parkho:apply asks it.
 
 Claude's context (#1 rule 5): at most 5 lines and 600 characters in all. A fix on trial in this repository (#19) comes
 first and whole, since you chose it; the offer is shortened to what is left (offers.context), or left out.
@@ -96,12 +101,13 @@ def choose(conn, data: Path, now: datetime) -> tuple[str, object] | None:
     return "offer", max(rows, key=lambda r: (_ready(r), offers_rank(r)))
 
 
-def render_offer(conn, data: Path, row, lines: int, chars: int) -> dict:
-    """The offer's line, its text for Claude within `lines` and `chars`, and the consent question if it asks."""
+def render_offer(conn, data: Path, row, lines: int, chars: int, band: bool = False) -> dict:
+    """The offer's line, its text for Claude within `lines` and `chars`, and the consent question if the band asks it
+    (without the band, /parkho:apply asks it)."""
     key = row["opportunity_key"]
     ref = offers.ref_of(conn, key)
     ready = _ready(row)
-    ask = offers.consent_needed(conn, data, key)
+    ask = offers.consent_needed(conn, data, key) if band else None
     trial = ready and trials.why_not(conn, offers.newest_draft(conn, key)) is None
     line, _ = offers.card(dict(row), row, offers.test_of(conn, key), ref, ready, units.cost_unit(conn), ask=ask,
                           trial=trial)
@@ -116,8 +122,7 @@ def render_trial(conn, t: dict, lines: int, chars: int) -> dict:
     ref = offers.ref_of(conn, key)
     where = Path(t["repo"]).name
     said = trials.result_text(t, units.cost_unit(conn))
-    line = (f"Parkho · your 2-week trial in {where}: {said} Keep it with `/parkho:apply {ref} keep` (writes it), or "
-            f"`/parkho:apply {ref} drop` (writes nothing).")
+    line = offers.short_line("trial result", where, f"/parkho:apply {ref}")
     text = " ".join(t["text"].split())
     context = offers.fit([(0, f"{offers.CONTEXT_HEAD} Parkho · trial result · {where}: {said}"),
                           (2, f"Keep with /parkho:apply {ref} keep, or drop with /parkho:apply {ref} drop"),
@@ -135,14 +140,14 @@ def record_shown(data: Path, hook: dict, shown: dict, now: datetime) -> bool:
                                   unless=lambda p: offers.shown_today(p) or key in offers.held(p, now)):
         return False
     if shown["ask"]:
-        offers.record_consent(data, "asked", "session_start", note["session_id"] or None, shown["ask"])
+        offers.record_consent(data, "asked", "band", note["session_id"] or None, shown["ask"])
     return True
 
 
 def check(hook: dict, data: Path, record: bool = True, lines: int = hook_io.CONTEXT_LINES,
-          chars: int = hook_io.CONTEXT_CHARS) -> tuple[str, str | None] | None:
+          chars: int = hook_io.CONTEXT_CHARS, band: bool = False) -> tuple[str, str | None] | None:
     """(the line, the text for Claude within `lines` and `chars`, or None when none fits), or None. With record,
-    notes the offer in pending/offer.jsonl."""
+    notes the offer in pending/offer.jsonl. `band`: the band draws it (and asks the consent question)."""
     if hook.get("hook_event_name") != "SessionStart" or hook.get("source") != "startup":
         return None
     if not (data / CHECKED).exists():
@@ -156,7 +161,7 @@ def check(hook: dict, data: Path, record: bool = True, lines: int = hook_io.CONT
         if chosen is None:
             return None
         kind, it = chosen
-        shown = render_trial(conn, it, lines, chars) if kind == "trial" else render_offer(conn, data, it, lines, chars)
+        shown = render_trial(conn, it, lines, chars) if kind == "trial" else render_offer(conn, data, it, lines, chars, band)
     finally:
         conn.close()
     if record and not record_shown(data, hook, shown, now):
@@ -196,15 +201,16 @@ def main(hook: dict) -> dict | None:
     lines, chars = hook_io.CONTEXT_LINES, hook_io.CONTEXT_CHARS
     if tried:  # what is left of rule 5 for the offer
         lines, chars = lines - len(tried.splitlines()), chars - len(tried) - 1
+    band = offers.band_seen(data)  # the band draws the offer, verdict or trial result: no line from here
     try:
-        shown = check(hook, data, lines=lines, chars=chars)
+        shown = check(hook, data, lines=lines, chars=chars, band=band)
     except Exception:  # noqa: BLE001 (a store being rebuilt, a locked file: no offer this time, and nothing said)
         shown = None
     try:
         told = verdict(hook, data)  # after the fix offer, if there is one
     except Exception:  # noqa: BLE001
         told = None
-    line = "\n".join(x for x in (shown[0] if shown else None, told) if x)
+    line = "" if band else "\n".join(x for x in (shown[0] if shown else None, told) if x)
     context = "\n".join(x for x in (tried, shown[1] if shown else None) if x)
     if not line and not context:
         return None

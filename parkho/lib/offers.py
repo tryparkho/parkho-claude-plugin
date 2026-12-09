@@ -11,8 +11,9 @@ said hurts or within noise gets no card (NO_CARD); its row stays in /parkho:chec
 Background tests (#16) need your consent: the weekly limit `background_tests_per_week` (the plugin's userConfig, asked
 when the plugin is enabled and in /config, or /parkho:settings; default 0, off). The first time an offer could be
 drafted or tested in the background but that is off, it asks once overall (consent_question, CONSENT_CHOICES): on
-whichever comes first of the session-start line (with the band's card in that session) and the /parkho:apply card;
-one record (ASKED_KEY and pending "asked" lines), never asked again once asked or answered. Answers are recorded through pending/consent.jsonl (record_consent; also
+whichever comes first of the band's own small card (when the band can draw, band_seen; never in the session-start
+line) and the /parkho:apply card; one record (ASKED_KEY, ASKED_IN_KEY and pending "asked" lines), never asked again
+once asked or answered. Answers are recorded through pending/consent.jsonl (record_consent; also
 `python3 offers.py consent allow|not_now`, for buttons), and the next digest or background run sets the limit from
 them (import_consent). The last change wins: a new value saved in /config, or a later answer or /parkho:settings.
 
@@ -51,6 +52,7 @@ SEEN_KEY = "background_tests_config_seen"   # the userConfig value last taken in
 CONSENT = "consent"                         # pending/consent.jsonl; the answer itself is kept in `setting`
 CONSENT_KEY = "background_consent"          # allow | not_now
 ASKED_KEY = "background_consent_asked"      # JSON list of surfaces it was asked on
+ASKED_IN_KEY = "background_consent_asked_in"  # JSON {ts, surface, session_id, weekly}: the last time it was asked
 PROPOSED_WEEKLY = 10                        # what Allow sets: a draft and one background test a week
 CONSENT_CHOICES = (("allow", "Allow"), ("not_now", "Not now"))
 TESTABLE = ("claude_md", "use_what_you_have", "skill", "skill_edit")  # drafts a paired test can place in a worktree
@@ -154,12 +156,15 @@ def record_consent(data: Path, answer: str, surface: str, session: str | None = 
                                                   "session_id": session, "weekly": int(weekly)})
 
 
-def answer_consent(conn, answer: str, surface: str, weekly: int = PROPOSED_WEEKLY, ts: str | None = None) -> None:
+def answer_consent(conn, answer: str, surface: str, weekly: int = PROPOSED_WEEKLY, ts: str | None = None,
+                   session: str | None = None) -> None:
     """For writers (the MCP server, import_consent): Allow sets the weekly limit; Not now is kept, never asked again;
-    asked notes the surface."""
+    asked notes the surface, and the session it was asked in (ASKED_IN_KEY: the band keeps its card there)."""
     if answer == "asked":
         surfaces = sorted(set(json.loads(_setting(conn, ASKED_KEY) or "[]")) | {surface})
         conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)", (ASKED_KEY, json.dumps(surfaces)))
+        conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)", (ASKED_IN_KEY, json.dumps(
+            {"ts": ts or iso(utc_now()), "surface": surface, "session_id": session, "weekly": int(weekly)})))
         return
     conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)", (CONSENT_KEY, answer))
     conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)", (CONSENT_KEY + "_ts", ts or iso(utc_now())))
@@ -173,8 +178,45 @@ def import_consent(conn, data: Path) -> int:
     def apply(recs: list[dict]) -> None:
         for r in sorted(recs, key=lambda r: str(r.get("ts") or "")):
             if r.get("answer") in ("asked", "allow", "not_now") and r.get("surface"):
-                answer_consent(conn, r["answer"], str(r["surface"]), r.get("weekly") or PROPOSED_WEEKLY, r.get("ts"))
+                answer_consent(conn, r["answer"], str(r["surface"]), r.get("weekly") or PROPOSED_WEEKLY, r.get("ts"),
+                               r.get("session_id"))
     return hook_io.drain_pending(conn, data, CONSENT, apply)
+
+
+def asked_records(conn, data: Path) -> list[dict]:
+    """Every time the question was asked that the store still knows of, with its session: the pending "asked" lines,
+    and the last one the digest took in (ASKED_IN_KEY). Read-only."""
+    out = []
+    try:
+        last = json.loads(_setting(conn, ASKED_IN_KEY) or "null")
+    except ValueError:
+        last = None
+    if isinstance(last, dict):
+        out.append(dict(last, answer="asked"))
+    return out + [r for r in hook_io.pending_records(data, CONSENT) if r.get("answer") == "asked"]
+
+
+# ---------------------------------------------------------------- is the band there?
+
+BAND_MARK = ".band"                 # <store>/.band: touched by the band's own read (lib/card.py --json --band)
+BAND_FRESH = timedelta(days=14)
+
+
+def mark_band(data: Path) -> None:
+    """The band read its card: it can draw in this Claude Code. A file beside the store, not a write to it."""
+    try:
+        (data / BAND_MARK).touch()
+    except OSError:
+        pass
+
+
+def band_seen(data: Path, now: datetime | None = None) -> bool:
+    """Whether the band read its card in the last 14 days: then the session-start hook shows no line of its own."""
+    try:
+        t = datetime.fromtimestamp((data / BAND_MARK).stat().st_mtime, timezone.utc)
+    except OSError:
+        return False
+    return (now or utc_now()) - t < BAND_FRESH
 
 
 def utc_now() -> datetime:
@@ -284,11 +326,96 @@ def _gain_cost(f, cost_unit: str) -> str | None:
     return f"~{units.fmt_tokens(t)}" if t > 0 else f"{units.fmt_tokens(-t)} more (the fix's own cost)"
 
 
+# The band's one-line title, in plain words: what keeps happening, by signal. The detector's own summary (counts,
+# matched text) stays in the See the change pane and in Claude's context.
+TITLES = {
+    "same_commands": "You run the same commands by hand",
+    "same_request": "You type the same request again and again",
+    "after_edit": "The same check runs by hand after edits",
+    "early_read": "Claude reads the same files at the start of each run",
+    "recurring_error": "The same error keeps coming back",
+    "repeated_instruction": "You keep telling Claude the same thing",
+    "blocked_repeatedly": "Claude keeps getting blocked by a rule",
+    "you_approved": "You keep approving the same command",
+    "external_host": "Claude keeps reaching the same service by hand",
+    "pasted_content": "You keep pasting the same text",
+    "same_delegation": "You keep handing Claude the same instructions",
+    "help_chain": "Claude keeps needing the same help",
+    "struggle": "Claude struggles with a workflow you repeat",
+    "skill_struggles": "Claude struggles even with its skill",
+    "repeated_work": "Claude redoes the same work",
+    "use_what_you_have": "Something you already have would do this",
+    "public_tool_by_hand": "Claude does by hand what a public skill does",
+    "stale_command": "Your setup names a command that no longer works",
+    "missing_path": "Your setup names a file that is gone",
+    "manager_switch": "Your setup names a tool you switched away from",
+}
+MAX_LINE = 80   # a session-start line without the band
+
+
+def plain_title(opp: dict) -> str:
+    """The band's title: TITLES by signal, else the summary up to its first colon."""
+    if opp.get("signal") in TITLES:
+        return TITLES[opp["signal"]]
+    text = " ".join(str(opp.get("summary") or opp.get("subject") or "").split()).split(": ")[0].rstrip(".")
+    return text if len(text) <= 70 else text[:69].rstrip() + "…"
+
+
+def _box(label: str, value: str, unit: str, more: list[str]) -> dict:
+    return {"label": label, "value": value, "unit": unit, "more": " · ".join(m for m in more if m)}
+
+
+def boxes(f, cost_unit: str = "dollars") -> list[dict]:
+    """The band's three tiles, each a big number with a short unit, then a smaller line: step-ins first, then cost at
+    API prices, then Claude's time (zeros left out). Happens, Costs you, You'd gain; [] without a forecast."""
+    if f is None:
+        return []
+    runs = f["runs_month"]
+    out = [_box("Happens", _n(runs), f"run{'' if round(runs, 1) == 1 else 's'} a month", [])]
+    step = round(f["step_ins_run"], 1)
+    cost = units.fmt_cost(f["dollars_run"], f["tokens_run"], cost_unit)
+    if cost and cost.startswith(("$0 ", "0 tokens")):
+        cost = None
+    out.append(_box("Costs you", _n(step), f"step-in{'' if step == 1 else 's'} a run",
+                    [cost, units.fmt_time(f["seconds_run"]) if f["seconds_run"] >= 30 else None]))
+    gain_cost = _gain_cost(f, cost_unit)
+    if gain_cost and not gain_cost.startswith("~"):
+        gain_cost = None  # "more (the fix's own cost)": not a gain; the text card says it
+    gain_time = f"~{units.fmt_time(f['seconds_mid'])}" if f["seconds_mid"] >= 30 else None
+    if f["step_ins_mid"] > 0:
+        out.append(_box("You'd gain", f"~{_n(f['step_ins_mid'])}",
+                        f"fewer step-in{'' if round(f['step_ins_mid'], 1) == 1 else 's'} a month",
+                        [gain_cost, gain_time]))
+    elif gain_cost:
+        value, _, rest = gain_cost.partition(" ")
+        out.append(_box("You'd gain", value, "a month " + rest if "API prices" in rest else "fewer " + rest + " a month",
+                        [gain_time]))
+    elif gain_time:
+        value, _, rest = gain_time.partition(" ")
+        out.append(_box("You'd gain", value, rest + " a month", []))
+    return out
+
+
+def badge(test: dict | None) -> str:
+    return f"Tested on {test['cases']} of your requests" if test else "Not tested yet"
+
+
+def short_line(kind: str, repo: str, command: str) -> str:
+    """One session-start line when the band cannot draw (at most MAX_LINE characters): "Parkho · fix ready for api ·
+    /parkho:apply 3f2a". The repository's name is cut to fit."""
+    room = MAX_LINE - len(f"Parkho · {kind} for  · {command}")
+    if len(repo) > room:
+        repo = repo[:max(1, room - 1)] + "…"
+    return f"Parkho · {kind} for {repo} · {command}"
+
+
 def card_parts(opp: dict, f, test: dict | None, ref: str, ready: bool, cost_unit: str = "dollars") -> dict:
-    """The card's words, one field each, shared by the line, the text card and the band (lib/card.py): head, title,
-    tiles [{label, value}] (Happens, Costs you, You'd gain), gain (the gain's first part, for the line), tested,
-    command (the slash command, without its slash), ref and ready. `f` is its fix_forecast row (or None); `ready`: a
-    draft /parkho:apply can write."""
+    """The card's words, one field each, shared by the line, the text card and the band (lib/card.py): head, title
+    (the detector's summary), plain (the band's title in plain words), tiles [{label, value}] (Happens, Costs you,
+    You'd gain, as text), boxes (the same as the band's tiles: big number, unit, a smaller line), badge ("Not tested
+    yet" or "Tested on 3 of your requests"), gain (the gain's first part), tested, command (the slash command, without
+    its slash), ref, repo and ready. `f` is its fix_forecast row (or None); `ready`: a draft /parkho:apply can
+    write."""
     repo = Path(opp["repo"]).name if opp.get("repo") else "all your projects"
     title = " ".join(str(opp.get("summary") or opp.get("subject") or "").split())
     if len(title) > 160:
@@ -315,14 +442,17 @@ def card_parts(opp: dict, f, test: dict | None, ref: str, ready: bool, cost_unit
     tested = (f"Tested on {test['cases']} of your past requests: {test['text']}".rstrip() if test else
               "Not tested yet: the gain is a forecast from your history alone.")
     return {"head": f"Parkho · fix {'ready' if ready else 'found'} · {repo}", "title": title.rstrip("."),
-            "tiles": tiles, "gain": gain, "tested": tested, "ref": ref, "ready": ready,
+            "plain": plain_title(opp), "tiles": tiles, "boxes": boxes(f, cost_unit), "badge": badge(test),
+            "gain": gain, "tested": tested, "ref": ref, "repo": repo, "ready": ready,
             "command": "parkho:apply" if ready else "parkho:apply-fix"}
 
 
 def card(opp: dict, f, test: dict | None, ref: str, ready: bool, cost_unit: str = "dollars",
          ask: int | None = None, trial: bool = False) -> tuple[str, str]:
-    """(the short line, the card) for one offer: card_parts, in lines. `ask`: the weekly limit the consent question
-    proposes (consent_needed), or None. `trial`: the fix can be tried for 2 weeks (trials.why_not, #19)."""
+    """(the short line, the card) for one offer: card_parts, in lines. The short line is the session-start line
+    without the band (short_line): /parkho:apply shows the rest, written or not, and asks the consent question there.
+    `ask`: the weekly limit the consent question proposes (consent_needed), or None. `trial`: the fix can be tried
+    for 2 weeks (trials.why_not, #19)."""
     p = card_parts(opp, f, test, ref, ready, cost_unit)
     act = f"/{p['command']} {ref}"
     verb = "Apply with" if ready else "Write the fix with"
@@ -330,11 +460,9 @@ def card(opp: dict, f, test: dict | None, ref: str, ready: bool, cost_unit: str 
                                                                                               f"{verb} {act}"]
     if trial:
         lines.append(f"Or try it for 2 weeks without writing it: {act} trial")
-    short = f"{p['head']}: {p['title']}." + (f" {p['gain']}{'' if test else ' (not tested yet)'}." if p["gain"] else "") \
-        + f" {verb} `{act}`."
     if ask:
         lines.append(consent_question(ask) + " Allow or Not now.")
-        short += f" {consent_question(ask)} To allow it: `/parkho:settings background {ask}`."
+    short = short_line(f"fix {'ready' if ready else 'found'}", p["repo"], f"/parkho:apply {ref}")
     return short, "\n".join(lines)
 
 
@@ -350,7 +478,7 @@ def context(p: dict, ask: int | None = None, trial: bool = False, lines: int = h
     act = f"/{p['command']} {p['ref']}"
     do = f"{'Apply with' if p['ready'] else 'Write the fix with'} {act}" \
         + (f"; or try it for 2 weeks, unwritten: {act} trial" if trial else "") \
-        + (f". The line also asks: {consent_question(ask)}" if ask else "")
+        + (f". The band above the prompt also asks: {consent_question(ask)}" if ask else "")
     tiles = {t["label"]: t["value"] for t in p["tiles"]}
     costs = " · ".join(x for x in (f"Happens {tiles['Happens']}" if "Happens" in tiles else None,
                                    f"costs you {tiles['Costs you']}" if "Costs you" in tiles else None) if x)

@@ -1,15 +1,14 @@
 """The verdict line at a session's start (#17): the first time a change's verdict becomes Helps, Hurts or No effect,
-one line tells you, once per change ever, at most one a day.
+one line tells you, once per change ever, at most one a day (none when Parkho's band draws it as a card instead):
 
-    Parkho: your CLAUDE.md line "Run the tests with `npm test`." (repo api) helps: per run 1 min less of Claude's
-    time (5 before, 6 after). `/parkho:check-opportunities` shows it under Your changes.
+    Parkho · your fix helps · /parkho:check-opportunities
 
 `verdict_line(conn, data)` reads the store read-only (the hook's connection, hook_io.open_store) and returns the line
 and the records to keep, or None; `show(data, session_id)` opens the store, picks the line and records it by
 appending to pending/verdict_seen.jsonl under the file's lock (hook_io.append_pending), and returns it. The hook that
 shows session-start lines calls `show` after any fix offer, and puts the offer first. Each digest moves the pending
 lines into the kept `verdict_seen` table (`record`). Broad results never get a line (they have no verdict word), nor
-Measuring or Matching changed. Standard library only; imports hook_io and units, nothing heavy.
+Measuring or Matching changed. Standard library only; imports hook_io, nothing heavy.
 """
 from __future__ import annotations
 
@@ -19,7 +18,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import hook_io
-import units
 
 TABLE = "verdict_seen"
 FIELDS = ("change_id", "verdict", "ts", "session_id")
@@ -51,24 +49,6 @@ def _name(c: sqlite3.Row) -> str:
     return f"{who} {kind} {name}{where}"
 
 
-def _per_run(rows: dict[str, sqlite3.Row], cost_unit: str) -> str:
-    parts = []
-    s = rows["step_ins"]["effect"] if "step_ins" in rows else None
-    if s:
-        parts.append(f"{units.fmt_step_ins(abs(s))} {'fewer' if s < 0 else 'more'}")
-    d = rows["dollars"]["effect"] if "dollars" in rows else None
-    t = rows["cost"]["effect"] if "cost" in rows else None
-    if d and cost_unit != "tokens":
-        parts.append(f"{units.fmt_dollars(abs(d)).removesuffix(' at API prices')} {'less' if d < 0 else 'more'} at "
-                     "API prices")
-    elif t:
-        parts.append(f"{units.fmt_tokens(abs(t))} {'fewer' if t < 0 else 'more'}")
-    sec = rows["time"]["effect"] if "time" in rows else None
-    if sec and abs(sec) >= 1:
-        parts.append(units.fmt_time(abs(sec)).replace(" of Claude's", f" {'less' if sec < 0 else 'more'} of Claude's"))
-    return " · ".join(parts)
-
-
 def verdict_line(conn: sqlite3.Connection, data: Path) -> tuple[str, list[dict]] | None:
     """The line for the newest verdict you have not been told about, and the verdict_seen records for it (every change
     measured together with it), or None: none new, or a verdict line was already shown today."""
@@ -87,18 +67,12 @@ def verdict_line(conn: sqlite3.Connection, data: Path) -> tuple[str, list[dict]]
     c = fresh[0]
     together = [c["id"]] + [r["id"] for r in rows if r["id"] != c["id"] and r["id"] not in told
                             and r["id"][:8] in set(re.findall(r"\(([0-9a-f]{8})\)", c["note"] or ""))]
-    measures = {r["measure"]: r for r in conn.execute("SELECT * FROM change_score WHERE change_id = ?", (c["id"],))}
     verdict = c["verdict"]
-    what = _name(c) + (f" and {len(together) - 1} change{'s' if len(together) > 2 else ''} measured with it"
-                       if len(together) > 1 else "")
-    if verdict == "No effect":
-        said = "made no difference"
-    else:
-        per = _per_run(measures, units.cost_unit(conn))
-        said = ("helps" if verdict == "Helps" else "makes things worse") + (f": per run {per}" if per else "")
-    tail = " Roll back or Archive waits in `/parkho:check-opportunities`." if verdict != "Helps" and \
-        c["source"] == "parkho_fix" else " `/parkho:check-opportunities` shows it under Your changes."
-    line = f"Parkho: {what} {said} ({c['n_before']} before, {c['n_after']} after).{tail}"
+    # One short line (the band, when it can draw, shows the card instead: hooks/offer.py); the numbers are in
+    # /parkho:check-opportunities under Your changes, and on the band's card.
+    who = "your fix" if c["source"] == "parkho_fix" else "your change"
+    said = {"Helps": "helps", "Hurts": "makes things worse", "No effect": "made no difference"}[verdict]
+    line = f"Parkho · {who} {said} · /parkho:check-opportunities"
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     return line, [{"change_id": k, "verdict": verdict, "ts": stamp} for k in together]
 

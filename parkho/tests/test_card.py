@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import datetime, timedelta
 
 from tests.helpers import LIB, StoreTestCase
 from tests import test_benefits  # its helpers (not its tests, which would run here again)
@@ -57,7 +58,7 @@ class OfferCardTest(CardTestCase):
 
     def test_nothing_is_drawn_without_a_store(self):
         os.environ["PSL_DATA"] = str(self.tmp / "no-store")
-        self.assertEqual(self.view(), {"card": None, "changes": []})
+        self.assertEqual(self.view(), {"card": None, "consent": None, "changes": []})
 
     def test_the_offer_the_session_start_line_showed_is_the_card(self):
         self.limit(5)
@@ -68,12 +69,19 @@ class OfferCardTest(CardTestCase):
         self.assertEqual(card["key"], self.key)
         self.assertTrue(card["ready"])
         self.assertEqual(card["head"], "Parkho · fix ready · api")
-        self.assertIn(card["title"], line)
-        self.assertEqual([t["label"] for t in card["tiles"]], ["Happens", "Costs you", "You'd gain"])
-        self.assertTrue(card["tiles"][0]["value"].endswith("runs a month"))
-        self.assertIn("step-in", card["tiles"][1]["value"])
+        self.assertEqual(line, f"Parkho · fix ready for api · /parkho:apply {card['ref']}")  # no band seen yet
+        # the band's boxes: a plain title, three tiles (a big number and its unit), a badge
+        self.assertEqual(card["plain"], "You run the same commands by hand")
+        self.assertEqual([b["label"] for b in card["boxes"]], ["Happens", "Costs you", "You'd gain"])
+        happens, costs, gain = card["boxes"]
+        self.assertEqual(happens["unit"], "runs a month")
+        self.assertRegex(happens["value"], r"^\d+(\.\d)?$")
+        self.assertEqual(costs["unit"][:7], "step-in")
+        self.assertTrue(gain["value"].startswith("~"), gain)
+        self.assertTrue(gain["unit"].endswith(" a month"), gain)  # this history: Claude's time only
+        self.assertEqual(card["badge"], "Not tested yet")
+        self.assertEqual([t["label"] for t in card["tiles"]], ["Happens", "Costs you", "You'd gain"])  # the pane's
         self.assertEqual(card["tested"], "Not tested yet: the gain is a forecast from your history alone.")
-        self.assertIn(f"/parkho:apply {card['ref']}", line)
         change = card["change"]
         self.assertEqual((change["fix_type"], change["target"]), ("claude_md", str(self.claude_md)))
         self.assertIn("+" + LINE, change["diff"])
@@ -174,6 +182,67 @@ class ButtonsTest(CardTestCase):
         self.assertIsNone(self.view(sid=None)["card"])
 
 
+QUESTION = "Allow Parkho to test fixes in the background, up to 10 sessions a week? It uses your plan."
+
+
+class BandTest(CardTestCase):
+    """The band is the main surface: once it has read its card, session start prints no line for you."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        hook_io.pending_path(self.data, "consent").unlink()  # the one-time question not asked yet
+
+    def test_with_the_band_session_start_shows_no_line_and_claude_still_gets_the_offer(self):
+        self.assertFalse((self.data / ".band").exists())
+        self.card("--json", "--band")  # the mod's read: it marks the band as there
+        self.assertTrue((self.data / ".band").exists())
+        out = self.start(sid="s1")
+        self.assertNotIn("systemMessage", out)
+        ctx = out["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Parkho · fix found · api", ctx)
+        self.assertLessEqual(len(ctx.splitlines()), 5)
+        self.assertLessEqual(len(ctx), 600)
+        self.assertEqual(self.view(sid="s1")["card"]["key"], self.key)
+
+    def test_a_band_seen_long_ago_counts_as_no_band(self):
+        self.card("--json", "--band")
+        old = (datetime.now() - timedelta(days=30)).timestamp()
+        os.utime(self.data / ".band", (old, old))
+        line = self.start(sid="s1")["systemMessage"]
+        self.assertTrue(line.startswith("Parkho · fix found for api · /parkho:apply "), line)
+        self.assertLessEqual(len(line), 80)
+
+    def test_reading_without_band_marks_nothing(self):
+        self.view()
+        self.assertFalse((self.data / ".band").exists())
+
+    def test_consent_is_its_own_card_on_the_band_and_survives_the_digest(self):
+        self.card("--json", "--band")
+        out = self.start(sid="s1")
+        self.assertNotIn("systemMessage", out)
+        v = self.view(sid="s1")
+        self.assertEqual(v["card"]["kind"], "offer")
+        self.assertNotIn("Allow", json.dumps(v["card"]))  # never inside the offer
+        self.assertEqual((v["consent"]["kind"], v["consent"]["title"]), ("consent", QUESTION))
+        self.digest()  # the session-start digest takes the pending files in
+        self.assertEqual(self.view(sid="s1")["consent"]["title"], QUESTION)
+        self.assertIsNone(self.view(sid="s2")["consent"])
+        self.assertTrue(self.act("allow", "consent", sid="s1")["ok"])
+        self.assertIsNone(self.view(sid="s1")["consent"])
+
+    def test_without_the_band_the_line_never_asks_and_parkho_apply_does(self):
+        import offers
+        line = self.start(sid="s1")["systemMessage"]
+        self.assertNotIn("Allow", line)
+        self.assertIsNone(self.view(sid="s1")["consent"])
+        self.assertFalse(offers.asked(self.conn(), self.data))
+        shown = self.mcp().tool_apply({"ref": self.key, "action": "show"})  # no fix written yet: still a card
+        self.assertIn("NOT WRITTEN:", shown)
+        self.assertIn(f"CONSENT: before the question, ask once: \"{QUESTION}\"", shown)
+        self.assertNotIn("CONSENT:", self.mcp().tool_apply({"ref": self.key, "action": "show"}))  # once overall
+        self.assertIn("not offered again", self.mcp().tool_apply({"ref": self.key, "action": "not_now"}))
+
+
 class NoNetworkTest(StoreTestCase):
     def test_the_band_and_its_script_use_no_network(self):
         import re
@@ -199,17 +268,14 @@ class VerdictCardTest(StoreTestCase):
         self.assertIsNone(self.view()["card"])        # nothing told yet
         told = test_benefits.VerdictLineTest.session_start(self)
         card = self.view()["card"]
-        if card["kind"] == "consent":                  # one card at a time: the one-time question first
-            self.assertTrue(CardTestCase.card(self, "--act", "not_now", "--key", "consent", sid="s-new")["ok"])
-            card = self.view()["card"]
-        if card["kind"] == "offer":                    # then the offer, then the verdict
+        if card["kind"] == "offer":                    # the offer first, then the verdict
             self.assertTrue(CardTestCase.card(self, "--act", "not_now", "--key", card["key"], sid="s-new")["ok"])
             card = self.view()["card"]
         self.assertEqual(card["kind"], "verdict")
         self.assertEqual(card["verdict"], "Helps")
         self.assertEqual(card["head"], "Parkho · your change helps")
         self.assertTrue(card["title"].startswith("Your change helps: your CLAUDE.md line \"Run the tests"), card)
-        self.assertIn(card["title"].split(": ", 1)[1], told)
+        self.assertEqual(told, "Parkho · your change helps · /parkho:check-opportunities")  # the line, without the band
         self.assertEqual(card["per_run"], "per run: 1 min less of Claude's time")
         self.assertEqual(card["runs"], "5 runs before, 6 after")
         self.assertIsNone(self.view(sid="another")["card"])

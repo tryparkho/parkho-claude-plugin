@@ -3,9 +3,11 @@
 
 The band is a mod (hooks/register.tsx, Claude Code 2.1.287+) that runs this script with $.process.run:
 
-  card.py --json
-      One card and Your changes, as JSON, read-only (the store opened read-only, nothing written):
-        {"card": <card or null>, "changes": [<entry>, ...]}
+  card.py --json [--band]
+      One card, the consent card and Your changes, as JSON, read-only (the store opened read-only, nothing written
+      to it): {"card": <card or null>, "consent": <consent card or null>, "changes": [<entry>, ...]}. With --band
+      (the mod passes it), it also touches <store>/.band, a file beside the store (offers.mark_band): the
+      session-start hook then knows the band can draw and prints no line of its own (offers.band_seen).
       The card is the fix offer the session-start line showed in this session (hooks/offer.py), while it has no
       answer; else the verdict the session-start line told in this session (lib/verdicts.py); else null, and the
       band draws nothing. The band never picks an offer of its own, so the limits on offers (one a day, never the
@@ -21,13 +23,16 @@ The band is a mod (hooks/register.tsx, Claude Code 2.1.287+) that runs this scri
 
 A fix on trial has no card while it runs; once its result is due (trials.due) and the session-start line showed it,
 the card is {"kind": "trial", "key", "ref", "head", "title" (the result), "text" (the line tried), "verdict"} with
-Keep / Drop. An offer card says "trial": true when the fix can be tried for 2 weeks (trials.why_not).
+Keep / Drop. An offer card says "trial": true when the fix can be tried for 2 weeks (trials.why_not); its band
+fields are "plain" (the title in plain words), "boxes" (Happens, Costs you, You'd gain: a big number, its unit and a
+smaller line) and "badge" ("Not tested yet" or "Tested on 3 of your requests"); the rest is for the pane.
 
-The band also draws a card {"kind": "consent", "key": "consent", "head", "title", "text"} with Allow / Not now,
-which run --act allow / --act not_now --key consent: #16's one-time "Allow Parkho to test fixes in the background?"
-question (offers.consent_question). It comes before the offer card, while the session-start line asked it in this
-session and nobody has answered; the answer goes to <store>/pending/consent.jsonl (offers.record_consent), and the
-next digest or background run sets the weekly limit from it (offers.import_consent).
+"consent" is a small card of its own {"kind": "consent", "key": "consent", "head", "title", "weekly"} with Allow /
+Not now, which run --act allow / --act not_now --key consent: #16's one-time "Allow Parkho to test fixes in the
+background?" question (offers.consent_question). It is drawn while the session-start hook asked it on the band in
+this session (offers.asked_records: the pending file, or the store once the digest took it in) and nobody has
+answered; the answer goes to <store>/pending/consent.jsonl (offers.record_consent), and the next digest or
+background run sets the weekly limit from it (offers.import_consent).
 
 Without mod support (an older Claude Code, another host) none of this runs, and the session-start line and
 /parkho:apply do the same work. Any error in --json: no card and no changes (nothing drawn), exit 0. Standard
@@ -55,7 +60,7 @@ MAX_CASES = 5
 MAX_CHANGES = 10               # as check-opportunities shows Your changes
 ACTIONS = ("apply", "undo", "not_now", "never", "allow", "trial", "keep", "drop")
 CONSENT_KEY = "consent"        # the key of the consent card's buttons
-EMPTY = {"card": None, "changes": []}
+EMPTY = {"card": None, "consent": None, "changes": []}
 
 
 def session_id() -> str | None:
@@ -155,20 +160,16 @@ def trial_card(t: dict, ref: str, now: datetime, cost_unit: str = "dollars") -> 
 
 
 def consent_card(conn, data: Path, session: str | None, now: datetime) -> dict | None:
-    """The one-time question about background tests, while the session-start line asked it in this session and it is
-    unanswered and background tests are still off."""
+    """The one-time question about background tests, as its own small card: while the session-start hook asked it on
+    the band in this session, it is unanswered and background tests are still off."""
     if offers.consent_answer(conn, data) or offers.background_limit(conn) > 0:
         return None
-    asked = _this_session([r for r in hook_io.pending_records(data, offers.CONSENT)
-                           if r.get("answer") == "asked" and r.get("surface") == "session_start"], session, now)
+    asked = _this_session([r for r in offers.asked_records(conn, data) if r.get("surface") == "band"], session, now)
     if not asked:
         return None
     n = int(asked[-1].get("weekly") or offers.PROPOSED_WEEKLY)
-    return {"kind": "consent", "key": CONSENT_KEY, "head": "Parkho · test fixes before you apply them?",
-            "title": offers.consent_question(n), "weekly": n,
-            "text": "Each fix is replayed on a few of your past requests, with and without it, in a throwaway copy of "
-                    "the repository: Claude Code's sandbox, no network, a budget cap per session, one at a time and "
-                    "only when you are not using Claude Code. Change it any time in /parkho:settings or /config."}
+    return {"kind": "consent", "key": CONSENT_KEY, "head": "Parkho · test fixes in the background?",
+            "title": offers.consent_question(n), "weekly": n}
 
 
 # ---------------------------------------------------------------- the verdict card ("Your fix helps")
@@ -260,11 +261,11 @@ def view(data: Path, session: str | None) -> dict:
         return dict(EMPTY)
     try:
         now = offers.utc_now()
-        card = None
+        card = consent = None
         if hook_io.help_on(conn):
-            card = consent_card(conn, data, session, now) or offer_card(conn, data, session, now) \
-                or verdict_card(conn, data, session, now)
-        return {"card": card, "changes": changes(conn)}
+            card = offer_card(conn, data, session, now) or verdict_card(conn, data, session, now)
+            consent = consent_card(conn, data, session, now)
+        return {"card": card, "consent": consent, "changes": changes(conn)}
     finally:
         conn.close()
 
@@ -276,8 +277,13 @@ def act(data: Path, action: str, key: str, session: str | None) -> dict:
     if key == CONSENT_KEY:
         if action not in ("allow", "not_now"):
             return {"ok": False, "text": "The consent card answers Allow or Not now."}
-        weekly = next((int(r.get("weekly") or 0) for r in reversed(hook_io.pending_records(data, offers.CONSENT))
-                       if r.get("answer") == "asked"), 0) or offers.PROPOSED_WEEKLY
+        conn = hook_io.open_store(data, min_schema=MIN_SCHEMA)
+        try:
+            asked = offers.asked_records(conn, data) if conn is not None else []
+        finally:
+            if conn is not None:
+                conn.close()
+        weekly = next((int(r.get("weekly") or 0) for r in reversed(asked)), 0) or offers.PROPOSED_WEEKLY
         if not offers.record_consent(data, action, "band", session, weekly):
             return {"ok": False, "text": "Parkho is busy updating its store; try again in a moment."}
         return {"ok": True, "text": f"Allowed: Parkho tests fixes in the background, up to {weekly} sessions a week. "
@@ -327,6 +333,7 @@ def act(data: Path, action: str, key: str, session: str | None) -> dict:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--json", action="store_true", help="print the card and Your changes")
+    ap.add_argument("--band", action="store_true", help="with --json: the band reads it (touches <store>/.band)")
     ap.add_argument("--act", choices=ACTIONS)
     ap.add_argument("--key")
     ap.add_argument("--data", type=Path, default=None)
@@ -340,6 +347,8 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as e:  # noqa: BLE001 (said on the band, never a traceback)
             out = {"ok": False, "text": f"Parkho could not do that: {type(e).__name__}: {e}"}
     else:
+        if a.band:
+            offers.mark_band(data)
         try:
             out = view(data, session_id())
         except Exception:  # noqa: BLE001 (a store being rebuilt, a locked file: nothing drawn)

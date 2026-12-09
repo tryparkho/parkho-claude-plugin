@@ -54,6 +54,7 @@ class SessionNoteTest(StoreTestCase):
             return None
         answer = json.loads(out.stdout)
         self.assertEqual(answer["hookSpecificOutput"]["hookEventName"], "SessionStart")
+        self.assertNotIn("systemMessage", answer)  # for Claude only: nothing shown to you
         return answer["hookSpecificOutput"]["additionalContext"]
 
     def uncommitted(self, n: int) -> None:
