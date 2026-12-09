@@ -87,6 +87,18 @@ class OfferCardTest(CardTestCase):
         self.assertEqual(card["head"], "Parkho · fix found · api")
         self.assertIsNone(card["change"])
 
+    def test_the_card_is_still_drawn_once_the_digest_has_imported_the_offer(self):
+        # The owner's first live test: the session-start digest imported pending/offer.jsonl into the `offer` table
+        # before the band's first read, and offers.shown dropped the row's session id and ref there: no card.
+        self.start(sid="s1")
+        self.digest()
+        self.assertEqual(hook_io.pending_records(self.data, "offer"), [])
+        card = self.view(sid="s1")["card"]
+        self.assertIsNotNone(card, "the offer shown in this session, read from the offer table")
+        self.assertEqual(card["key"], self.key)
+        self.assertNotEqual(card["ref"], self.key, "the short ref the line named, not the whole key")
+        self.assertIsNone(self.view(sid="s2")["card"])
+
     def test_another_session_does_not_draw_it(self):
         self.limit(5)
         self.draft()

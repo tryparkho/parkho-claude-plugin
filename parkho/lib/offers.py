@@ -234,8 +234,10 @@ def reference(key: str, keys: list[str]) -> str:
 
 def shown(conn, data: Path) -> list[dict]:
     """Every offer and end-of-task line shown, from both tables and their pending files: {opportunity_key, ts,
-    snooze_until, answer}."""
-    out = [dict(r) for r in conn.execute("SELECT opportunity_key, ts, surface, snooze_until, answer FROM offer")]
+    session_id, surface, ref, snooze_until, answer}. Rows the digest already imported keep their session id and ref:
+    the band (lib/card.py) finds this session's offer by them, and the session-start digest often imports it first."""
+    out = [dict(r) for r in conn.execute("SELECT opportunity_key, ts, session_id, surface, ref, snooze_until, answer "
+                                         "FROM offer")]
     out += [{"opportunity_key": r["opportunity_key"], "ts": r["ts"]} for r in conn.execute(
         "SELECT opportunity_key, ts FROM nudge")]
     return out + hook_io.pending_records(data, TABLE) + hook_io.pending_records(data, "nudge")
