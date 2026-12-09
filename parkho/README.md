@@ -38,6 +38,15 @@ Then start a new session. A session that was already open keeps running Parkho's
 
 Your store, what you chose (**Dismiss**, **Ignore**) and your settings carry over to the new version.
 
+### New in 0.4.0
+
+- **A fix ready at session start**: at most one offer, as a card above the prompt with **Apply**, **See the change** and **Not now** (Claude Code 2.1.287 or later), or one short line naming `/parkho:apply <key>` ([A fix ready when a session starts](#a-fix-ready-when-a-session-starts)).
+- **Step-ins, cost at API prices, then Claude's time**: the three units every number is shown in, each gain net of the fix's own cost ([Step-ins, cost and Claude's time](#step-ins-cost-and-claudes-time)).
+- **Tests in the background**, off until you allow them: fixes arrive drafted and tested, in a sandbox and within a weekly limit you set ([Tests in the background](#tests-in-the-background)).
+- **Does each change help?**: verdicts that stay valid however often they are checked, compared with your other runs, for changes you made yourself too ([Does each change help?](#does-each-change-help)); and a 2-week trial for a CLAUDE.md line ([Try a fix for 2 weeks](#try-a-fix-for-2-weeks)).
+- **Help at the right moment**: past fixes after a failed command, a note on where the work stands at session start, and a line when a task you finish is part of an opportunity.
+- The first session after updating upgrades your store; this can take a little longer than usual, in the background.
+
 ## Commands
 
 | Command | What it does |
@@ -265,7 +274,7 @@ You don't have to run `/parkho:check-opportunities` to hear about an opportunity
 - The first session you start reads your whole Claude Code history into a local store, in the background (seconds for a month of history; longer for a large one).
 - Until you first run `/parkho:check-opportunities`, each session shows one line naming it, at its start or at your first message in it, so you see it wherever you work next, including the session you installed from.
 - After that, every session start and end reads only what is new, in the background, and so does the end of each turn for that session's own transcript. No session waits.
-- When a shell command fails, a hook looks up past fixes for that error (see [Past fixes after a failed command](#past-fixes-after-a-failed-command)); at each session start another gives Claude a note on where the work on the branch stands (see [Where the work stands](#where-the-work-stands-at-session-start)). Both read the store only and records what it gave Claude in `pending/help_delivery.jsonl` in the store folder, which the next digest moves into the store.
+- When a shell command fails, a hook looks up past fixes for that error (see [Past fixes after a failed command](#past-fixes-after-a-failed-command)); at each session start another gives Claude a note on where the work on the branch stands (see [Where the work stands](#where-the-work-stands-at-session-start)). Both read the store only and record what they gave Claude in `pending/help_delivery.jsonl` in the store folder, which the next digest moves into the store.
 - `check-opportunities` also reads what is new before it lists anything, so the list is always current.
 
 Claude Code has no install-time step for plugins, so the first digest runs at the first session start after installing. If you installed in the middle of a session, run `/reload-plugins` or start a new session.
@@ -297,7 +306,7 @@ Claude Code deletes CLI transcripts after 30 days by default. To give the digest
 
 ## Tools Claude gets
 
-The plugin starts an MCP server, `transcript-store`, that the three commands use. Claude can also use it directly: `opportunities`, `opportunity`, `workflows`, `runs`, `run`, `turn`, `event`, `brief`, `errors`, `find`, `changes` (what changed in your setup, and when), `scorecard` (each change's verdict and numbers), `sql` (read-only), and setup tools (`claude_md`, `permissions`, `hooks`, `skills`, `commands`, `agents`, `mcp_servers`, `memory`) that never return secret values, and public skill tools (`public_skill`, `public_install`), test tools (`test_plan`, `test_start`, `test_status`: a load check, a run without a skill, or a paired test of a drafted fix), and `settings`. `refresh`, `decide`, `settings` and `test_start` write only to the plugin's own store; `public_install` copies a reviewed skill into `~/.claude/skills/`, and `apply` writes a drafted fix's exact change into its one file (never a settings file); the commands call them only after you choose **Apply**.
+The plugin starts an MCP server, `transcript-store`, that the commands use. Claude can also use it directly: `opportunities`, `opportunity`, `workflows`, `runs`, `run`, `turn`, `event`, `brief`, `errors`, `find`, `changes` (what changed in your setup, and when), `scorecard` (each change's verdict and numbers), `sql` (read-only), and setup tools (`claude_md`, `permissions`, `hooks`, `skills`, `commands`, `agents`, `mcp_servers`, `memory`) that never return secret values, and public skill tools (`public_skill`, `public_install`), test tools (`test_plan`, `test_start`, `test_status`: a load check, a run without a skill, or a paired test of a drafted fix), and `settings`. `refresh`, `decide`, `settings` and `test_start` write only to the plugin's own store; `public_install` copies a reviewed skill into `~/.claude/skills/`, and `apply` writes a drafted fix's exact change into its one file (never a settings file); the commands call them only after you choose **Apply**.
 
 ## Development
 
