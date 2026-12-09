@@ -211,10 +211,11 @@ class BackgroundTestTest(QueueTestCase):
 
     def test_within_noise_means_no_card_and_the_row_keeps_the_result(self):
         key = self.store()
-        self.allow(30)  # both rows drafted and tested in full (3 cases, two tries with the fix each)
+        self.allow(60)  # room for both rows to be drafted and tested in full, whatever order they run in
         self.mode("same")  # the fix changes nothing
         self.work()
-        self.assertEqual(self.rows("SELECT result FROM test_run")[0]["result"], "within noise")
+        runs = self.rows("SELECT result, details FROM test_run")
+        self.assertEqual([r["result"] for r in runs], ["within noise"] * 2, [r["details"] for r in runs])
         self.assertIsNone(self.offer())
         out = io.StringIO()
         with redirect_stdout(out):

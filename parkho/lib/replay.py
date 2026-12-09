@@ -38,7 +38,6 @@ set, no test. Standard library only.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import json
 import os
 import random
@@ -231,8 +230,7 @@ def run_check(check: str, folder: Path) -> bool:
         try:
             return proc.wait(timeout=CHECK_TIMEOUT_S) == 0
         except subprocess.TimeoutExpired:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
+            stop_group(proc, signal.SIGKILL)
             proc.wait()
             return False
     finally:
@@ -618,8 +616,7 @@ def stream(args: list[str], cwd: Path, timeout: int, stop=None) -> tuple[list[di
 
     def kill() -> None:
         timed_out.set()
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGTERM)
+        stop_group(proc, signal.SIGTERM)
     timer = threading.Timer(timeout, kill)  # a silent hang still ends: reading a line would wait forever
     timer.start()
     ended = "finished"
@@ -636,13 +633,11 @@ def stream(args: list[str], cwd: Path, timeout: int, stop=None) -> tuple[list[di
     finally:
         timer.cancel()
         if proc.poll() is None:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGTERM)
+            stop_group(proc, signal.SIGTERM)
             try:
                 proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(proc.pid, signal.SIGKILL)
+                stop_group(proc, signal.SIGKILL)
     if timed_out.is_set() and ended == "finished":
         ended = "timed out"
     elif ended == "finished" and proc.returncode not in (0, None):
@@ -966,13 +961,24 @@ def _num(k: float) -> str:
     return f"{k:.1f}".rstrip("0").rstrip(".") if k != int(k) else f"{int(k):,}"
 
 
+def stop_group(proc, sig: int) -> None:
+    """Signal a replay's process group. A group that is already gone is fine: Linux says ESRCH, and macOS says EPERM
+    when the group's leader has exited but is not reaped yet."""
+    try:
+        os.killpg(proc.pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
 def tries_text(t: dict | None) -> str:
     """"Fixed in 2 of 2 tries in 3 of 3 cases. " only when each case was tried more than once with the fix; else
-    "Fixed in 3 of 3 cases, one try each. "."""
+    "Fixed in 3 of 3 cases, one try each. "; "Fixed in 0 of 3 cases. " when it fixed none."""
     if not t or not t.get("of"):
         return ""
     cases = f"{t['fixed']} of {t['of']} case{'' if t['of'] == 1 else 's'}"
     k = int(t.get("repeat") or 1)
+    if not t["fixed"]:
+        return f"Fixed in {cases}. "
     return f"Fixed in {k} of {k} tries in {cases}. " if k > 1 else f"Fixed in {cases}, one try each. "
 
 
