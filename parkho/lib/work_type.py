@@ -2,7 +2,7 @@
 included). A Session gets one or two; the same calls always give the same answer.
 
     Testing        ran test commands or edited test files
-    Documentation  mostly edited .md or docs files (at least half of its edits)
+    Documentation  mostly edited .md or docs files, or README/CHANGELOG/LICENSE/NOTICE (at least half of its edits)
     Code change    edited source files (any other file it edited)
     Code review    read diffs or pull requests (git diff/show, gh pr diff/view/review) without editing
     Question       none of the above, and its calls were mostly reading (or it only answered)
@@ -33,7 +33,10 @@ NEUTRAL_TOOLS = frozenset({"Agent", "Task", "TodoWrite", "TaskCreate", "TaskUpda
 READ_COMMANDS = frozenset({"ls", "cat", "grep", "rg", "find", "head", "tail", "wc", "pwd", "which", "stat", "file",
                            "tree", "less", "git log", "git status", "git blame", "gh issue", "gh repo"})
 
-DOC_FILE = re.compile(r"\.(md|mdx|markdown|rst|txt|adoc)$|(^|/)docs?/", re.I)
+# Docs by extension, by folder, or by a known name (a .txt file is a doc only by name: requirements.txt is not)
+DOC_FILE = re.compile(r"\.(md|mdx|markdown|rst|adoc)$|(^|/)docs?/"
+                      r"|(^|/)(readme|changelog|changes|history|license|licence|notice|authors|contributors|"
+                      r"contributing|copying|code_of_conduct|security)(\.txt)?$", re.I)
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|_test\.[^/]+$|\.(test|spec)\.[^/]+$", re.I)
 TEST_COMMAND = re.compile(r"\b(pytest|unittest|jest|vitest|mocha|rspec|phpunit|playwright test|tox|nox)\b"
                           r"|\b(npm|pnpm|yarn|bun|cargo|go|deno|mix|dotnet|swift|mvn|gradle|make|uv run|poetry run)"

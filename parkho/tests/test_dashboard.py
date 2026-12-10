@@ -456,6 +456,24 @@ class WorkTypes(DashboardTestCase):
         self.assertEqual({r["session_id"]: r["work_types"] for r in self.page()["sessions"]}, before)
 
 
+class WorkTypeOfTextFiles(DashboardTestCase):
+    """A .txt file is documentation only when it is a known doc (README, CHANGELOG, LICENSE, NOTICE...)."""
+
+    def work_types(self, edits: list[str]) -> list[str]:
+        sid = self.session_of_runs(self.repo("shop"), [("Please update these files for me now",
+                                                        [("Edit", p) for p in edits])])
+        self.digest()
+        [row] = self.get(f"{self.serve()}/api/sessions?from=2026-12-01&to=2026-12-01")["sessions"]
+        self.assertEqual(row["session_id"], sid)
+        return row["work_types"]
+
+    def test_editing_build_and_dependency_txt_files_is_a_code_change(self):
+        self.assertEqual(self.work_types(["requirements.txt", "CMakeLists.txt"]), ["code_change"])
+
+    def test_editing_known_doc_files_is_documentation(self):
+        self.assertEqual(self.work_types(["LICENSE", "NOTICE.txt", "README.txt", "CHANGELOG"]), ["documentation"])
+
+
 class Launch(DashboardTestCase):
     """/parkho:dashboard calls the MCP tool `dashboard`: it starts the server once and gives its address."""
 
