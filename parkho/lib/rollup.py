@@ -25,7 +25,7 @@ from pathlib import Path
 import units
 import work_profile
 import work_type
-from extract import opens_pr, server_of_tool, similarity, word_overlap
+from extract import server_of_tool, similarity, word_overlap
 from lessons import git_root  # noqa: F401 (rollup.git_root: the hook needs it without importing rollup)
 from turns import parse_ts
 
@@ -109,7 +109,7 @@ def start_commit(conn, repo: str | None, branch: str | None, ts: str | None) -> 
     return sha, basis
 
 
-def run_facts(steps: list[dict], main_file: str, commands: dict[int, str]) -> tuple[dict, list[int]]:
+def run_facts(steps: list[dict], main_file: str) -> tuple[dict, list[int]]:
     """Facts from a run's tool calls in order: error chains, how it ended, how long before the first edit, and
     its sequence of distinctive commands (for finding a shared procedure)."""
     calls = [e for e in steps if e["kind"] == "tool_call"]
@@ -137,7 +137,7 @@ def run_facts(steps: list[dict], main_file: str, commands: dict[int, str]) -> tu
         "steps_before_edit": first_edit,
         "commits_made": sum(1 for e in ok if e["command_class"] == "git commit"),
         "pushed": int(any(e["command_class"] == "git push" for e in ok)),
-        "pr_created": int(any(opens_pr(commands.get(e["command_template_id"])) for e in ok)),
+        "pr_created": int(any(e["opens_pr"] for e in ok)),
         "files_changed": len(changed),
         "last_check": checks[-1]["command_class"] if checks else None,
         "last_check_ok": (int(checks[-1]["status"] == "ok") if checks else None),
@@ -541,7 +541,7 @@ def rebuild(conn) -> dict:
             areas = set().union(*(areas_by_turn.get(k, set()) for k in keys))
             ordered = sorted((e for k in keys for e in steps_by_turn.get(k, [])),
                              key=lambda e: (e["ts"] or "", e["file_key"], e["line_no"], e["block"]))
-            facts, procedure = run_facts(ordered, fk, commands)
+            facts, procedure = run_facts(ordered, fk)
             run = build_run(f["session_id"], seg, subs, openers, errors, tools, areas, repo, facts)
             run.update(run_cost([r for k in keys for r in requests_by_turn.get(k, [])], prices))
             run["start_commit"], run["start_commit_basis"] = start_commit(conn, repo, f["git_branch"], run["start_ts"])

@@ -239,6 +239,24 @@ class PullRequests(DashboardTestCase):
         self.assertEqual(self.rows("SELECT pr_repo, pr_number FROM event WHERE pr_number IS NOT NULL"),
                          [{"pr_repo": "acme/shop", "pr_number": 42}])
 
+    def test_a_pr_opened_on_its_own_line_of_a_multi_line_command_counts(self):
+        repo = self.repo("shop")
+        sid = self.session_of_runs(repo, [("please push this branch and open a pull request", [
+            ("Bash", "git push -u origin fix-billing\ngh pr create --fill", None, PR_CREATE_OUTPUT)])])
+        self.digest()
+        self.assertEqual([(p["repo"], p["number"]) for p in self.prs(self.serve())[sid]], [("acme/shop", 42)])
+        self.assertEqual([r["pr_created"] for r in self.rows("SELECT pr_created FROM run")], [1])
+
+    def test_a_pr_opened_past_the_first_200_characters_of_a_command_counts(self):
+        repo = self.repo("shop")
+        files = " ".join(f"billing_part_{i}.py" for i in range(15))   # names stay words in the template
+        sid = self.session_of_runs(repo, [("please push this branch and open a pull request", [
+            ("Bash", f"git add {files} && git push -u origin fix-billing && gh pr create --fill", None,
+             PR_CREATE_OUTPUT)])])
+        self.digest()
+        self.assertEqual([(p["repo"], p["number"]) for p in self.prs(self.serve())[sid]], [("acme/shop", 42)])
+        self.assertEqual([r["pr_created"] for r in self.rows("SELECT pr_created FROM run")], [1])
+
     def test_a_session_that_opened_two_prs_lists_both_oldest_first(self):
         repo = self.repo("shop")
         sid = self.session_of_runs(repo, [

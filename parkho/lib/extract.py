@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 import units
 
 # Bump when extract() changes what it produces; ingest then re-derives L2 and L3 from L1.
-EXTRACTOR_VERSION = 12  # 2: heredocs, shell functions; 3: investigation marker; 4: command templates, hosts;
+EXTRACTOR_VERSION = 13  # 2: heredocs, shell functions; 3: investigation marker; 4: command templates, hosts;
                         # 5: hosts only from network commands, never from heredoc text; 6: hashed request words;
                         # 7: files a shell command names, the settings a blocking rule came from, a Python
                         #    traceback's error named by its last line; 8: "rejected"/"interrupted" wording read
@@ -30,6 +30,7 @@ EXTRACTOR_VERSION = 12  # 2: heredocs, shell functions; 3: investigation marker;
                         # 10: a WebFetch of an article (blog, news, press, customer stories) reaches no host
                         # 11: the token split per API request (input, cache writes, cache read) and its pricing mode
                         # 12: the pull request a `gh pr create` opened (repo and number only), also when chained
+                        # 13: event.opens_pr, read from the whole command (its own line, past 200 characters)
 
 # A prompt carrying this text was written for the investigating agent (mcp_server.py), not by you doing
 # your own work; its runs are kept out of workflows so the agent's sessions never count as repeated work.
@@ -168,13 +169,14 @@ def command_class(cmd: str) -> str:
 
 # `gh pr create` anywhere in a command, also after `git push &&`; the URL it prints names the new pull request
 # (the "/pull/new/<branch>" hint git push prints has no number, so it never matches).
-OPENS_PR = re.compile(r"(?:^|[;&|(]\s*)gh\s+pr\s+create\b")
+OPENS_PR = re.compile(r"(?:^|[;&|(\n])\s*gh\s+pr\s+create\b")
 PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)\b")
 
 
 def opens_pr(command: str | None) -> bool:
-    """Whether a shell command (or its normalized template) runs `gh pr create`."""
-    return bool(command and OPENS_PR.search(HEREDOC.sub("", command).strip().lower()))
+    """Whether a shell command runs `gh pr create`: read from the whole command, never its normalized template (which
+    joins lines and keeps only 200 characters). A new line separates commands, as `;` does."""
+    return bool(command and OPENS_PR.search(HEREDOC.sub("", command)))
 
 
 def pr_opened(output: str) -> tuple[str, int] | None:
@@ -601,6 +603,8 @@ def _tool_call(ev: dict, b: dict, base: dict, i: int) -> dict:
     if name == "Bash" and isinstance(inp.get("command"), str):
         e["command_class"] = command_class(inp["command"])
         e["command_template"] = normalize_command(inp["command"])
+        if opens_pr(inp["command"]):
+            e["opens_pr"] = 1
         files = file_args(inp["command"], ev.get("cwd"))
         if files:
             e["arg_files"] = json.dumps(files)
