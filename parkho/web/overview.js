@@ -137,6 +137,6 @@ const Overview = (() => {
   }
 
   new ResizeObserver(() => draw()).observe(plot);
-  document.addEventListener("parkho:refreshed", () => load());   // #26: new sessions were read into the store
+  // #26: after a refresh, Filters calls setQuery when something new was read or the range rolled over
   return { setQuery(q) { state.query = q; load(); }, reload: load };
 })();

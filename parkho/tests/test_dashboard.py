@@ -568,7 +568,25 @@ class Freshness(DashboardTestCase):
         self.assertEqual(self.get(f"{base}/api/freshness"), answer)
 
     def test_a_store_never_read_has_no_updated_time(self):
-        self.assertEqual(self.get(f"{self.serve()}/api/freshness"), {"updated": None})
+        self.assertEqual(self.get(f"{self.serve()}/api/freshness"), {"updated": None, "changed": None})
+
+    def test_changed_moves_only_when_a_refresh_read_something_new(self):
+        # The page reloads its table and chart only when `changed` moves, so a refresh with nothing new keeps the
+        # table where it was scrolled; `updated` moves on every read.
+        repo = self.repo("shop")
+        self.titled_session(repo, "One")
+        self.digest()
+        base = self.serve()
+        first = self.get(f"{base}/api/freshness")
+        self.assertIsNotNone(first["changed"])
+        time.sleep(1.1)                     # the times are kept to the second
+        same = self.post(f"{base}/api/refresh")
+        self.assertNotEqual(same["updated"], first["updated"])
+        self.assertEqual(same["changed"], first["changed"])
+        self.titled_session(repo, "Two", ts="2026-12-01T11:00:00Z")
+        time.sleep(1.1)
+        moved = self.post(f"{base}/api/refresh")
+        self.assertLess(datetime.fromisoformat(first["changed"]), datetime.fromisoformat(moved["changed"]))
 
     def test_clicks_at_once_all_get_the_new_session(self):
         repo = self.repo("shop")

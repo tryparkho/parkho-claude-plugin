@@ -1,6 +1,8 @@
 // "Updated Xm ago" at the right end of the header (#26). The page refreshes the store when it opens, every 5 minutes
 // while it is open, and when this button is clicked; a refresh reads only new transcript lines (POST /api/refresh).
-// After each refresh it fires `parkho:refreshed` on document (detail: {updated}), so any pane can reload its figures.
+// After each refresh it fires `parkho:refreshed` on document (detail: {updated, fresh}); fresh is true only when the
+// refresh read something new (the store's "changed" time moved). Filters handles it: it reloads the panes only when
+// fresh or when the date range rolled over midnight, so a refresh with nothing new keeps the table where it was.
 "use strict";
 
 const Freshness = (() => {
@@ -10,7 +12,7 @@ const Freshness = (() => {
   button.id = "updated";
   button.title = "Read new sessions now";
   document.getElementById("bar-tools").appendChild(button);   // last child: the right end, after range and filters
-  const state = { updated: null, busy: false };
+  const state = { updated: null, changed: null, busy: false };
 
   function ago(iso) {
     const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
@@ -35,10 +37,12 @@ const Freshness = (() => {
       const res = await fetch("/api/refresh", { method: "POST" });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error || "refresh failed");
+      const fresh = body.changed !== state.changed;
       state.updated = body.updated;
+      state.changed = body.changed;
       state.busy = false;
       show();
-      document.dispatchEvent(new CustomEvent("parkho:refreshed", { detail: { updated: body.updated } }));
+      document.dispatchEvent(new CustomEvent("parkho:refreshed", { detail: { updated: body.updated, fresh } }));
     } catch (e) {
       state.busy = false;
       show();
@@ -46,15 +50,14 @@ const Freshness = (() => {
     }
   }
 
-  // The sessions table reloads after a refresh. It lists newest first, so new sessions show at the top.
-  document.addEventListener("parkho:refreshed", () => { if (typeof Sessions !== "undefined") Sessions.reload(); });
-
   button.addEventListener("click", refresh);
-  fetch("/api/freshness").then((r) => r.json()).then((b) => { state.updated = state.updated || b.updated; show(); })
-    .catch(() => {});
   setInterval(show, 30_000);
   setInterval(refresh, EVERY_MS);
   show();
-  refresh();
+  // The store's times as the page loaded them first, so the refresh on open reloads only when it reads something new
+  fetch("/api/freshness").then((r) => r.json())
+    .then((b) => { state.updated = state.updated || b.updated; state.changed = b.changed; show(); })
+    .catch(() => {})
+    .finally(refresh);
   return { refresh };
 })();

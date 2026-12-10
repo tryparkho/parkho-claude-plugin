@@ -9,7 +9,9 @@ ingest.py, the store's one writer.
 
 API (every answer is JSON):
     GET /api/health                 {"ok": true}; the page calls it now and then, so the idle timer does not run out
-    GET /api/freshness              {"updated": UTC ISO or null}: when the store last read every transcript
+    GET /api/freshness              {"updated": UTC ISO or null, "changed": UTC ISO or null}: when the store last
+                                    read every transcript, and when that last brought something new (the page
+                                    reloads its figures only when "changed" moves)
     POST /api/refresh               reads new transcript lines into the store (the one writer is ingest.py, under its
                                     lock; one refresh at a time), then answers as /api/freshness. The page calls it on
                                     open, every 5 minutes and on a click of "Updated Xm ago"
@@ -390,16 +392,16 @@ def session_models(conn, session_ids: list[str]) -> dict[str, list[dict]]:
 
 
 def freshness(data: Path) -> dict:
-    """GET /api/freshness: when the store last read every transcript (a hook's digest or a refresh), UTC ISO;
-    null before the first read."""
+    """GET /api/freshness: when the store last read every transcript (a hook's digest or a refresh), and when a read
+    last changed what the store holds (rolled it up); UTC ISO, null before the first."""
     conn = hook_io.open_store(data)
     if conn is None:
-        return {"updated": None}
+        return {"updated": None, "changed": None}
     try:
-        row = conn.execute("SELECT value FROM meta WHERE key = 'read_at'").fetchone()
+        meta = dict(conn.execute("SELECT key, value FROM meta WHERE key IN ('read_at', 'changed_at')").fetchall())
     finally:
         conn.close()
-    return {"updated": row[0] if row else None}
+    return {"updated": meta.get("read_at"), "changed": meta.get("changed_at")}
 
 
 API = {"/api/sessions": sessions, "/api/daily": daily, "/api/filters": filters}

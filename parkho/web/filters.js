@@ -164,14 +164,23 @@ const Filters = (() => {
       state.firstDay = body.first_day;
       Object.keys(KINDS).forEach((k) => { state.options[k] = body[k] || []; });
       renderChips();
-      if (state.preset === "all") setPreset("all");   // its start is the first day, known only now
     } catch (e) { /* the table says when the server is gone */ }
   }
 
   [state.from, state.to] = presetRange(state.preset);
   span.textContent = `${short(state.from)} – ${short(state.to)}`;
-  loadOptions();
-  document.addEventListener("parkho:refreshed", loadOptions);   // a new repo or an earlier first day
+  loadOptions().then(() => { if (state.preset === "all") setPreset("all"); });   // its start is known only now
+
+  // After a refresh (freshness.js) the panes reload once, only when it read something new (a new session, repo or
+  // earlier first day) or when the range moved: a preset ends today, so it rolls over at midnight.
+  document.addEventListener("parkho:refreshed", async (e) => {
+    const fresh = Boolean(e.detail && e.detail.fresh);
+    if (fresh) await loadOptions();
+    const [from, to] = presetRange(state.preset);   // custom: the dates stay
+    const moved = from !== state.from || to !== state.to;
+    [state.from, state.to] = [from, to];
+    if (fresh || moved) changed();
+  });
 
   // The range and chosen filters in words, for the chat's context chip: "Last 30 days · Repo: shop".
   function describe() {

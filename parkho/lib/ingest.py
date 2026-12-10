@@ -568,6 +568,8 @@ def run(root: Path, data_dir: Path, quiet: bool = False, session: str | None = N
         totals["copies_changed"] = mark_copies(conn)
         totals.update(rollup.rebuild(conn))  # L4 to L6, in full: cheap, and keeps global facts consistent
         conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('rollup_code', ?)", (rollup_code(conn),))
+        # the dashboard reloads its figures only when this moves
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('changed_at', ?)", (read_at,))
         _mark_read(conn, read_at, session)  # in the same commit: a reader never sees the time before the sessions
         conn.execute("COMMIT")
     except BaseException:
