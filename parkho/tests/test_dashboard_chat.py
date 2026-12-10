@@ -316,6 +316,13 @@ class SqlTool(ChatTestCase):
         [res] = self.tool_results("SELECT j.value, count(*) FROM run, json_each(run.tools) j GROUP BY 1")
         self.assertTrue(res["ok"], res)
 
+    def test_it_groups_cost_by_work_type(self):
+        self.titled_session(self.repo("shop"), "Billing", ts=recent(1))
+        self.digest()
+        [res] = self.tool_results("SELECT w.work_type, count(DISTINCT w.session_id) AS n, sum(r.cost_usd) AS cost "
+                                  "FROM session_work_type w JOIN run r USING (session_id) GROUP BY w.work_type")
+        self.assertTrue(res["ok"], res)
+
     def test_it_refuses_writes_and_transcript_text(self):
         sid = self.titled_session(self.repo("shop"), "Billing", ts=recent(1))
         self.digest()

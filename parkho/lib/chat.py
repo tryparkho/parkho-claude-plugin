@@ -57,6 +57,8 @@ How to answer
 Words (use these, not their synonyms)
 - Session: one Claude Code conversation, start to end, holding one or more runs (not "trace" or "chat").
 - Run: one request of the user's and the follow-ups that continue it.
+- Work type: the kind of work a session did (session_work_type): code change, testing, documentation, code review,
+  question or other. A session can have two, so a sum over all types counts it twice; rank = 1 counts it once.
 - Workflow: a job the user does again and again; its runs are grouped in workflow_run.
 - Struggle: signs the agent had a hard time in a run (tool errors, retries, the user's corrections).
 - Step-ins: times the user had to step in during a run (run.step_ins).

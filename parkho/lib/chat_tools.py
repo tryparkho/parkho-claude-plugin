@@ -35,8 +35,8 @@ SQL_TIMEOUT_S = 10          # a query still running after this is stopped
 
 # The tables the agent may read: the store's metadata, written by code. Text-like tables (error and command
 # templates, lessons) and the evidence store are left out on purpose.
-TABLES = ("session", "run", "task", "turn", "event", "workflow", "workflow_run", "opportunity", "fix_forecast",
-          "decision")
+TABLES = ("session", "session_work_type", "run", "task", "turn", "event", "workflow", "workflow_run", "opportunity",
+          "fix_forecast", "decision")
 
 DATA = [hook_io.default_data_dir()]
 
