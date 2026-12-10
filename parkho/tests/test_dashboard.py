@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -255,4 +256,69 @@ class Server(DashboardTestCase):
             self.get(f"{self.serve()}/api/sessions")
         self.assertEqual(e.exception.code, 503)
         self.assertIn("No store yet", json.loads(e.exception.read())["error"])
+        e.exception.close()
+
+
+class Freshness(DashboardTestCase):
+    """#26: the page refreshes the store on open, every 5 minutes and on a click of "Updated Xm ago"."""
+
+    def post(self, url: str) -> dict:
+        req = urllib.request.Request(url, data=b"", method="POST")
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read())
+
+    def test_a_new_session_appears_after_a_refresh(self):
+        repo = self.repo("shop")
+        old = self.titled_session(repo, "Already read", ts="2026-12-01T10:00:00Z")
+        self.digest()
+        base = self.serve()
+        new = self.titled_session(repo, "Written since", ts="2026-12-01T11:00:00Z")
+        url = f"{base}/api/sessions?from=2026-12-01&to=2026-12-01"
+        self.assertEqual([r["session_id"] for r in self.get(url)["sessions"]], [old])
+        self.post(f"{base}/api/refresh")
+        self.assertEqual([r["session_id"] for r in self.get(url)["sessions"]], [new, old])
+
+    def test_updated_is_when_the_store_last_read_the_transcripts(self):
+        self.titled_session(self.repo("shop"), "One")
+        before = datetime.now(timezone.utc).replace(microsecond=0)
+        self.digest()                       # a hook's digest counts too, not only the page's refreshes
+        base = self.serve()
+        updated = datetime.fromisoformat(self.get(f"{base}/api/freshness")["updated"])
+        self.assertLessEqual(before, updated)
+        self.assertLess(updated - before, timedelta(seconds=30))
+        time.sleep(1.1)                     # the time is kept to the second
+        answer = self.post(f"{base}/api/refresh")
+        self.assertLess(updated, datetime.fromisoformat(answer["updated"]))
+        self.assertEqual(self.get(f"{base}/api/freshness"), answer)
+
+    def test_a_store_never_read_has_no_updated_time(self):
+        self.assertEqual(self.get(f"{self.serve()}/api/freshness"), {"updated": None})
+
+    def test_clicks_at_once_all_get_the_new_session(self):
+        repo = self.repo("shop")
+        self.titled_session(repo, "Already read")
+        self.digest()
+        base = self.serve()
+        new = self.titled_session(repo, "Written since", ts="2026-12-01T11:00:00Z")
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            answers = list(pool.map(lambda _: self.post(f"{base}/api/refresh"), range(4)))
+        self.assertTrue(all(a["updated"] for a in answers))
+        ids = [r["session_id"] for r in self.get(f"{base}/api/sessions?from=2026-12-01&to=2026-12-01")["sessions"]]
+        self.assertEqual(ids[0], new)
+
+    def test_the_page_loads_the_updated_button_script(self):
+        base = self.serve()
+        with urllib.request.urlopen(f"{base}/", timeout=10) as r:
+            self.assertIn('src="/freshness.js"', r.read().decode())
+        with urllib.request.urlopen(f"{base}/freshness.js", timeout=10) as r:
+            self.assertIn("/api/refresh", r.read().decode())
+
+    def test_a_refresh_from_another_site_is_refused(self):
+        base = self.serve()
+        req = urllib.request.Request(f"{base}/api/refresh", data=b"", method="POST",
+                                     headers={"Origin": "https://evil.example"})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req, timeout=10)
+        self.assertEqual(e.exception.code, 403)
         e.exception.close()

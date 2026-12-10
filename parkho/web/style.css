@@ -40,3 +40,8 @@ td.col-title { max-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #chat-messages .note { padding: 10px 0; }
 #chat-input { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
               background: var(--bg); color: var(--text); font: inherit; }
+#bar-tools { display: flex; align-items: center; gap: 8px; }
+#updated { margin-left: auto; border: none; background: none; color: var(--muted); font: inherit; cursor: pointer;
+           padding: 4px 6px; border-radius: 6px; white-space: nowrap; }
+#updated:hover { color: var(--text); background: var(--hover); }
+#updated[aria-busy="true"] { cursor: progress; }
