@@ -1,0 +1,348 @@
+"""The dashboard's chat pane (#27): questions answered by a claude -p agent with one read-only SQL tool.
+
+Tests go through the dashboard server's HTTP API, started as a subprocess on a fixture store, with a scripted fake
+`claude` (PSL_CLAUDE_BIN) in place of the real one. The fake follows a script of steps: it starts the real chat tool
+server named in its --mcp-config and calls it for each `sql` step, so the tool's refusals are the real ones, and it
+prints stream-json events as claude -p does. The page itself is checked by hand in the browser.
+"""
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from tests.test_dashboard import DashboardTestCase
+
+FAKE = r'''#!PYTHON
+"""A scripted stand-in for `claude -p --output-format stream-json`."""
+import json, os, subprocess, sys
+argv = sys.argv[1:]
+with open(os.environ["FAKE_CLAUDE_OUT"], "a") as fh:
+    fh.write(json.dumps({"argv": argv, "cwd": os.getcwd()}) + "\n")
+script = json.load(open(os.environ["FAKE_AGENT_SCRIPT"]))
+sid = argv[argv.index("--session-id") + 1] if "--session-id" in argv else argv[argv.index("--resume") + 1]
+cfg = json.loads(argv[argv.index("--mcp-config") + 1])
+emit = lambda ev: (sys.stdout.write(json.dumps(ev) + "\n"), sys.stdout.flush())
+emit({"type": "system", "subtype": "init", "session_id": sid, "tools": [], "mcp_servers": []})
+server, last, n = None, "", 0
+for step in script:
+    n += 1
+    if "exit" in step:
+        sys.exit(step["exit"])
+    if "wait_for" in step:      # holds the run until the test creates this file
+        while not os.path.exists(step["wait_for"]):
+            __import__("time").sleep(0.05)
+    if "tool" in step:
+        if server is None:
+            spec = cfg["mcpServers"]["dash"]
+            server = subprocess.Popen([spec["command"], *spec.get("args", [])], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, text=True)
+            server.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                                           "params": {"protocolVersion": "2025-06-18"}}) + "\n")
+            server.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+            server.stdin.flush()
+            server.stdout.readline()
+        server.stdin.write(json.dumps({"jsonrpc": "2.0", "id": n, "method": "tools/call",
+                                       "params": {"name": step["tool"], "arguments": step["input"]}}) + "\n")
+        server.stdin.flush()
+        reply = json.loads(server.stdout.readline())
+        res = reply.get("result") or {"content": [{"type": "text", "text": reply["error"]["message"]}], "isError": True}
+        last = res["content"][0]["text"]
+        uid = f"toolu_{n}"
+        emit({"type": "assistant", "session_id": sid, "message": {"id": f"msg_{n}", "role": "assistant", "content": [
+            {"type": "tool_use", "id": uid, "name": "mcp__dash__" + step["tool"], "input": step["input"]}]}})
+        emit({"type": "user", "session_id": sid, "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": uid, "content": res["content"],
+             "is_error": bool(res.get("isError"))}]}})
+    if "text" in step:
+        text = step["text"].replace("{result}", last.splitlines()[-1] if last else "")
+        half = len(text) // 2
+        for part in (text[:half], text[half:]):
+            emit({"type": "stream_event", "session_id": sid, "event": {"type": "content_block_delta", "index": 0,
+                                                                       "delta": {"type": "text_delta", "text": part}}})
+        emit({"type": "assistant", "session_id": sid, "message": {"id": f"msg_{n}", "role": "assistant",
+                                                                  "content": [{"type": "text", "text": text}]}})
+if server:
+    server.stdin.close()
+    server.wait()
+emit({"type": "result", "subtype": "success", "is_error": False, "duration_ms": 3400, "session_id": sid,
+      "total_cost_usd": 0.01, "result": ""})
+'''
+
+
+class ChatTestCase(DashboardTestCase):
+    """The dashboard server with the scripted fake claude on PATH."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        fake = self.write(self.tmp / "bin" / "claude", FAKE.replace("PYTHON", __import__("sys").executable))
+        fake.chmod(0o755)
+        self.calls_file = self.tmp / "claude-calls.jsonl"
+        self.script_file = self.tmp / "agent-script.json"
+        os.environ["PSL_CLAUDE_BIN"] = str(fake)   # restored by StoreTestCase
+        for k, v in (("FAKE_CLAUDE_OUT", str(self.calls_file)), ("FAKE_AGENT_SCRIPT", str(self.script_file))):
+            os.environ[k] = v
+            self.addCleanup(os.environ.pop, k, None)
+
+    def script(self, *steps: dict) -> None:
+        """What the fake agent does on the next question."""
+        self.script_file.write_text(json.dumps(list(steps)))
+
+    def calls(self) -> list[dict]:
+        if not self.calls_file.exists():
+            return []
+        return [json.loads(x) for x in self.calls_file.read_text().splitlines()]
+
+    def post(self, url: str, body: dict) -> urllib.request.Request:
+        return urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                      headers={"Content-Type": "application/json"})
+
+    def ask(self, base: str, question: str) -> list[dict]:
+        """POST /api/chat; the answer's stream, one event per line."""
+        with urllib.request.urlopen(self.post(f"{base}/api/chat", {"question": question}), timeout=30) as r:
+            self.assertEqual(r.headers.get_content_type(), "application/x-ndjson")
+            return [json.loads(line) for line in r if line.strip()]
+
+    @staticmethod
+    def text(events: list[dict]) -> str:
+        return "".join(e["text"] for e in events if e["type"] == "text")
+
+
+def recent(days: int) -> str:
+    return (datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
+            - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class Answers(ChatTestCase):
+
+    def test_a_question_gets_a_streamed_answer_from_the_store(self):
+        repo = self.repo("shop")
+        # last week: $0.035 + $0.0125; three weeks ago: not counted
+        self.titled_session(repo, "Billing", ts=recent(2), usage={"input_tokens": 1000, "cache_creation_input_tokens": 2000,
+                                                                  "cache_read_input_tokens": 10000, "output_tokens": 500})
+        self.titled_session(repo, "Docs", ts=recent(5), usage={"input_tokens": 0, "output_tokens": 500})
+        self.titled_session(repo, "Old", ts=recent(21), usage={"input_tokens": 0, "output_tokens": 9000})
+        self.digest()
+        self.script({"tool": "sql", "input": {"query": "SELECT round(sum(cost_usd), 4) AS spent FROM run "
+                                                        "WHERE day >= date('now', 'localtime', '-7 days')"}},
+                    {"text": "You spent an estimated ${result} last week."})
+        events = self.ask(self.serve(), "how much did we spend last week?")
+        self.assertEqual(self.text(events), "You spent an estimated $0.0475 last week.")
+        self.assertGreater(len([e for e in events if e["type"] == "text"]), 1)   # streamed in pieces, not doubled
+        done = events[-1]
+        self.assertEqual(done["type"], "done")
+        self.assertEqual(done["seconds"], 3)
+
+
+class Conversation(ChatTestCase):
+
+    def flag(self, call: dict, name: str) -> str | None:
+        argv = call["argv"]
+        return argv[argv.index(name) + 1] if name in argv else None
+
+    def test_a_follow_up_continues_the_same_claude_session(self):
+        base = self.serve()
+        self.script({"text": "First answer."})
+        self.ask(base, "how much did we spend?")
+        self.script({"text": "Second answer."})
+        self.ask(base, "and the week before?")
+        first, second = self.calls()
+        chat_id = self.flag(first, "--session-id")
+        self.assertIsNotNone(chat_id)
+        self.assertIsNone(self.flag(first, "--resume"))
+        self.assertEqual(self.flag(second, "--resume"), chat_id)
+        self.assertIsNone(self.flag(second, "--session-id"))
+        self.assertEqual(second["cwd"], first["cwd"])        # --resume finds the session from the same folder
+        self.assertEqual(first["argv"][-1], "how much did we spend?")
+        self.assertEqual(second["argv"][-1], "and the week before?")
+
+    def test_new_chat_starts_a_fresh_session(self):
+        base = self.serve()
+        self.script({"text": "First answer."})
+        self.ask(base, "how much did we spend?")
+        with urllib.request.urlopen(self.post(f"{base}/api/chat/new", {}), timeout=10) as r:
+            fresh = json.loads(r.read())
+        self.assertEqual(fresh["messages"], [])
+        self.assertEqual(self.get(f"{base}/api/chat")["messages"], [])
+        self.ask(base, "a new question")
+        first, second = self.calls()
+        self.assertIsNone(self.flag(second, "--resume"))
+        self.assertEqual(self.flag(second, "--session-id"), fresh["chat_id"])
+        self.assertNotEqual(fresh["chat_id"], self.flag(first, "--session-id"))
+
+    def test_the_current_chat_survives_a_reload_and_a_server_restart(self):
+        base = self.serve()
+        self.script({"tool": "sql", "input": {"query": "SELECT 1"}}, {"text": "The answer."})
+        self.ask(base, "how much did we spend?")
+        for url in (base, self.serve()):
+            chat = self.get(f"{url}/api/chat")
+            self.assertFalse(chat["busy"])
+            self.assertEqual([(m["role"], m["text"]) for m in chat["messages"]],
+                             [("user", "how much did we spend?"), ("assistant", "The answer.")])
+            self.assertEqual(chat["messages"][1]["seconds"], 3)
+            self.assertEqual(self.flag(self.calls()[0], "--session-id"), chat["chat_id"])
+
+    def test_chat_runs_work_where_ingest_never_reads(self):
+        base = self.serve()
+        self.script({"text": "ok"})
+        self.ask(base, "hello")
+        cwd = Path(self.calls()[0]["cwd"])
+        self.assertTrue(str(cwd).startswith(str(self.data / "replays") + os.sep), cwd)
+
+
+class Agent(ChatTestCase):
+    """How the agent is started: on the user's plan, with the chat tool server only."""
+
+    def test_the_agent_gets_only_the_chat_tools_and_none_of_the_users_setup(self):
+        base = self.serve()
+        self.script({"text": "ok"})
+        self.ask(base, "hello")
+        argv = self.calls()[0]["argv"]
+        at = lambda flag: argv[argv.index(flag) + 1]  # noqa: E731
+        self.assertNotIn("--bare", argv)              # --bare needs an API key; the plan's login is used
+        self.assertEqual(at("--setting-sources"), "")
+        self.assertIn("--strict-mcp-config", argv)
+        self.assertEqual(at("--tools"), "")
+        self.assertEqual(at("--allowedTools"), "mcp__dash__sql")
+        self.assertEqual(at("--output-format"), "stream-json")
+        servers = json.loads(at("--mcp-config"))["mcpServers"]
+        self.assertEqual(list(servers), ["dash"])
+        self.assertTrue(servers["dash"]["args"][0].endswith("chat_tools.py"))
+        self.assertEqual(servers["dash"]["args"][1:], ["--data", str(self.data)])
+
+    def test_the_agent_is_told_the_words_the_tables_and_to_say_estimated(self):
+        base = self.serve()
+        self.script({"text": "ok"})
+        self.ask(base, "hello")
+        argv = self.calls()[0]["argv"]
+        prompt = argv[argv.index("--system-prompt") + 1]
+        self.assertIn('"estimated"', prompt)
+        for word in ("Session:", "Run:", "Workflow:", "Step-ins:"):
+            self.assertIn(word, prompt)
+        for table in ("CREATE TABLE session (", "CREATE TABLE run (", "CREATE TABLE fix_forecast ("):
+            self.assertIn(table, prompt)
+        self.assertNotIn("ev.record", prompt)
+
+
+class Failures(ChatTestCase):
+
+    def test_a_run_that_stops_early_says_so_and_keeps_what_it_said(self):
+        base = self.serve()
+        self.script({"text": "Part of an answer"}, {"exit": 1})
+        events = self.ask(base, "how much did we spend?")
+        self.assertEqual(self.text(events), "Part of an answer")
+        self.assertEqual([e["type"] for e in events[-2:]], ["error", "done"])
+        [_, answer] = self.get(f"{base}/api/chat")["messages"]
+        self.assertEqual(answer["text"], "Part of an answer")
+        self.assertIn("stopped", answer["error"])
+
+    def test_with_no_claude_command_it_says_so(self):
+        os.environ["PSL_CLAUDE_BIN"] = ""
+        self.addCleanup(os.environ.__setitem__, "PATH", os.environ["PATH"])
+        os.environ["PATH"] = str(self.tmp / "empty")
+        base = self.serve()
+        events = self.ask(base, "hello")
+        self.assertEqual([e["type"] for e in events], ["error", "done"])
+        self.assertIn("claude", events[0]["error"])
+
+    def test_one_question_at_a_time(self):
+        base = self.serve()
+        go = self.tmp / "go"
+        self.script({"text": "Slow answer"}, {"wait_for": str(go)})
+        import threading
+        first: list = []
+        t = threading.Thread(target=lambda: first.extend(self.ask(base, "first")))
+        t.start()
+        try:
+            for _ in range(200):
+                if self.get(f"{base}/api/chat")["busy"]:
+                    break
+                __import__("time").sleep(0.05)
+            self.assertTrue(self.get(f"{base}/api/chat")["busy"])
+            for path, body in (("/api/chat", {"question": "second"}), ("/api/chat/new", {})):
+                with self.assertRaises(urllib.error.HTTPError) as e:
+                    urllib.request.urlopen(self.post(f"{base}{path}", body), timeout=10)
+                self.assertEqual(e.exception.code, 409, path)
+                e.exception.close()
+        finally:
+            go.write_text("")
+            t.join(timeout=30)
+        self.assertEqual(self.text(first), "Slow answer")
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_a_post_from_another_site_is_refused(self):
+        base = self.serve()
+        self.script({"text": "ok"})
+        for headers in ({"Content-Type": "text/plain"},
+                        {"Content-Type": "application/json", "Origin": "http://evil.example"},
+                        {"Content-Type": "application/json", "Origin": "http://127.0.0.1:1"}):
+            req = urllib.request.Request(f"{base}/api/chat", data=b'{"question": "hi"}', method="POST",
+                                         headers=headers)
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(req, timeout=10)
+            self.assertEqual(e.exception.code, 403, headers)
+            e.exception.close()
+        self.assertEqual(self.calls(), [])
+
+    def test_an_empty_question_is_refused(self):
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(self.post(f"{self.serve()}/api/chat", {"question": "  "}), timeout=10)
+        self.assertEqual(e.exception.code, 400)
+        e.exception.close()
+
+
+class SqlTool(ChatTestCase):
+    """The agent's one tool reads the store's metadata only: no writes, no transcript text."""
+
+    def tool_results(self, *queries: str) -> list[dict]:
+        self.script(*[{"tool": "sql", "input": {"query": q}} for q in queries], {"text": "done"})
+        events = self.ask(self.serve(), "try these")
+        return [e for e in events if e["type"] == "tool"]
+
+    def test_it_reads_the_metadata_tables(self):
+        self.titled_session(self.repo("shop"), "Billing", ts=recent(1))
+        self.digest()
+        [res] = self.tool_results("WITH s AS (SELECT session_id FROM session) "
+                                  "SELECT count(*) AS n, sum(r.tokens_output) AS out FROM s JOIN run r USING (session_id)")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["name"], "sql")
+
+    def test_it_reads_json_columns_with_json_each(self):
+        self.titled_session(self.repo("shop"), "Billing", ts=recent(1))
+        self.digest()
+        [res] = self.tool_results("SELECT j.value, count(*) FROM run, json_each(run.tools) j GROUP BY 1")
+        self.assertTrue(res["ok"], res)
+
+    def test_it_refuses_writes_and_transcript_text(self):
+        sid = self.titled_session(self.repo("shop"), "Billing", ts=recent(1))
+        self.digest()
+        evidence = self.data / "evidence.sqlite"
+        refused = ["DELETE FROM session",
+                   "UPDATE session SET title = 'x'",
+                   "WITH x AS (SELECT 1) INSERT INTO setting (key, value) SELECT 'a', 'b' FROM x",
+                   f"ATTACH DATABASE '{evidence}' AS ev",
+                   f"SELECT * FROM (SELECT 1) WHERE 0 UNION SELECT count(*) FROM pragma_database_list",
+                   "SELECT * FROM ev.record",
+                   "SELECT template FROM error_template",
+                   "SELECT template FROM command_template",
+                   "SELECT name FROM sqlite_master",
+                   "SELECT load_extension('x')",
+                   "SELECT 1; DROP TABLE session",
+                   "PRAGMA query_only = OFF"]
+        results = self.tool_results(*refused)
+        self.assertEqual(len(results), len(refused))
+        for q, res in zip(refused, results):
+            self.assertFalse(res["ok"], q)
+            self.assertTrue(res["error"], q)
+        self.assertEqual(self.rows("SELECT session_id, title FROM session"), [{"session_id": sid, "title": "Billing"}])
+        self.assertEqual(self.rows("SELECT count(*) AS n FROM setting WHERE key = 'a'"), [{"n": 0}])
+
+    def test_a_refusal_says_why_so_the_agent_can_change_its_query(self):
+        self.titled_session(self.repo("shop"), "Billing", ts=recent(1))
+        self.digest()
+        write, text = self.tool_results("DELETE FROM session", "SELECT template FROM error_template")
+        self.assertIn("SELECT", write["error"])
+        self.assertIn("transcript text", text["error"])
