@@ -207,7 +207,7 @@ class Agent(ChatTestCase):
         self.assertIn("--strict-mcp-config", argv)
         self.assertEqual(at("--tools"), "")
         allowed = argv[argv.index("--allowedTools") + 1:argv.index("--permission-mode")]
-        self.assertEqual(allowed, ["mcp__dash__sql", "mcp__dash__fixes", "mcp__dash__recommend"])
+        self.assertEqual(allowed, ["mcp__dash__sql", "mcp__dash__figure", "mcp__dash__fixes", "mcp__dash__recommend"])
         self.assertEqual(at("--output-format"), "stream-json")
         servers = json.loads(at("--mcp-config"))["mcpServers"]
         self.assertEqual(list(servers), ["dash"])
@@ -356,6 +356,100 @@ class SqlTool(ChatTestCase):
         self.assertIn("transcript text", text["error"])
 
 
+class Figures(ChatTestCase):
+    """The figure tool (#28): the agent sends a figure spec, the server checks it and the page draws it."""
+
+    def figures(self, *specs: dict, text: str = "Here it is.") -> tuple[list[dict], list[dict], str]:
+        """One question whose agent writes text, then calls the figure tool with each spec;
+        -> (the figures streamed, the tool events, the server's base URL)."""
+        self.script({"text": text}, *[{"tool": "figure", "input": s} for s in specs])
+        base = self.serve()
+        events = self.ask(base, "show me")
+        return ([e["figure"] for e in events if e["type"] == "figure"],
+                [e for e in events if e["type"] == "tool"], base)
+
+    def test_a_bar_figure_reaches_the_page(self):
+        spec = {"type": "bar", "title": "Cost by work type", "unit": "usd",
+                "bars": [{"label": "Documentation", "value": 102.56}, {"label": "Testing", "value": 70.85}]}
+        [figure], [tool], _ = self.figures(spec)
+        self.assertTrue(tool["ok"], tool)
+        self.assertEqual(tool["name"], "figure")
+        self.assertEqual(figure, spec)
+
+    def test_a_line_figure_reaches_the_page(self):
+        spec = {"type": "line", "title": "Sessions per day", "unit": "count",
+                "points": [{"x": "2026-12-01", "y": 3}, {"x": "2026-12-02", "y": 0}, {"x": "2026-12-03", "y": 5}]}
+        [figure], _, _ = self.figures(spec)
+        self.assertEqual(figure, spec)
+
+    def test_a_table_figure_reaches_the_page(self):
+        spec = {"type": "table", "title": "Costliest sessions",
+                "columns": [{"label": "Session"}, {"label": "Cost", "unit": "usd"}, {"label": "Runs", "unit": "count"}],
+                "rows": [["Billing", 4.2, 3], ["Docs", 1.05, 1], [None, 0.5, 2]]}
+        [figure], _, _ = self.figures(spec)
+        self.assertEqual(figure, spec)
+
+    def test_a_number_figure_reaches_the_page(self):
+        spec = {"type": "number", "label": "Estimated spend, last 7 days", "value": 42.1, "unit": "usd",
+                "note": "at API prices"}
+        [figure], _, _ = self.figures(spec)
+        self.assertEqual(figure, spec)
+
+    def test_fields_the_page_does_not_draw_are_dropped(self):
+        [figure], _, _ = self.figures({"type": "number", "label": "Sessions", "value": 7, "unit": "count",
+                                       "html": "<img src=x onerror=alert(1)>", "bars": []})
+        self.assertEqual(figure, {"type": "number", "label": "Sessions", "value": 7, "unit": "count"})
+
+    def test_an_invalid_spec_is_refused_and_the_agent_is_told_why(self):
+        bad = [({"type": "pie", "title": "x"}, "type must be one of"),
+               ({"type": "bar", "title": "x", "unit": "usd", "bars": [{"label": "a", "value": "12"}]}, "number"),
+               ({"type": "bar", "title": "x", "unit": "usd",
+                 "bars": [{"label": str(i), "value": i} for i in range(9)]}, "Other"),
+               ({"type": "bar", "title": "x", "unit": "dollars", "bars": [{"label": "a", "value": 1}]}, "unit"),
+               ({"type": "line", "title": "x", "unit": "count", "points": [{"x": "2026-12-01", "y": 1}]}, "at least 2"),
+               ({"type": "table", "title": "x", "columns": [{"label": "a"}, {"label": "b"}], "rows": [["only one"]]},
+                "2 cells"),
+               ({"type": "table", "title": "x", "columns": [{"label": "a", "unit": "usd"}], "rows": [["$4"]]},
+                "number"),
+               ({"type": "table", "title": "x", "columns": [{"label": "a"}], "rows": [[str(i)] for i in range(21)]},
+                "at most 20"),
+               ({"type": "number", "label": "Spend", "unit": "usd"}, "value")]
+        figures, tools, _ = self.figures(*[spec for spec, _ in bad])
+        self.assertEqual(figures, [])
+        self.assertEqual(len(tools), len(bad))
+        for (spec, why), tool in zip(bad, tools):
+            self.assertFalse(tool["ok"], spec)
+            self.assertIn(why, tool["error"], spec)
+
+    def test_at_most_four_figures_per_answer(self):
+        spec = {"type": "number", "label": "Sessions", "value": 7, "unit": "count"}
+        figures, tools, _ = self.figures(*[spec] * 5)
+        self.assertEqual(len(figures), 4)
+        self.assertFalse(tools[-1]["ok"])
+        self.assertIn("at most 4", tools[-1]["error"])
+
+    def test_figures_are_kept_with_the_answer(self):
+        spec = {"type": "bar", "title": "Cost by work type", "unit": "usd", "bars": [{"label": "Testing", "value": 1}]}
+        _, _, base = self.figures(spec, text="Testing costs the most.")
+        [_, answer] = self.get(f"{base}/api/chat")["messages"]
+        self.assertEqual(answer["text"], "Testing costs the most.")
+        self.assertEqual(answer["figures"], [spec])
+
+    def test_the_agent_may_use_the_figure_tool_and_is_told_when(self):
+        self.figures()
+        argv = self.calls()[0]["argv"]
+        allowed = argv[argv.index("--allowedTools") + 1:argv.index("--permission-mode")]
+        self.assertIn("mcp__dash__figure", allowed)
+        prompt = argv[argv.index("--system-prompt") + 1]
+        for kind in ("bar", "line", "table", "number"):
+            self.assertIn(f"- {kind}:", prompt)
+
+    def test_the_page_loads_the_figure_drawing_script(self):
+        base = self.serve()
+        with urllib.request.urlopen(f"{base}/", timeout=10) as r:
+            self.assertIn('src="/figures.js"', r.read().decode())
+        with urllib.request.urlopen(f"{base}/figures.js", timeout=10) as r:
+            self.assertIn("Figures", r.read().decode())
 class Recommendations(ChatTestCase):
     """#30: an answer may end with a Recommendation, drawn first from the fixes Parkho already found."""
 

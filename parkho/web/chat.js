@@ -1,8 +1,8 @@
 // The chat pane (right): questions about the user's sessions, answered by a Claude Code agent on their plan (#27).
 // The server keeps the current chat (GET /api/chat), so a reload shows it again. An answer streams from
 // POST /api/chat as JSON lines: text pieces, tool calls, an error, then "done" with the seconds it took.
-// A "recommendation" event (#30) is shown after the text as its own block. Kinds this page does not know (figures come
-// later) are ignored. Text always goes in via textContent.
+// Figures (#28) are drawn by figures.js under the text; a "recommendation" event (#30) is shown after them as its
+// own block. Kinds this page does not know are ignored. Text always goes in via textContent.
 // Context chips (#29) above the box go with every question: the dashboard's range and filters (Filters.query(),
 // whatever filters exist) and a Session clicked in the table. Removed, the question covers all history; a change of
 // range or filters brings the range chip back. The server checks the context and words it for the agent.
@@ -98,10 +98,12 @@ const Chat = (() => {
     const box = el("div", "msg");
     const status = el("div", "msg-status");
     const body = el("div", "msg-agent");
-    box.append(status, body);
+    const figures = el("div", "msg-figures");   // under the text: the answer is text, then figures (#28)
+    box.append(status, body, figures);
     list.appendChild(box);
     return {
       status, body,
+      figure(spec) { const f = Figures.draw(spec); if (f) figures.appendChild(f); },
       error(text) { box.appendChild(el("div", "msg-error", text)); },
       recommend(rec) {
         box.querySelector(".msg-rec")?.remove();
@@ -119,6 +121,7 @@ const Chat = (() => {
       const a = addAnswer();
       a.status.textContent = worked(m.seconds);
       a.body.textContent = m.text;
+      (m.figures || []).forEach(a.figure);
       if (m.recommendation) a.recommend(m.recommendation);
       if (m.error) a.error(m.error);
     }
@@ -180,6 +183,7 @@ const Chat = (() => {
           if (!line) continue;
           const ev = JSON.parse(line);
           if (ev.type === "text") { a.body.textContent += ev.text; scrollDown(); }
+          else if (ev.type === "figure") { a.figure(ev.figure); scrollDown(); }
           else if (ev.type === "recommendation") { a.recommend(ev); scrollDown(); }
           else if (ev.type === "error") a.error(ev.error);
           else if (ev.type === "done") { done = true; clearInterval(timer); a.status.textContent = worked(ev.seconds); }
@@ -249,7 +253,6 @@ const Chat = (() => {
 
   load();
   renderContext();
-  // Later tickets add figures (#28) to the answer here.
   return {
     ask: (q) => { if (!busy) { setBusy(true); ask(q); } },
     focus: () => input.focus(),

@@ -11,6 +11,8 @@ ask() turns claude's stream-json into the page's stream, one JSON object per lin
     {"type": "text", "text": "..."}                         a piece of the answer; pieces are appended in order
     {"type": "tool", "name": "sql", "input": {...}, "ok": true}
     {"type": "tool", "name": "sql", "input": {...}, "ok": false, "error": "refused: ..."}
+    {"type": "figure", "figure": {...}}                     a figure the agent showed (#28): a spec checked by
+                                                            chat_tools.figure_spec, drawn under the answer's text
     {"type": "recommendation", "kind": "fix", "label": "From a fix Parkho found", "text": "...",
      "fix": {"id", "title", "saving", "command", "repo", "workflow", "tested"}}
     {"type": "recommendation", "kind": "general", "label": "General advice: ...", "text": "...", "fix": null}
@@ -18,7 +20,8 @@ ask() turns claude's stream-json into the page's stream, one JSON object per lin
                                                             shown after the text, kept as the answer's "recommendation"
     {"type": "error", "error": "..."}                       the run failed; the answer so far stays
     {"type": "done", "seconds": 3, "chat_id": "..."}        always last: "Worked for 3s"
-Later kinds (#28 figures) are added here as new "type"s; the page ignores types it does not know.
+Later kinds are added here as new "type"s; the page ignores types it does not know. A saved answer keeps its figures
+in "figures" (absent when it has none).
 
 Standard library only. Python 3.9 or newer.
 """
@@ -51,7 +54,7 @@ LIB = Path(__file__).resolve().parent
 RULES = """You answer questions about the user's Claude Code history in the chat pane of the Parkho dashboard.
 
 How to answer
-- Get every figure from the sql tool; never guess one. If the data cannot answer, say what is missing.
+- Get every number from the sql tool; never guess one. If the data cannot answer, say what is missing.
 - Lead with the answer in one or two sentences. Add a few short lines only if they help. Plain text, no headings.
 - Every cost is at API prices: what the tokens would cost through the API, not what the user's plan bills. Always
   call a cost "estimated" (for example "an estimated $4.20").
@@ -59,6 +62,23 @@ How to answer
 - Dates: run.day is the local date a run started. session.start_ts is UTC; use date(start_ts, 'localtime') for its
   local day. "Last week" means the last 7 days up to today unless the user says otherwise.
 
+Figures (the figure tool)
+- Answer shape: your text first, then figures (then a Recommendation, if any). The page draws each figure under
+  your text, in its own style.
+- Show a figure when it says more than a sentence: a comparison, a trend, or several rows. A question with one
+  number as its answer needs no figure, or a number figure only when it is the headline. One or two figures is
+  usually enough (at most 4). Do not repeat a figure's values as a list in your text; say what it shows.
+- Pick the type by the job:
+  - bar: compare a few categories on one measure (cost by workflow, sessions by repository). Largest first, at most
+    8 bars; fold the rest into one "Other" bar. Values 0 or more.
+  - line: one measure over time (cost per day, sessions per week). x is a YYYY-MM-DD day, oldest first; include the
+    days with 0 so gaps are not hidden.
+  - table: several measures per item, or items the user will want to look up (the costliest sessions with their
+    runs and step-ins). At most 6 columns and 20 rows; give number columns a unit so they sort and format.
+  - number: one headline figure with a label (estimated spend this week), with an optional note for its context.
+- Units: usd (an estimated cost at API prices), count, seconds (Claude's time and other durations), percent (0-100),
+  tokens. Put the unit in the spec, not in labels. Every value comes from a sql result.
+- If the tool refuses a figure, it says why: fix the spec and call it again.
 Recommendations
 - When the user asks what to do (what to fix, how to spend less, where to start), end with one Recommendation through
   the recommend tool, after your text. Draw it first from the fixes Parkho already found: call the fixes tool, and if
@@ -235,6 +255,11 @@ def page_events(events: Iterator[dict]) -> Iterator[dict]:
                     if b.get("is_error"):
                         out["error"] = _tool_text(b.get("content"))
                     yield out
+                    if out["name"] == "figure" and out["ok"]:
+                        try:    # the tool server checked it; checked again here so only a clean spec is sent
+                            yield {"type": "figure", "figure": chat_tools.figure_spec(given)}
+                        except chat_tools.ToolError:
+                            pass
                     if out["name"] == "recommend" and out["ok"]:
                         try:
                             rec = json.loads(_tool_text(b.get("content")))
@@ -299,6 +324,8 @@ def ask(data: Path, question: str, context: str | None = None) -> Iterator[dict]
                 answer["text"] += ev["text"]
             elif ev["type"] == "tool":
                 answer["tools"].append(ev)
+            elif ev["type"] == "figure":
+                answer.setdefault("figures", []).append(ev["figure"])
             elif ev["type"] == "recommendation":
                 answer["recommendation"] = ev
             elif ev["type"] == "error":
