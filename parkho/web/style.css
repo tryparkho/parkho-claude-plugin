@@ -37,6 +37,11 @@ td.col-work { white-space: nowrap; }
 td.col-work .work-icon { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 td.col-work .more-work { color: var(--muted); }
 .untitled { color: var(--muted); }
+th.col-model { cursor: default; }
+td.col-model { white-space: nowrap; }
+td.col-model .where { display: inline-block; min-width: 1.6em; margin-right: 0.3em; color: var(--muted);
+                      font-family: ui-monospace, monospace; font-size: 0.85em; }
+td.col-model .more-models { color: var(--muted); }
 .plus { color: var(--muted); }
 .note { color: var(--muted); padding: 10px 14px; margin: 0; }
 .note:empty { display: none; }

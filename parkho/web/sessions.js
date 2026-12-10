@@ -86,11 +86,46 @@ const Sessions = (() => {
     return td;
   }
 
+  // Where the session ran, from its entrypoint: a small mark before the model, named on hover.
+  function where(entrypoint) {
+    const e = entrypoint || "";
+    const [mark, name] = e === "cli" ? [">_", "Claude Code in a terminal (CLI)"]
+      : e.includes("desktop") ? ["▭", "Claude desktop app"]
+      : e.startsWith("sdk") ? ["{}", `Agent SDK (${e})`]
+      : e ? ["·", e] : ["·", "Not recorded"];
+    const span = document.createElement("span");
+    span.className = "where";
+    span.textContent = mark;
+    span.title = `Ran in: ${name}`;
+    return span;
+  }
+
+  const modelName = (id) => id.replace(/^claude-/, "").replace(/-\d{8}$/, "");
+
+  // The model with the most estimated cost, then "+N" for the others (subagents, switches); hover lists each.
+  function models(s) {
+    const td = cell("", "col-model");
+    td.appendChild(where(s.entrypoint));
+    const list = s.models || [];
+    if (!list.length) return td;
+    td.appendChild(document.createTextNode(modelName(list[0].model)));
+    if (list.length > 1) {
+      const plus = document.createElement("span");
+      plus.className = "more-models";
+      plus.textContent = ` +${list.length - 1}`;
+      td.appendChild(plus);
+    }
+    td.title = list.map((m) => `${m.model}  ${money(m.cost_usd)}` +
+      (m.unpriced_tokens ? ` + ${whole(m.unpriced_tokens)} unpriced tokens` : "")).join("\n");
+    return td;
+  }
+
   function row(s) {
     const tr = document.createElement("tr");
     tr.dataset.sessionId = s.session_id;
     const title = cell(s.title || "Untitled session", "col-title" + (s.title ? "" : " untitled"), s.title || "");
     tr.appendChild(title);
+    tr.appendChild(models(s));
     tr.appendChild(workTypes(s.work_types || []));
 
     const cost = cell(money(s.cost_usd), "num");

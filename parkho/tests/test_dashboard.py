@@ -26,11 +26,13 @@ class DashboardTestCase(StoreTestCase):
     """A store built from fixture transcripts and the dashboard server running on it."""
 
     def titled_session(self, cwd: Path, title: str, ts: str = "2026-12-01T10:00:00Z", usage: dict | None = None,
-                       model: str = "claude-opus-5", sid: str | None = None) -> str:
+                       model: str = "claude-opus-5", sid: str | None = None, entrypoint: str = "cli") -> str:
         """One one-run session with an AI title and the given usage on its one API request. With the sid of an
         existing session, appends one more run to it."""
         sid = sid or str(uuid.uuid4())
         lines = session_lines(sid, cwd, ts=ts, model=model)
+        for line in lines:
+            line["entrypoint"] = entrypoint
         lines[1]["message"]["usage"] = usage or {"input_tokens": 10, "output_tokens": 5}
         lines[1]["requestId"] = f"req-{uuid.uuid4()}"
         lines.append({"type": "ai-title", "aiTitle": title, "sessionId": sid})
@@ -560,3 +562,62 @@ class Freshness(DashboardTestCase):
             urllib.request.urlopen(req, timeout=10)
         self.assertEqual(e.exception.code, 403)
         e.exception.close()
+
+
+class ModelColumn(DashboardTestCase):
+    """The Model column (#23): every model a session used with its cost, costliest first, where the session ran,
+    and the model filter on the table and the chart."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        repo = self.repo("shop")
+        # Two runs on opus-5 (10 in + 5 out each, $0.000175 each), and a subagent on sonnet-5 (1000 in + 100 out,
+        # $0.003): sonnet-5 is the costliest model of this session.
+        self.mixed = self.session_of_runs(repo, [("please fix the billing script now", [("Bash", "npm test", None)]),
+                                                 ("now please update the docs page too", [("Edit", "README.md")])],
+                                          ts="2026-12-01T10:00:00Z")
+        sub = record("assistant", self.mixed, "2026-12-01T10:00:07Z", [{"type": "text", "text": "done"}], repo,
+                     isSidechain=True, agentId="a1", requestId="req-sub-1")
+        sub["message"].update({"model": "claude-sonnet-5", "usage": {"input_tokens": 1000, "output_tokens": 100}})
+        self.write(self.root / ingest.project_dir_name(repo) / self.mixed / "subagents" / "agent-a1.jsonl",
+                   json.dumps(sub) + "\n")
+        self.haiku = self.titled_session(repo, "Quick look", ts="2026-12-02T10:00:00Z", model="claude-haiku-4-5",
+                                         entrypoint="sdk-py")
+        self.digest()
+        self.base = self.serve()
+
+    def rows(self, query: str = "") -> dict:
+        page = self.get(f"{self.base}/api/sessions?from=2026-12-01&to=2026-12-02{query}")
+        return {r["session_id"]: r for r in page["sessions"]}
+
+    def test_a_session_lists_every_model_costliest_first_with_its_cost(self):
+        row = self.rows()[self.mixed]
+        self.assertEqual([m["model"] for m in row["models"]], ["claude-sonnet-5", "claude-opus-5"])
+        self.assertAlmostEqual(row["models"][0]["cost_usd"], 0.003)
+        self.assertAlmostEqual(row["models"][1]["cost_usd"], 0.00035)
+        self.assertAlmostEqual(sum(m["cost_usd"] for m in row["models"]), row["cost_usd"])
+
+    def test_a_session_on_one_model_lists_just_that_one(self):
+        self.assertEqual([m["model"] for m in self.rows()[self.haiku]["models"]], ["claude-haiku-4-5"])
+
+    def test_each_row_says_where_the_session_ran(self):
+        rows = self.rows()
+        self.assertEqual(rows[self.mixed]["entrypoint"], "cli")
+        self.assertEqual(rows[self.haiku]["entrypoint"], "sdk-py")
+
+    def test_the_model_filter_keeps_sessions_that_used_it_even_only_in_a_subagent(self):
+        self.assertEqual(set(self.rows("&model=claude-sonnet-5")), {self.mixed})
+        chart = self.get(f"{self.base}/api/daily?metric=sessions&from=2026-12-01&to=2026-12-02&model=claude-sonnet-5")
+        self.assertEqual([d["value"] for d in chart["days"]], [1, 0])
+
+    def test_several_models_keep_the_sessions_of_any_of_them(self):
+        self.assertEqual(set(self.rows("&model=claude-sonnet-5&model=claude-haiku-4-5")), {self.mixed, self.haiku})
+        chart = self.get(f"{self.base}/api/daily?metric=sessions&from=2026-12-01&to=2026-12-02"
+                         "&model=claude-opus-5&model=claude-haiku-4-5")
+        self.assertEqual(chart["total"], 2)
+
+    def test_the_filter_menu_lists_every_model_with_its_sessions(self):
+        menu = {o["value"]: o for o in self.get(f"{self.base}/api/filters")["model"]}
+        self.assertEqual(set(menu), {"claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5"})
+        self.assertEqual(menu["claude-sonnet-5"]["sessions"], 1)
+        self.assertEqual(menu["claude-sonnet-5"]["label"], "claude-sonnet-5")
