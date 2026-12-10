@@ -70,6 +70,7 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/sessions.js": ("sessions.js", "text/javascript; charset=utf-8"),
           "/filters.js": ("filters.js", "text/javascript; charset=utf-8"),
           "/overview.js": ("overview.js", "text/javascript; charset=utf-8"),
+          "/figures.js": ("figures.js", "text/javascript; charset=utf-8"),
           "/chat.js": ("chat.js", "text/javascript; charset=utf-8"),
           "/freshness.js": ("freshness.js", "text/javascript; charset=utf-8")}
 DEFAULT_DAYS = 30

@@ -127,3 +127,43 @@ td.col-prs .more-prs { color: var(--muted); }
            padding: 4px 6px; border-radius: 6px; white-space: nowrap; }
 #updated:hover { color: var(--text); background: var(--hover); }
 #updated[aria-busy="true"] { cursor: progress; }
+
+/* Figures in chat answers (#28): categorical colours in fixed order, a light and a dark set (dataviz palette) */
+:root { --fig-1: #257de0; --fig-2: #f47230; --fig-3: #00b894; --fig-4: #f2a600; --fig-5: #ee7fac; --fig-6: #008a17;
+        --fig-7: #6a4ce2; --fig-8: #ec4647; }
+@media (prefers-color-scheme: dark) {
+  :root { --fig-1: #338ced; --fig-2: #e76624; --fig-3: #00a888; --fig-4: #d28e05; --fig-5: #e24d8b; --fig-6: #0aac23;
+          --fig-7: #9887ef; --fig-8: #eb6263; }
+}
+.msg-figures { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.msg-figures:empty { display: none; }
+.fig { margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px;
+       min-width: 0; }
+.fig-title { font-weight: 500; margin-bottom: 10px; }
+.fig-bars { display: flex; flex-direction: column; gap: 2px; }
+.fig-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.fig-bar-track { position: relative; height: 28px; display: flex; align-items: center; min-width: 0; }
+.fig-bar-fill { position: absolute; left: 0; top: 0; bottom: 0; min-width: 2px; border-radius: 4px;
+                background: color-mix(in srgb, var(--c) 35%, transparent); border-right: 2px solid var(--c); }
+.fig-bar:hover .fig-bar-fill { background: color-mix(in srgb, var(--c) 50%, transparent); }
+.fig-bar-label { position: relative; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fig-bar-value { font-variant-numeric: tabular-nums; text-align: right; }
+.fig-plot { position: relative; height: 120px; }
+.fig-plot svg { display: block; overflow: visible; }
+.fig-plot .stroke { fill: none; stroke: var(--fig-1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.fig-plot .area { fill: var(--fig-1); opacity: .12; }
+.fig-plot .baseline { stroke: var(--line); stroke-width: 1; }
+.fig-plot .grid { stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 3; }
+.fig-plot .cross { stroke: var(--muted); stroke-width: 1; }
+.fig-plot .dot { fill: var(--fig-1); stroke: var(--panel); stroke-width: 2; }
+.fig-ymax { position: absolute; left: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums;
+            pointer-events: none; }
+.fig-table { overflow-x: auto; margin: 0 -14px -12px; }
+.fig-table th, .fig-table td { padding: 6px 14px; }
+.fig-table th { position: static; }
+.fig-table td { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.fig-table td.missing { color: var(--muted); }
+.fig-number-label { color: var(--muted); }
+.fig-number-value { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.2;
+                    margin-top: 2px; }
+.fig-number-note { color: var(--muted); font-size: 13px; margin-top: 2px; }
