@@ -65,6 +65,18 @@ td.col-model .more-models { color: var(--muted); }
 .msg-status { color: var(--muted); font-size: 13px; margin-bottom: 4px; }
 .msg-error { color: #b91c1c; font-size: 13px; margin-top: 4px; }
 @media (prefers-color-scheme: dark) { .msg-error { color: #f87171; } }
+/* The answer's Recommendation (#30): its own block after the text */
+.msg-rec { margin-top: 12px; overflow-wrap: anywhere; }
+.rec-head { font-weight: 600; }
+.rec-label { color: var(--muted); font-size: 12px; margin-bottom: 2px; }
+.rec-text { white-space: pre-wrap; }
+.rec-card { margin-top: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px;
+            display: flex; flex-direction: column; gap: 2px; }
+.rec-title { font-weight: 500; }
+.rec-saving { font-size: 13px; }
+.rec-where { color: var(--muted); font-size: 12px; }
+.rec-command { align-self: flex-start; margin-top: 4px; background: var(--hover); border-radius: 6px; padding: 2px 6px;
+               font-size: 12px; user-select: all; }
 #chat-form { display: flex; align-items: flex-end; gap: 6px; border: 1px solid var(--line); border-radius: 10px;
              background: var(--bg); padding: 6px 6px 6px 12px; }
 #chat-input { flex: 1; resize: none; border: none; outline: none; background: none; color: var(--text); font: inherit;

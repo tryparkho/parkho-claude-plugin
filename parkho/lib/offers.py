@@ -515,6 +515,42 @@ def ready_draft(draft) -> bool:
     return bool(draft) and draft["status"] == "ready" and not draft["applied_ts"] and bool(draft["diff"])
 
 
+OFFERABLE = ("SELECT o.opportunity_key, o.signal, o.summary, o.subject, o.repo, o.fix, o.workflow_key, f.*, "
+             "       x.status AS draft_status, x.applied_ts AS draft_applied, x.diff IS NOT NULL AS has_diff, "
+             "       t.result AS test_result "
+             "FROM opportunity o JOIN fix_forecast f ON f.opportunity_key = o.opportunity_key "
+             "LEFT JOIN test_run t ON t.id = f.test_id "
+             "LEFT JOIN decision d ON d.opportunity_key = o.opportunity_key "
+             "LEFT JOIN fix_draft x ON x.opportunity_key = o.opportunity_key AND x.version = "
+             "  (SELECT max(version) FROM fix_draft y WHERE y.opportunity_key = o.opportunity_key) "
+             "WHERE o.qualifies = 1 AND d.opportunity_key IS NULL")
+
+
+def ready_row(r) -> bool:
+    """An OFFERABLE row whose drafted fix /parkho:apply can write."""
+    return r["draft_status"] == "ready" and not r["draft_applied"] and bool(r["has_diff"])
+
+
+def _gains(r) -> bool:
+    return (r["step_ins_mid"] or 0) > 0 or (r["dollars_mid"] or 0) > 0 or (r["seconds_mid"] or 0) >= 30
+
+
+def _rank(r) -> tuple:
+    return (ready_row(r), (r["step_ins_mid"] or 0), (r["dollars_mid"] if r["dollars_mid"] is not None else 0),
+            (r["tokens_mid"] or 0), (r["seconds_mid"] or 0))
+
+
+def offerable(conn) -> list:
+    """The fixes worth offering, best first (a ready draft, then the largest expected monthly gain): qualifying, not
+    decided, not Parkho's own bookkeeping, not applied or a duplicate, with something to gain, and not tested as
+    hurts or within noise. Rows are OFFERABLE's: the opportunity's fields and its fix_forecast row. The session-start
+    offer (hooks/offer.py) takes the first one not held; the dashboard's chat lists them all (chat_tools `fixes`)."""
+    rows = [r for r in conn.execute(OFFERABLE).fetchall()
+            if r["signal"] not in NOT_OFFERED and r["draft_status"] != "duplicate" and not r["draft_applied"]
+            and _gains(r) and r["test_result"] not in NO_CARD]  # tested: hurts or within noise means no card
+    return sorted(rows, key=_rank, reverse=True)
+
+
 def test_of(conn, key: str) -> dict | None:
     """The paired test the card names (forecast.paired_evidence), read through the forecast row's test_id."""
     row = conn.execute("SELECT test_id FROM fix_forecast WHERE opportunity_key = ?", (key,)).fetchone()
