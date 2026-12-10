@@ -123,6 +123,16 @@ def tool_refresh(args: dict) -> str:
     return out.stdout.strip() or "done"
 
 
+def tool_dashboard(args: dict) -> str:
+    """Starts the local dashboard (or finds it running) and opens it in the browser (/parkho:dashboard)."""
+    import dashboard
+    try:
+        url = dashboard.launch(Path(STATE["data"]))
+    except (OSError, RuntimeError, ValueError) as e:
+        raise ToolError(str(e))
+    return f"The dashboard is open in your browser, served on this computer only: {url}"
+
+
 DECISIONS = ("applied", "dismissed", "never")
 
 
@@ -881,6 +891,9 @@ TOOLS = {
                       tool_opportunities),
     "refresh": ("Read new lines from your Claude Code transcripts into the store. A second normally; the first time a "
                 "minute or more.", _schema(), tool_refresh),
+    "dashboard": ("Open the dashboard in the browser: a page served on this computer only (127.0.0.1) with one row per "
+                  "session of the last 30 days, its cost at API prices, tokens and start. Starts the server, or reuses "
+                  "the one running. Returns its address.", _schema(), tool_dashboard),
     "decide": ("Record the user's decision about an opportunity (applied, dismissed or never), only after they said so. "
                "Applied and never are not suggested again. Never on a public skill row also stops that public skill "
                "(entry, or every one the row showed) from being suggested anywhere.",

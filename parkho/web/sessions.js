@@ -1,0 +1,111 @@
+// The sessions table: one row per Session from GET /api/sessions, sorted by the server, more rows on scroll.
+// The page does no counting: every figure comes from the API.
+"use strict";
+
+const Sessions = (() => {
+  const rows = document.getElementById("session-rows");
+  const note = document.getElementById("sessions-note");
+  const more = document.getElementById("sessions-more");
+  const headers = document.querySelectorAll("#sessions th[data-sort]");
+  const state = { sort: "started", order: "desc", next: 0, loading: false, generation: 0, query: {} };
+
+  const money = (n) => n >= 100 ? `$${Math.round(n).toLocaleString()}` : n >= 0.01 ? `$${n.toFixed(2)}`
+    : n > 0 ? "<$0.01" : "$0";
+  const count = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M`
+    : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
+  const whole = (n) => n.toLocaleString();
+
+  function ago(iso) {
+    const s = (Date.now() - new Date(iso).getTime()) / 1000;
+    if (s < 60) return "just now";
+    if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+    if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+    if (s < 86400 * 30) return `${Math.floor(s / 86400)}d ago`;
+    return new Date(iso).toLocaleDateString();
+  }
+
+  function cell(text, cls, title) {
+    const td = document.createElement("td");
+    if (cls) td.className = cls;
+    if (title) td.title = title;
+    td.textContent = text;
+    return td;
+  }
+
+  function row(s) {
+    const tr = document.createElement("tr");
+    tr.dataset.sessionId = s.session_id;
+    const title = cell(s.title || "Untitled session", "col-title" + (s.title ? "" : " untitled"), s.title || "");
+    tr.appendChild(title);
+
+    const cost = cell(money(s.cost_usd), "num");
+    if (s.partly_unpriced) {
+      const plus = document.createElement("span");
+      plus.className = "plus";
+      plus.textContent = "+";
+      cost.appendChild(plus);
+      cost.title = `${whole(s.unpriced_tokens)} tokens have no API price (fast mode or an unknown model) ` +
+        "and are not in this cost";
+    }
+    tr.appendChild(cost);
+
+    const t = s.tokens;
+    tr.appendChild(cell(count(t.total), "num",
+      `Input ${whole(t.input)}\nCache writes ${whole(t.cache_write)}\nCache reads ${whole(t.cache_read)}\n` +
+      `Output ${whole(t.output)}`));
+    tr.appendChild(cell(ago(s.started), "num", new Date(s.started).toLocaleString()));
+    return tr;
+  }
+
+  async function load() {
+    if (state.loading || state.next === null) return;
+    state.loading = true;
+    const generation = state.generation;
+    const params = new URLSearchParams({ ...state.query, sort: state.sort, order: state.order,
+                                         offset: state.next, limit: 50 });
+    try {
+      const res = await fetch(`/api/sessions?${params}`);
+      const body = await res.json();
+      if (generation !== state.generation) return;   // a newer sort or range replaced this one
+      if (!res.ok) { note.textContent = body.error || "Could not load sessions."; state.next = null; return; }
+      body.sessions.forEach((s) => rows.appendChild(row(s)));
+      state.next = body.next_offset;
+      note.textContent = body.total === 0 ? "No sessions in this range." : "";
+    } catch (e) {
+      note.textContent = "The dashboard server stopped. Run /parkho:dashboard again.";
+      state.next = null;
+    } finally {
+      if (generation === state.generation) state.loading = false;
+    }
+    if (state.next !== null && more.getBoundingClientRect().top < window.innerHeight + 200) load();
+  }
+
+  function reload() {
+    state.generation += 1;
+    state.next = 0;
+    state.loading = false;
+    rows.replaceChildren();
+    headers.forEach((th) => {
+      if (th.dataset.sort === state.sort) th.setAttribute("aria-sort", state.order === "desc" ? "descending" : "ascending");
+      else th.removeAttribute("aria-sort");
+    });
+    load();
+  }
+
+  headers.forEach((th) => th.addEventListener("click", () => {
+    const key = th.dataset.sort;
+    if (state.sort === key) state.order = state.order === "desc" ? "asc" : "desc";
+    else { state.sort = key; state.order = key === "title" ? "asc" : "desc"; }
+    reload();
+  }));
+
+  new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) load(); },
+                           { root: document.getElementById("dashboard"), rootMargin: "200px" }).observe(more);
+
+  // Keep the server up while the page is open (it stops after an hour with no request).
+  setInterval(() => fetch("/api/health").catch(() => {}), 60_000);
+
+  reload();
+  // Later tickets set the range and filters here (from, to, repo, ...), then reload.
+  return { setQuery(q) { state.query = q; reload(); }, reload };
+})();

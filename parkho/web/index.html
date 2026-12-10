@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Parkho · Sessions</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app">
+  <main id="dashboard">
+    <header class="bar">
+      <h1>Sessions</h1>
+      <div class="bar-tools" id="bar-tools"><!-- range picker, filters, "Updated" (#22, #26) --></div>
+    </header>
+    <section id="overview"><!-- daily chart (#22) --></section>
+    <section class="card" id="sessions">
+      <table>
+        <thead>
+          <tr>
+            <th data-sort="title" class="col-title">Session</th>
+            <th data-sort="cost" class="num" title="Estimated at API prices; your plan bills differently">Cost</th>
+            <th data-sort="tokens" class="num">Tokens</th>
+            <th data-sort="started" class="num">Started</th>
+          </tr>
+        </thead>
+        <tbody id="session-rows"></tbody>
+      </table>
+      <p class="note" id="sessions-note"></p>
+      <div id="sessions-more" aria-hidden="true"></div>
+    </section>
+  </main>
+  <aside id="chat">
+    <header class="bar"><h2>Ask about your sessions</h2></header>
+    <div id="chat-messages"><p class="note">Chat comes in a later release.</p></div>
+    <form id="chat-form">
+      <input id="chat-input" type="text" placeholder="Ask a question" disabled>
+    </form>
+  </aside>
+</div>
+<script src="/sessions.js"></script>
+<script src="/chat.js"></script>
+</body>
+</html>

@@ -1,0 +1,258 @@
+"""The dashboard server (#21): its local HTTP API, started as a subprocess on a fixture home and store.
+
+Each test writes fixture transcripts, digests them into the store, starts lib/dashboard.py on a free port bound to
+127.0.0.1 and calls its JSON endpoints. The page itself is checked by hand in the browser.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from tests.helpers import LIB, StoreTestCase, ingest, record, session_lines
+
+PRICE = {"input": 5, "cache_write_5m": 6.25, "cache_read": 0.5, "output": 25}   # claude-opus-5, $ per million
+
+
+class DashboardTestCase(StoreTestCase):
+    """A store built from fixture transcripts and the dashboard server running on it."""
+
+    def titled_session(self, cwd: Path, title: str, ts: str = "2026-12-01T10:00:00Z", usage: dict | None = None,
+                       model: str = "claude-opus-5", sid: str | None = None) -> str:
+        """One one-run session with an AI title and the given usage on its one API request. With the sid of an
+        existing session, appends one more run to it."""
+        sid = sid or str(uuid.uuid4())
+        lines = session_lines(sid, cwd, ts=ts, model=model)
+        lines[1]["message"]["usage"] = usage or {"input_tokens": 10, "output_tokens": 5}
+        lines[1]["requestId"] = f"req-{uuid.uuid4()}"
+        lines.append({"type": "ai-title", "aiTitle": title, "sessionId": sid})
+        proj = self.root / ingest.project_dir_name(cwd)
+        proj.mkdir(parents=True, exist_ok=True)
+        with (proj / f"{sid}.jsonl").open("a") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in lines))
+        return sid
+
+    def serve(self, *extra: str) -> str:
+        """Starts the dashboard server on this test's store; returns its base URL."""
+        proc = subprocess.Popen([sys.executable, str(LIB / "dashboard.py"), "--data", str(self.data), "--port", "0",
+                                 "--no-browser", *extra],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(os.environ))
+        self.addCleanup(self._stop, proc)
+        line = proc.stdout.readline()
+        if not line:
+            self.fail(f"dashboard did not start: {proc.stderr.read()}")
+        return json.loads(line)["url"].rstrip("/")
+
+    @staticmethod
+    def _stop(proc: subprocess.Popen) -> None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        for f in (proc.stdout, proc.stderr):
+            f.close()
+
+    def get(self, url: str) -> dict:
+        with urllib.request.urlopen(url, timeout=10) as r:
+            return json.loads(r.read())
+
+
+def cost(input=0, cache_write=0, cache_read=0, output=0) -> float:
+    return (input * PRICE["input"] + cache_write * PRICE["cache_write_5m"] + cache_read * PRICE["cache_read"]
+            + output * PRICE["output"]) / 1_000_000
+
+
+class SessionsEndpoint(DashboardTestCase):
+
+    def test_a_session_shows_its_title_start_cost_and_tokens(self):
+        repo = self.repo("shop")
+        sid = self.titled_session(repo, "Fix the billing script", ts="2026-12-01T10:00:00Z",
+                                  usage={"input_tokens": 1000, "cache_creation_input_tokens": 2000,
+                                         "cache_read_input_tokens": 10000, "output_tokens": 500})
+        self.digest()
+        base = self.serve()
+        page = self.get(f"{base}/api/sessions?from=2026-11-15&to=2026-12-05")
+        self.assertEqual(page["total"], 1)
+        [row] = page["sessions"]
+        self.assertEqual(row["session_id"], sid)
+        self.assertEqual(row["title"], "Fix the billing script")
+        self.assertEqual(datetime.fromisoformat(row["started"]), datetime(2026, 12, 1, 10, tzinfo=timezone.utc))
+        self.assertAlmostEqual(row["cost_usd"], 0.035)   # 0.005 + 0.0125 + 0.005 + 0.0125
+        self.assertFalse(row["partly_unpriced"])
+        self.assertEqual(row["tokens"], {"input": 1000, "cache_write": 2000, "cache_read": 10000, "output": 500,
+                                         "total": 13500})
+
+    def test_the_default_range_is_the_last_30_days_newest_first(self):
+        repo = self.repo("shop")
+        now = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
+        at = lambda days: (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+        recent = self.titled_session(repo, "Two days ago", ts=at(2))
+        older = self.titled_session(repo, "Four weeks ago", ts=at(28))
+        self.titled_session(repo, "Six weeks ago", ts=at(42))
+        self.digest()
+        page = self.get(f"{self.serve()}/api/sessions")
+        self.assertEqual([r["session_id"] for r in page["sessions"]], [recent, older])
+        self.assertEqual(page["total"], 2)
+        self.assertEqual(page["to"], datetime.now().date().isoformat())
+
+    def test_a_range_keeps_only_sessions_started_in_it(self):
+        repo = self.repo("shop")
+        self.titled_session(repo, "Before", ts="2026-11-01T12:00:00Z")
+        inside = self.titled_session(repo, "Inside", ts="2026-11-10T12:00:00Z")
+        self.titled_session(repo, "After", ts="2026-11-20T12:00:00Z")
+        self.digest()
+        page = self.get(f"{self.serve()}/api/sessions?from=2026-11-05&to=2026-11-15")
+        self.assertEqual([r["session_id"] for r in page["sessions"]], [inside])
+
+    def test_cost_and_tokens_add_up_every_run_and_subagent_of_the_session(self):
+        repo = self.repo("shop")
+        sid = self.session_of_runs(repo, [("please fix the billing script now", [("Bash", "npm test", None)]),
+                                          ("now please update the docs page too", [("Edit", "README.md")])],
+                                   ts="2026-12-01T10:00:00Z")
+        sub = record("assistant", sid, "2026-12-01T10:00:07Z", [{"type": "text", "text": "done"}], repo,
+                     isSidechain=True, agentId="a1", requestId="req-sub-1")
+        sub["message"].update({"model": "claude-sonnet-5", "usage": {"input_tokens": 1000, "output_tokens": 100}})
+        self.write(self.root / ingest.project_dir_name(repo) / sid / "subagents" / "agent-a1.jsonl",
+                   json.dumps(sub) + "\n")
+        self.digest()
+        [row] = self.get(f"{self.serve()}/api/sessions?from=2026-12-01&to=2026-12-01")["sessions"]
+        # two opus-5 requests of 10 in + 5 out ($0.000175 each), one sonnet-5 of 1000 in + 100 out ($0.003)
+        self.assertAlmostEqual(row["cost_usd"], 0.00335)
+        self.assertEqual(row["tokens"], {"input": 1020, "cache_write": 0, "cache_read": 0, "output": 110,
+                                         "total": 1130})
+        self.assertFalse(row["partly_unpriced"])
+
+    def test_a_session_with_unpriced_requests_shows_its_priced_part_and_flags_the_rest(self):
+        repo = self.repo("shop")
+        fast = self.titled_session(repo, "Fast mode", ts="2026-12-01T10:00:00Z",
+                                   usage={"input_tokens": 100, "output_tokens": 40, "speed": "fast"})
+        unknown = self.titled_session(repo, "Unknown model", ts="2026-12-01T11:00:00Z", model="claude-nova-9",
+                                      usage={"input_tokens": 100, "output_tokens": 40})
+        mixed = self.titled_session(repo, "Partly fast", ts="2026-12-01T12:00:00Z",
+                                    usage={"input_tokens": 1000, "output_tokens": 100})
+        self.titled_session(repo, "Partly fast", ts="2026-12-01T12:00:30Z", sid=mixed,
+                            usage={"input_tokens": 100, "output_tokens": 40, "speed": "fast"})
+        self.digest()
+        rows = {r["session_id"]: r for r in
+                self.get(f"{self.serve()}/api/sessions?from=2026-12-01&to=2026-12-01")["sessions"]}
+        for sid in (fast, unknown):
+            self.assertEqual(rows[sid]["cost_usd"], 0)
+            self.assertTrue(rows[sid]["partly_unpriced"])
+            self.assertEqual(rows[sid]["unpriced_tokens"], 140)
+        self.assertAlmostEqual(rows[mixed]["cost_usd"], cost(input=1000, output=100))
+        self.assertTrue(rows[mixed]["partly_unpriced"])
+        self.assertEqual(rows[mixed]["unpriced_tokens"], 140)
+        self.assertEqual(rows[mixed]["tokens"]["total"], 1240)
+
+    def test_every_column_sorts_both_ways(self):
+        repo = self.repo("shop")
+        # title, started, cost order and tokens order all differ
+        a = self.titled_session(repo, "alpha", ts="2026-12-01T09:00:00Z", usage={"input_tokens": 9000, "output_tokens": 0})
+        b = self.titled_session(repo, "Bravo", ts="2026-12-01T10:00:00Z", usage={"input_tokens": 10, "output_tokens": 400})
+        c = self.titled_session(repo, "charlie", ts="2026-12-01T11:00:00Z", usage={"input_tokens": 100, "output_tokens": 100})
+        self.digest()
+        base = self.serve()
+        expect = {"started": [c, b, a],     # 11:00, 10:00, 09:00
+                  "title": [c, b, a],       # case-insensitive: charlie, Bravo, alpha
+                  "cost": [a, b, c],        # $0.045, $0.01005, $0.003
+                  "tokens": [a, b, c]}      # 9000, 410, 200
+        for sort, desc in expect.items():
+            got = [r["session_id"] for r in
+                   self.get(f"{base}/api/sessions?from=2026-12-01&to=2026-12-01&sort={sort}")["sessions"]]
+            self.assertEqual(got, desc, sort)
+            got = [r["session_id"] for r in
+                   self.get(f"{base}/api/sessions?from=2026-12-01&to=2026-12-01&sort={sort}&order=asc")["sessions"]]
+            self.assertEqual(got, desc[::-1], f"{sort} asc")
+
+    def test_pages_cover_every_session_once(self):
+        repo = self.repo("shop")
+        sids = [self.titled_session(repo, f"Session {i}", ts=f"2026-12-01T1{i}:00:00Z") for i in range(5)]
+        self.digest()
+        base, seen, offset = self.serve(), [], 0
+        while offset is not None:
+            page = self.get(f"{base}/api/sessions?from=2026-12-01&to=2026-12-01&limit=2&offset={offset}")
+            self.assertEqual(page["total"], 5)
+            self.assertLessEqual(len(page["sessions"]), 2)
+            seen += [r["session_id"] for r in page["sessions"]]
+            offset = page["next_offset"]
+        self.assertEqual(seen, sids[::-1])
+
+    def test_a_bad_query_is_refused_with_the_reason(self):
+        self.titled_session(self.repo("shop"), "One")
+        self.digest()
+        base = self.serve()
+        for query, word in (("sort=colour", "sort"), ("from=yesterday", "date"), ("order=up", "order"),
+                            ("from=2026-12-05&to=2026-12-01", "after")):
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                self.get(f"{base}/api/sessions?{query}")
+            self.assertEqual(e.exception.code, 400)
+            self.assertIn(word, json.loads(e.exception.read())["error"])
+            e.exception.close()
+
+
+class Launch(DashboardTestCase):
+    """/parkho:dashboard calls the MCP tool `dashboard`: it starts the server once and gives its address."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        os.environ["PSL_DASHBOARD_NO_BROWSER"] = "1"
+        self.addCleanup(os.environ.pop, "PSL_DASHBOARD_NO_BROWSER", None)
+
+    def _kill_started_server(self) -> None:
+        state = self.data / "dashboard" / "server.json"
+        if state.exists():
+            try:
+                os.kill(json.loads(state.read_text())["pid"], 15)
+            except (OSError, KeyError, ValueError):
+                pass
+
+    def test_the_tool_starts_the_server_once_and_returns_its_address(self):
+        self.titled_session(self.repo("shop"), "One", ts=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        self.digest()
+        server = self.mcp()
+        self.addCleanup(self._kill_started_server)
+        first = server.TOOLS["dashboard"][2]({})
+        url = first.split()[-1] if "http" in first else self.fail(first)
+        self.assertTrue(url.startswith("http://127.0.0.1:"), first)
+        self.assertEqual(self.get(f"{url.rstrip('/')}/api/sessions")["total"], 1)
+        again = server.TOOLS["dashboard"][2]({})
+        self.assertIn(url, again)   # the running server is reused, not a second one
+
+
+class Server(DashboardTestCase):
+
+    def test_it_listens_on_the_loopback_address_only(self):
+        self.assertTrue(self.serve().startswith("http://127.0.0.1:"))
+
+    def test_it_serves_the_page_with_the_sessions_table_and_the_chat_pane(self):
+        base = self.serve()
+        with urllib.request.urlopen(f"{base}/", timeout=10) as r:
+            html = r.read().decode()
+        self.assertIn('id="sessions"', html)
+        self.assertIn('id="chat"', html)
+        for asset in ("/style.css", "/sessions.js", "/chat.js"):
+            with urllib.request.urlopen(f"{base}{asset}", timeout=10) as r:
+                self.assertEqual(r.status, 200)
+
+    def test_a_request_naming_another_host_is_refused(self):
+        base = self.serve()
+        req = urllib.request.Request(f"{base}/api/health", headers={"Host": "evil.example:80"})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req, timeout=10)
+        self.assertEqual(e.exception.code, 403)
+        e.exception.close()
+
+    def test_with_no_store_yet_it_says_so(self):
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.get(f"{self.serve()}/api/sessions")
+        self.assertEqual(e.exception.code, 503)
+        self.assertIn("No store yet", json.loads(e.exception.read())["error"])
+        e.exception.close()

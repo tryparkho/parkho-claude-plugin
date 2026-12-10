@@ -1,0 +1,249 @@
+"""The dashboard (/parkho:dashboard): a local web page over the transcript store, with the chat pane beside it.
+
+    python3 dashboard.py [--data DIR] [--port 0] [--no-browser] [--idle-exit SECONDS]
+
+Serves the page from ../web and a JSON API, on 127.0.0.1 only: nothing leaves the machine. Its first stdout line is
+{"url": ..., "pid": ...}. The store is opened read-only for each request (hook_io.open_store), so a refresh or an
+upgrade by another process is picked up at once and this server never writes it.
+
+API (every answer is JSON):
+    GET /api/health                 {"ok": true}; the page calls it now and then, so the idle timer does not run out
+    GET /api/sessions               one row per Session started in a date range (local dates, both ends included)
+        from, to    YYYY-MM-DD; default: the last 30 days up to today
+        sort        started | title | cost | tokens   (default started)
+        order       desc | asc                         (default desc)
+        offset, limit                                  (default 0, 50; limit at most 200)
+      -> {"from", "to", "total", "offset", "next_offset" (null at the end), "sessions": [row, ...]}
+      row: session_id, title, started (UTC ISO), cost_usd (the priced part, at API prices), partly_unpriced (bool),
+           unpriced_tokens, tokens {input, cache_write, cache_read, output, total}
+
+A Session's cost and tokens are the sums over its Runs (the run table), as everywhere else in Parkho.
+
+Standard library only. Python 3.9 or newer.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import threading
+import time
+import webbrowser
+from datetime import date, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import hook_io  # noqa: E402
+
+HOST = "127.0.0.1"
+WEB = Path(__file__).resolve().parent.parent / "web"
+STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
+          "/style.css": ("style.css", "text/css; charset=utf-8"),
+          "/sessions.js": ("sessions.js", "text/javascript; charset=utf-8"),
+          "/chat.js": ("chat.js", "text/javascript; charset=utf-8")}
+DEFAULT_DAYS = 30
+PAGE, MAX_PAGE = 50, 200
+IDLE_EXIT_S = 3600          # with no request for this long (the page closed), the server stops
+
+SORTS = {"started": "s.start_ts", "title": "lower(coalesce(s.title, ''))", "cost": "cost_usd", "tokens": "tokens_total"}
+
+
+class BadRequest(Exception):
+    pass
+
+
+def _day(value: str | None, default: date) -> date:
+    if not value:
+        return default
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise BadRequest(f"not a date (YYYY-MM-DD): {value!r}") from None
+
+
+def _int(value: str | None, default: int, low: int, high: int) -> int:
+    if value in (None, ""):
+        return default
+    try:
+        n = int(value)
+    except ValueError:
+        raise BadRequest(f"not a number: {value!r}") from None
+    return max(low, min(high, n))
+
+
+def date_range(q: dict) -> tuple[date, date]:
+    """The query's from/to as local dates; by default the last DEFAULT_DAYS days up to today."""
+    today = date.today()
+    end = _day(q.get("to"), today)
+    start = _day(q.get("from"), end - timedelta(days=DEFAULT_DAYS - 1))
+    if start > end:
+        raise BadRequest("from is after to")
+    return start, end
+
+
+def sessions(conn, q: dict) -> dict:
+    """GET /api/sessions: one row per Session started in the range, sorted and paged."""
+    start, end = date_range(q)
+    sort = q.get("sort") or "started"
+    if sort not in SORTS:
+        raise BadRequest(f"sort must be one of {', '.join(SORTS)}")
+    order = (q.get("order") or "desc").lower()
+    if order not in ("asc", "desc"):
+        raise BadRequest("order must be asc or desc")
+    offset = _int(q.get("offset"), 0, 0, 10**9)
+    limit = _int(q.get("limit"), PAGE, 1, MAX_PAGE)
+    where = "s.turns > 0 AND date(s.start_ts, 'localtime') BETWEEN ? AND ?"
+    params = (start.isoformat(), end.isoformat())
+    total = conn.execute(f"SELECT count(*) FROM session s WHERE {where}", params).fetchone()[0]
+    rows = conn.execute(f"""
+        SELECT s.session_id, s.title, s.start_ts,
+               coalesce(sum(r.cost_usd), 0) AS cost_usd, coalesce(sum(r.unpriced_tokens), 0) AS unpriced_tokens,
+               coalesce(sum(r.tokens_input), 0) AS t_in, coalesce(sum(r.tokens_cache_write), 0) AS t_cw,
+               coalesce(sum(r.tokens_cache_read), 0) AS t_cr, coalesce(sum(r.tokens_output), 0) AS t_out,
+               coalesce(sum(r.tokens_input + r.tokens_cache_write + r.tokens_cache_read + r.tokens_output), 0)
+                 AS tokens_total
+        FROM session s LEFT JOIN run r ON r.session_id = s.session_id
+        WHERE {where}
+        GROUP BY s.session_id
+        ORDER BY {SORTS[sort]} {order}, s.start_ts {order}, s.session_id {order}
+        LIMIT ? OFFSET ?""", (*params, limit, offset)).fetchall()
+    out = [{"session_id": r["session_id"], "title": r["title"], "started": r["start_ts"],
+            "cost_usd": round(r["cost_usd"], 6), "partly_unpriced": r["unpriced_tokens"] > 0,
+            "unpriced_tokens": r["unpriced_tokens"],
+            "tokens": {"input": r["t_in"], "cache_write": r["t_cw"], "cache_read": r["t_cr"], "output": r["t_out"],
+                       "total": r["tokens_total"]}} for r in rows]
+    nxt = offset + len(out)
+    return {"from": start.isoformat(), "to": end.isoformat(), "total": total, "offset": offset,
+            "next_offset": nxt if nxt < total else None, "sessions": out}
+
+
+API = {"/api/sessions": sessions}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "parkho-dashboard"
+    data: Path = hook_io.default_data_dir()
+    touched = [time.monotonic()]
+
+    def log_message(self, fmt, *args) -> None:  # quiet: the server's output is its first line only
+        pass
+
+    def _send(self, status: int, body: bytes, ctype: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, status: int, obj) -> None:
+        self._send(status, json.dumps(obj).encode(), "application/json")
+
+    def _local_host(self) -> bool:
+        """Only pages on this server may call it: a Host header naming another site (DNS rebinding) is refused."""
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
+        return host in ("127.0.0.1", "localhost")
+
+    def do_GET(self) -> None:  # noqa: N802
+        Handler.touched[0] = time.monotonic()
+        if not self._local_host():
+            return self._json(403, {"error": "local requests only"})
+        url = urlparse(self.path)
+        if url.path == "/api/health":
+            return self._json(200, {"ok": True})
+        if url.path in API:
+            q = {k: v[-1] for k, v in parse_qs(url.query).items()}
+            conn = hook_io.open_store(self.data)
+            if conn is None:
+                return self._json(503, {"error": "No store yet: start a Claude Code session, then reload."})
+            try:
+                return self._json(200, API[url.path](conn, q))
+            except BadRequest as e:
+                return self._json(400, {"error": str(e)})
+            finally:
+                conn.close()
+        if url.path in STATIC:
+            name, ctype = STATIC[url.path]
+            return self._send(200, (WEB / name).read_bytes(), ctype)
+        return self._json(404, {"error": "not found"})
+
+
+NO_BROWSER = "PSL_DASHBOARD_NO_BROWSER"   # tests: start the server, never open a browser
+
+
+def _alive(url: str) -> bool:
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"{url.rstrip('/')}/api/health", timeout=1) as r:
+            return r.status == 200
+    except OSError:
+        return False
+
+
+def launch(data: Path, browser: bool = True) -> str:
+    """/parkho:dashboard: reuses this store's running server (<data>/dashboard/server.json) or starts one detached,
+    opens the browser on it unless PSL_DASHBOARD_NO_BROWSER, and returns its address."""
+    import subprocess
+    folder = data / "dashboard"
+    folder.mkdir(parents=True, exist_ok=True)
+    state = folder / "server.json"
+    url = None
+    if state.exists():
+        try:
+            url = json.loads(state.read_text()).get("url")
+        except (OSError, ValueError):
+            url = None
+    if not url or not _alive(url):
+        with (folder / "server.log").open("a") as log:
+            proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--data", str(data), "--port", "0",
+                                     "--no-browser"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log,
+                                    start_new_session=True, cwd=str(folder), text=True)
+        line = proc.stdout.readline()
+        proc.stdout.close()     # the server prints one line only
+        if not line:
+            raise RuntimeError(f"the dashboard server did not start; see {folder / 'server.log'}")
+        started = json.loads(line)
+        state.write_text(json.dumps(started))
+        url = started["url"]
+    if browser and not os.environ.get(NO_BROWSER):
+        webbrowser.open(url)
+    return url
+
+
+def _idle_watch(server: ThreadingHTTPServer, idle_s: float) -> None:
+    while True:
+        time.sleep(min(30.0, idle_s / 4))
+        if time.monotonic() - Handler.touched[0] > idle_s:
+            server.shutdown()
+            return
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--data", type=Path, default=hook_io.default_data_dir())
+    p.add_argument("--port", type=int, default=0, help="0: any free port")
+    p.add_argument("--no-browser", action="store_true")
+    p.add_argument("--idle-exit", type=float, default=IDLE_EXIT_S)
+    a = p.parse_args(argv)
+    Handler.data = a.data.expanduser()
+    server = ThreadingHTTPServer((HOST, a.port), Handler)
+    url = f"http://{HOST}:{server.server_address[1]}/"
+    print(json.dumps({"url": url, "pid": os.getpid()}), flush=True)
+    if a.idle_exit > 0:
+        threading.Thread(target=_idle_watch, args=(server, a.idle_exit), daemon=True).start()
+    if not a.no_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
