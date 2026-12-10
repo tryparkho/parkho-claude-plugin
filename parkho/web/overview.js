@@ -137,5 +137,6 @@ const Overview = (() => {
   }
 
   new ResizeObserver(() => draw()).observe(plot);
+  document.addEventListener("parkho:refreshed", () => load());   // #26: new sessions were read into the store
   return { setQuery(q) { state.query = q; load(); }, reload: load };
 })();

@@ -171,6 +171,7 @@ const Filters = (() => {
   [state.from, state.to] = presetRange(state.preset);
   span.textContent = `${short(state.from)} – ${short(state.to)}`;
   loadOptions();
+  document.addEventListener("parkho:refreshed", loadOptions);   // a new repo or an earlier first day
 
   return {
     query,

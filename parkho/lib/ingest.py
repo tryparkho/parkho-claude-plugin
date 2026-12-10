@@ -506,6 +506,11 @@ def rollup_code(conn=None) -> str:
     return h.hexdigest()[:16]
 
 
+def _mark_read(conn, read_at: str, session: str | None) -> None:
+    if not session:
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('read_at', ?)", (read_at,))
+
+
 def run(root: Path, data_dir: Path, quiet: bool = False, session: str | None = None) -> dict:
     """Reads what is new in every transcript, or with `session` only that session's own files (hooks/nudge.py runs
     this at the end of each turn so the session is in the store before it ends), then rolls up if anything changed."""
@@ -530,6 +535,7 @@ def run(root: Path, data_dir: Path, quiet: bool = False, session: str | None = N
 
     totals = {"files": 0, "changed": 0, "lines": 0, "records": 0, "events": 0, "gone": 0}
     seen = set()
+    read_at = now()  # with every transcript read (not one session's), the dashboard's "Updated Xm ago"
     replays = data_dir / "replays"  # replay.py's worktrees: never your runs
     skip = tuple({project_dir_name(replays), project_dir_name(replays.resolve())})
     for path, file_key, session_id, agent_id, project_dir in discover(root, skip):
@@ -552,6 +558,7 @@ def run(root: Path, data_dir: Path, quiet: bool = False, session: str | None = N
     stored_code = conn.execute("SELECT value FROM meta WHERE key = 'rollup_code'").fetchone()
     if not totals["changed"] and not totals["gone"] and not totals["help_delivered"] and stored_code and stored_code[0] == rollup_code(conn):
         totals["rolled_up"] = False  # nothing new: L4 to L6 are already current
+        _mark_read(conn, read_at, session)
         conn.close()
         return totals
     conn.execute("BEGIN")
@@ -559,6 +566,7 @@ def run(root: Path, data_dir: Path, quiet: bool = False, session: str | None = N
         totals["copies_changed"] = mark_copies(conn)
         totals.update(rollup.rebuild(conn))  # L4 to L6, in full: cheap, and keeps global facts consistent
         conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('rollup_code', ?)", (rollup_code(conn),))
+        _mark_read(conn, read_at, session)  # in the same commit: a reader never sees the time before the sessions
         conn.execute("COMMIT")
     except BaseException:
         conn.execute("ROLLBACK")

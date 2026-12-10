@@ -100,3 +100,9 @@ td.col-prs .more-prs { color: var(--muted); }
 .axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .axis span.first { transform: none; left: 0 !important; }
 .axis span.last { transform: none; left: auto !important; right: 0; }
+
+#bar-tools { display: flex; align-items: center; gap: 8px; }
+#updated { margin-left: auto; border: none; background: none; color: var(--muted); font: inherit; cursor: pointer;
+           padding: 4px 6px; border-radius: 6px; white-space: nowrap; }
+#updated:hover { color: var(--text); background: var(--hover); }
+#updated[aria-busy="true"] { cursor: progress; }

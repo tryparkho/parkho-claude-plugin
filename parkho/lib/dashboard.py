@@ -4,10 +4,15 @@
 
 Serves the page from ../web and a JSON API, on 127.0.0.1 only: nothing leaves the machine. Its first stdout line is
 {"url": ..., "pid": ...}. The store is opened read-only for each request (hook_io.open_store), so a refresh or an
-upgrade by another process is picked up at once and this server never writes it.
+upgrade by another process is picked up at once. This server never writes it itself: POST /api/refresh runs
+ingest.py, the store's one writer.
 
 API (every answer is JSON):
     GET /api/health                 {"ok": true}; the page calls it now and then, so the idle timer does not run out
+    GET /api/freshness              {"updated": UTC ISO or null}: when the store last read every transcript
+    POST /api/refresh               reads new transcript lines into the store (the one writer is ingest.py, under its
+                                    lock; one refresh at a time), then answers as /api/freshness. The page calls it on
+                                    open, every 5 minutes and on a click of "Updated Xm ago"
     GET /api/sessions               one row per Session started in a date range (local dates, both ends included)
         from, to    YYYY-MM-DD; default: the last 30 days up to today
         repo        a repo (git root) to keep; repeat it for several (any of them). Every FILTERS entry works so.
@@ -35,6 +40,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -55,7 +61,8 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/sessions.js": ("sessions.js", "text/javascript; charset=utf-8"),
           "/filters.js": ("filters.js", "text/javascript; charset=utf-8"),
           "/overview.js": ("overview.js", "text/javascript; charset=utf-8"),
-          "/chat.js": ("chat.js", "text/javascript; charset=utf-8")}
+          "/chat.js": ("chat.js", "text/javascript; charset=utf-8"),
+          "/freshness.js": ("freshness.js", "text/javascript; charset=utf-8")}
 DEFAULT_DAYS = 30
 PAGE, MAX_PAGE = 50, 200
 IDLE_EXIT_S = 3600          # with no request for this long (the page closed), the server stops
@@ -214,7 +221,40 @@ def pull_requests(conn, session_ids: list[str]) -> dict[str, list[dict]]:
     return out
 
 
+def freshness(data: Path) -> dict:
+    """GET /api/freshness: when the store last read every transcript (a hook's digest or a refresh), UTC ISO;
+    null before the first read."""
+    conn = hook_io.open_store(data)
+    if conn is None:
+        return {"updated": None}
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key = 'read_at'").fetchone()
+    finally:
+        conn.close()
+    return {"updated": row[0] if row else None}
+
+
 API = {"/api/sessions": sessions, "/api/daily": daily, "/api/filters": filters}
+
+REFRESH_TIMEOUT_S = 600
+_refresh_lock = threading.Lock()
+_refreshes = [0]            # refreshes finished by this server
+
+
+def refresh(data: Path) -> None:
+    """POST /api/refresh: reads new transcript lines into the store, as /parkho's refresh tool does (ingest.py --wait,
+    which holds <data>/.ingest.lock, so it never runs beside a hook's digest). Clicks that arrive while a refresh runs
+    wait for that one instead of starting another. Page requests are not held up: they read the store meanwhile."""
+    seen = _refreshes[0]
+    with _refresh_lock:
+        if _refreshes[0] != seen:   # one finished while this request waited: it read everything new already
+            return
+        out = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "ingest.py"), "--data", str(data),
+                              "--wait"], capture_output=True, text=True, timeout=REFRESH_TIMEOUT_S,
+                             stdin=subprocess.DEVNULL)
+        _refreshes[0] += 1
+    if out.returncode != 0:
+        raise RuntimeError(f"refresh failed: {(out.stderr or out.stdout).strip()[-800:]}")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -248,6 +288,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path == "/api/health":
             return self._json(200, {"ok": True})
+        if url.path == "/api/freshness":
+            return self._json(200, freshness(self.data))
         if url.path in API:
             q = {k: v if k in FILTERS else v[-1] for k, v in parse_qs(url.query).items()}
             conn = hook_io.open_store(self.data)
@@ -263,6 +305,19 @@ class Handler(BaseHTTPRequestHandler):
             name, ctype = STATIC[url.path]
             return self._send(200, (WEB / name).read_bytes(), ctype)
         return self._json(404, {"error": "not found"})
+
+    def do_POST(self) -> None:  # noqa: N802
+        Handler.touched[0] = time.monotonic()
+        origin = urlparse(self.headers.get("Origin") or "").hostname
+        if not self._local_host() or origin not in (None, "127.0.0.1", "localhost"):
+            return self._json(403, {"error": "local requests only"})
+        if urlparse(self.path).path != "/api/refresh":
+            return self._json(404, {"error": "not found"})
+        try:
+            refresh(self.data)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
+            return self._json(500, {"error": str(e)})
+        return self._json(200, freshness(self.data))
 
 
 NO_BROWSER = "PSL_DASHBOARD_NO_BROWSER"   # tests: start the server, never open a browser
@@ -280,7 +335,6 @@ def _alive(url: str) -> bool:
 def launch(data: Path, browser: bool = True) -> str:
     """/parkho:dashboard: reuses this store's running server (<data>/dashboard/server.json) or starts one detached,
     opens the browser on it unless PSL_DASHBOARD_NO_BROWSER, and returns its address."""
-    import subprocess
     folder = data / "dashboard"
     folder.mkdir(parents=True, exist_ok=True)
     state = folder / "server.json"
