@@ -498,7 +498,12 @@ class Handler(BaseHTTPRequestHandler):
         return o.hostname in ("127.0.0.1", "localhost") and o.port == self.server.server_address[1]
 
     def _body(self) -> dict:
-        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise BadRequest("the request length is not a number") from None
+        if n < 0:       # read(-1) would wait for the connection to close
+            raise BadRequest("the request length is negative")
         if n > MAX_BODY:
             raise BadRequest("the request is too long")
         try:

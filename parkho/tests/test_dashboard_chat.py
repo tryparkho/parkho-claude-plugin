@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -300,6 +301,19 @@ class Failures(ChatTestCase):
             self.assertEqual(e.exception.code, 403, headers)
             e.exception.close()
         self.assertEqual(self.calls(), [])
+
+    def test_a_negative_body_length_is_refused_at_once(self):
+        import http.client
+        host, port = urllib.parse.urlsplit(self.serve()).netloc.split(":")
+        conn = http.client.HTTPConnection(host, int(port), timeout=10)
+        self.addCleanup(conn.close)
+        conn.putrequest("POST", "/api/chat/new")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", "-1")
+        conn.endheaders()
+        r = conn.getresponse()      # the connection stays open: a server reading to its end would never answer
+        self.assertEqual(r.status, 400)
+        r.read()
 
     def test_an_empty_question_is_refused(self):
         with self.assertRaises(urllib.error.HTTPError) as e:
