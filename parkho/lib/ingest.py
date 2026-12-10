@@ -31,13 +31,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claude_setup  # noqa: E402
 import hook_io  # noqa: E402
 import rollup  # noqa: E402
-from extract import EXTRACTOR_VERSION, SessionText, extract, mcp_servers_listed, to_evidence  # noqa: E402
+from extract import EXTRACTOR_VERSION, SessionText, extract, mcp_servers_listed, opens_pr, to_evidence  # noqa: E402
 from turns import build_turns, parse_ts  # noqa: E402
 
 SCHEMA = (Path(__file__).resolve().parent / "schema.sql").read_text()
 # Bump when the event, turn or error_template tables change. Those tables are then dropped and re-derived
 # from L1; source_file (L0) and record (L1) are never dropped.
-SCHEMA_VERSION = 19  # 4: event.copied_from; 5: run.investigation; 6: command templates, hosts, opportunity;
+SCHEMA_VERSION = 20  # 4: event.copied_from; 5: run.investigation; 6: command templates, hosts, opportunity;
                      # 7: word hashes, error chains, run endings and starting commit, repeated-work route
                      # 8: event.arg_files and rule_source, opportunity.also; 9: event.quoted_chars,
                      # session.mcp_servers; 10: public skills (profile, manifest_dep, opportunity_candidate, and the
@@ -51,6 +51,7 @@ SCHEMA_VERSION = 19  # 4: event.copied_from; 5: run.investigation; 6: command te
                      # 17: change_score method, other runs, always-valid range, runs left (#17); kept verdict_seen
                      # 18: fix offers (#15): fix_forecast, and the kept tables job, fix_draft and offer
                      # 19: change_score.after_runs; the kept tables trial and trial_assignment (#19)
+                     # 20: event.pr_repo, pr_number (the pull request a run opened, #24)
 DERIVED_TABLES = ("event", "turn", "error_template", "command_template", "session", "task", "run", "run_turn",
                   "workflow", "workflow_run", "opportunity", "opportunity_candidate", "profile", "manifest_dep", "change_score",
                   "lesson", "help_score", "fix_forecast")
@@ -257,22 +258,25 @@ def apply_events(conn, file_key, session_id, agent_id, events, results) -> int:
         added += 1
     for r in results:
         call = conn.execute(
-            "SELECT line_no, block, ts FROM event WHERE file_key = ? AND tool_use_id = ? AND kind = 'tool_call'",
+            """SELECT e.line_no, e.block, e.ts, c.template FROM event e
+               LEFT JOIN command_template c ON c.id = e.command_template_id
+               WHERE e.file_key = ? AND e.tool_use_id = ? AND e.kind = 'tool_call'""",
             (file_key, r["tool_use_id"]),
         ).fetchone()
         if not call:
             continue
+        pr = (r.get("pr_repo"), r.get("pr_number")) if opens_pr(call["template"]) else (None, None)
         started, ended = parse_ts(call["ts"]), parse_ts(r.get("result_ts"))
         duration = round((ended - started).total_seconds() * 1000) if started and ended else None
         conn.execute(
             """UPDATE event SET status = ?, soft_error = ?, decided_by = ?, reason = ?, rule_source = ?, exit_code = ?,
                    error_template_id = ?, result_line = ?, result_chars = ?, duration_ms = ?, user_modified = ?,
-                   subagent_id = COALESCE(?, subagent_id)
+                   subagent_id = COALESCE(?, subagent_id), pr_repo = ?, pr_number = ?
                WHERE file_key = ? AND line_no = ? AND block = ?""",
             (r.get("status"), r.get("soft_error"), r.get("decided_by"), r.get("reason"), r.get("rule_source"),
              r.get("exit_code"),
              error_template_id(conn, r.get("error_template")), r.get("result_line"), r.get("result_chars"),
-             duration, r.get("user_modified"), r.get("subagent_id"), file_key, call["line_no"], call["block"]),
+             duration, r.get("user_modified"), r.get("subagent_id"), *pr, file_key, call["line_no"], call["block"]),
         )
     return added
 

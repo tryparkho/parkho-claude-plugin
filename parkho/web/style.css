@@ -28,6 +28,10 @@ tbody tr:last-child td { border-bottom: none; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .col-title { width: 100%; }
 td.col-title { max-width: 0; overflow: hidden; text-overflow: ellipsis; }
+th.col-prs { cursor: default; }
+td.col-prs a { color: var(--accent); text-decoration: none; }
+td.col-prs a:hover { text-decoration: underline; }
+td.col-prs .more-prs { color: var(--muted); }
 .untitled { color: var(--muted); }
 .plus { color: var(--muted); }
 .note { color: var(--muted); padding: 10px 14px; margin: 0; }

@@ -68,8 +68,8 @@ def session_lines(sid: str, cwd: Path, ts: str = "2026-12-01T10:00:00Z", prompt:
 def runs_lines(sid: str, cwd: Path, runs: list[tuple[str, list]], ts: str = "2026-12-01T10:00:00Z",
                model: str = "claude-opus-5", version: str = "2.1.300", branch: str = "main") -> list[dict]:
     """A session of several runs: each (prompt, calls), the prompt over 5 words so it starts a run. A call is
-    ("Bash", command, error or None), ("Skill", name), or (tool, file_path) for Edit/Write/Read. Records are 5
-    seconds apart."""
+    ("Bash", command, error or None[, output]), ("Skill", name), or (tool, file_path) for Edit/Write/Read. A Bash
+    call that succeeds prints its output ("ok" if none given). Records are 5 seconds apart."""
     from datetime import datetime, timedelta
     t0 = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ")
     clock = iter(range(0, 10**6, 5))
@@ -82,8 +82,10 @@ def runs_lines(sid: str, cwd: Path, runs: list[tuple[str, list]], ts: str = "202
         for call in calls:
             n += 1
             tid = f"t{n}"
+            output = "ok"
             if call[0] == "Bash":
                 inp, error = {"command": call[1]}, call[2]
+                output = call[3] if len(call) > 3 else output
             elif call[0] == "Skill":
                 inp, error = {"skill": call[1]}, None
             else:
@@ -92,7 +94,7 @@ def runs_lines(sid: str, cwd: Path, runs: list[tuple[str, list]], ts: str = "202
                        cwd, parent, version=version, branch=branch, requestId=f"req-{sid[:8]}-{n}")
             a["message"].update({"model": model, "usage": {"input_tokens": 10, "output_tokens": 5}})
             r = record("user", sid, at(), [{"type": "tool_result", "tool_use_id": tid, "is_error": bool(error),
-                                             "content": f"Exit code 1\n{error}" if error else "ok"}],
+                                             "content": f"Exit code 1\n{error}" if error else output}],
                        cwd, a["uuid"], version=version, branch=branch)
             lines += [a, r]
             parent = r["uuid"]
