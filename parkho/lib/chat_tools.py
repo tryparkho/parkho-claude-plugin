@@ -7,8 +7,12 @@ chat.py names it in the agent's --mcp-config as server "dash", so its tools reac
 Tools:
     sql     one read-only SELECT over the store's metadata (index.sqlite): only the tables in TABLES, never the
             transcript text (evidence.sqlite is never opened), never a write.
+    fixes   the fixes Parkho already found and would offer (offers.offerable, the session-start offer's choice), one
+            JSON row each in the band's words: id (what /parkho:apply-fix takes), title, saving, command (#30).
+    recommend  the answer's Recommendation: a fix from `fixes` by its id (an id it never found is refused), or
+            general advice, labelled as such; chat.py shows it as a "recommendation" event (#30).
 
-To add a tool (#28 figure, #30 fixes): put `name: (description, input schema, fn(args) -> str)` in TOOLS and its
+To add a tool (#28 figure): put `name: (description, input schema, fn(args) -> str)` in TOOLS and its
 name in chat.TOOLS. Raise ToolError with a one-line reason the agent can act on; it reaches the agent as an error
 result, and the dashboard's stream shows it as {"type": "tool", "ok": false, "error": reason}.
 
@@ -93,12 +97,95 @@ def tool_sql(args: dict) -> str:
     return "\n".join(lines)
 
 
+def _fix_rows(conn) -> list[dict]:
+    """Each fix Parkho found and would offer (offers.offerable), in the band's words: id (the short id
+    /parkho:apply-fix takes), title, what code saw, the fix, its repository and workflow, the saving (the band's
+    You'd gain tile), the command, and whether it was tested."""
+    import offers
+    import units
+    unit = units.cost_unit(conn)
+    out = []
+    for r in offers.offerable(conn):
+        key = r["opportunity_key"]
+        ref, ready, test = offers.ref_of(conn, key), offers.ready_row(r), offers.test_of(conn, key)
+        p = offers.card_parts(dict(r), r, test, ref, ready, unit)
+        gain = next((b for b in p["boxes"] if b["label"] == "You'd gain"), None)
+        out.append({"id": ref, "title": p["plain"], "saw": p["title"], "fix": r["fix"],
+                    "repo": p["repo"], "workflow": r["workflow_key"],
+                    "saving": " · ".join(x for x in (f"{gain['value']} {gain['unit']}", gain["more"]) if x)
+                    if gain else None,
+                    "command": f"/{p['command']} {ref}", "tested": p["badge"]})
+    return out
+
+
+def _open() -> sqlite3.Connection:
+    conn = hook_io.open_store(DATA[0])
+    if conn is None:
+        raise ToolError("there is no store yet: no Claude Code sessions have been read")
+    return conn
+
+
+def tool_fixes(args: dict) -> str:
+    conn = _open()
+    try:
+        rows = _fix_rows(conn)
+    finally:
+        conn.close()
+    if not rows:
+        return "No fixes found yet: Parkho has no open fix with something to gain. Any advice is general advice."
+    return "\n".join(json.dumps(r, ensure_ascii=False) for r in rows)
+
+
+FROM_FIX = "From a fix Parkho found"
+GENERAL = "General advice: not from a fix Parkho found"
+
+
+def tool_recommend(args: dict) -> str:
+    """The answer's Recommendation, as JSON the dashboard shows at the end of the answer (chat.page_events turns it
+    into a "recommendation" event): with `fix`, that fix's row from `fixes`, so its title, saving and command are
+    Parkho's own words; without, general advice, labelled as such."""
+    text = " ".join(str(args.get("text") or "").split())
+    if not text:
+        raise ToolError("give the recommendation's text: one or two sentences")
+    ref = str(args.get("fix") or "").strip()
+    fix = None
+    if ref:
+        conn = _open()
+        try:
+            rows = _fix_rows(conn)
+        finally:
+            conn.close()
+        fix = next((r for r in rows if r["id"] == ref), None)
+        if fix is None:
+            raise ToolError(f"{ref!r} is not the id of a fix Parkho found: take an id from the fixes tool, or leave "
+                            "fix out to give general advice")
+        fix = {k: fix[k] for k in ("id", "title", "saving", "command", "repo", "workflow", "tested")}
+    return json.dumps({"kind": "fix" if fix else "general", "label": FROM_FIX if fix else GENERAL, "text": text,
+                       "fix": fix}, ensure_ascii=False)
+
+
 TOOLS = {
     "sql": ("Run one read-only SQLite SELECT over the Parkho store and get tab-separated rows (at most "
             f"{ROWS}). Tables: {', '.join(TABLES)}. Costs are at API prices: call them estimated.",
             {"type": "object", "properties": {"query": {"type": "string", "description": "one SELECT or WITH … SELECT"}},
              "required": ["query"]},
             tool_sql),
+    "fixes": ("The fixes Parkho already found for the user (from its opportunities and workflows), best first, one "
+              "JSON object per line: id (what /parkho:apply-fix takes), title, saw (what code saw), fix, repo, "
+              "workflow, saving (the estimated monthly gain, already in words), command, tested. Read this before "
+              "recommending anything.",
+              {"type": "object", "properties": {}},
+              tool_fixes),
+    "recommend": ("End an answer with a Recommendation, shown under your text as its own block. Give `fix`, a fix's "
+                  "id from the fixes tool, when the advice is that fix: the block then shows the fix, its estimated "
+                  "saving and its /parkho:apply-fix command, so do not repeat them in your text. Leave `fix` out only "
+                  "when no fix Parkho found matches: the block is then labelled general advice. Call it at most once, "
+                  "last.",
+                  {"type": "object", "properties": {
+                      "text": {"type": "string", "description": "the recommendation, one or two sentences"},
+                      "fix": {"type": "string", "description": "the id of a fix from the fixes tool, if it is one"}},
+                   "required": ["text"]},
+                  tool_recommend),
 }
 
 

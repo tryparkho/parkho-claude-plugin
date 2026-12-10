@@ -11,6 +11,11 @@ ask() turns claude's stream-json into the page's stream, one JSON object per lin
     {"type": "text", "text": "..."}                         a piece of the answer; pieces are appended in order
     {"type": "tool", "name": "sql", "input": {...}, "ok": true}
     {"type": "tool", "name": "sql", "input": {...}, "ok": false, "error": "refused: ..."}
+    {"type": "recommendation", "kind": "fix", "label": "From a fix Parkho found", "text": "...",
+     "fix": {"id", "title", "saving", "command", "repo", "workflow", "tested"}}
+    {"type": "recommendation", "kind": "general", "label": "General advice: ...", "text": "...", "fix": null}
+                                                            the answer's Recommendation (#30), from the recommend tool;
+                                                            shown after the text, kept as the answer's "recommendation"
     {"type": "error", "error": "..."}                       the run failed; the answer so far stays
     {"type": "done", "seconds": 3, "chat_id": "..."}        always last: "Worked for 3s"
 Later kinds (#28 figures) are added here as new "type"s; the page ignores types it does not know.
@@ -53,6 +58,13 @@ How to answer
 - You see counts and metadata only: never what was typed, replied or shown on screen. If asked for that, say so.
 - Dates: run.day is the local date a run started. session.start_ts is UTC; use date(start_ts, 'localtime') for its
   local day. "Last week" means the last 7 days up to today unless the user says otherwise.
+
+Recommendations
+- When the user asks what to do (what to fix, how to spend less, where to start), end with one Recommendation through
+  the recommend tool, after your text. Draw it first from the fixes Parkho already found: call the fixes tool, and if
+  one fits, pass its id as `fix`; the dashboard then shows that fix, its estimated saving and its /parkho:apply-fix
+  command, so never write a saving or a command yourself. Only when no fix fits, leave `fix` out: it is shown as
+  general advice. A plain question of fact gets no Recommendation.
 
 Words (use these, not their synonyms)
 - Session: one Claude Code conversation, start to end, holding one or more runs (not "trace" or "chat").
@@ -212,6 +224,13 @@ def page_events(events: Iterator[dict]) -> Iterator[dict]:
                     if b.get("is_error"):
                         out["error"] = _tool_text(b.get("content"))
                     yield out
+                    if out["name"] == "recommend" and out["ok"]:
+                        try:
+                            rec = json.loads(_tool_text(b.get("content")))
+                        except ValueError:
+                            continue
+                        if isinstance(rec, dict):
+                            yield {"type": "recommendation", **rec}
         elif kind == "result":
             result = ev
         elif kind == "_exit" and result is None:
@@ -268,6 +287,8 @@ def ask(data: Path, question: str) -> Iterator[dict]:
                 answer["text"] += ev["text"]
             elif ev["type"] == "tool":
                 answer["tools"].append(ev)
+            elif ev["type"] == "recommendation":
+                answer["recommendation"] = ev
             elif ev["type"] == "error":
                 answer["error"] = ev["error"]
             yield ev

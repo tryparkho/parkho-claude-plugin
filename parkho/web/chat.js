@@ -1,7 +1,8 @@
 // The chat pane (right): questions about the user's sessions, answered by a Claude Code agent on their plan (#27).
 // The server keeps the current chat (GET /api/chat), so a reload shows it again. An answer streams from
 // POST /api/chat as JSON lines: text pieces, tool calls, an error, then "done" with the seconds it took.
-// Kinds this page does not know (figures come later) are ignored. Text always goes in via textContent.
+// A "recommendation" event (#30) is shown after the text as its own block. Kinds this page does not know are ignored.
+// Text always goes in via textContent.
 "use strict";
 
 const Chat = (() => {
@@ -34,7 +35,29 @@ const Chat = (() => {
     list.appendChild(el("div", "msg-user", text));
   }
 
-  // One answer: a status line ("Working… 4s", then "Worked for 4s"), the text, and an error if the run failed.
+  // The answer's Recommendation: a fix Parkho found (its title, estimated saving and the command to run), or advice
+  // labelled general advice.
+  function recommendation(rec) {
+    const box = el("div", `msg-rec ${rec.kind === "fix" ? "rec-fix" : "rec-general"}`);
+    box.append(el("div", "rec-head", "Recommendation"), el("div", "rec-label", rec.label || ""),
+               el("div", "rec-text", rec.text || ""));
+    const f = rec.fix;
+    if (f) {
+      const card = el("div", "rec-card");
+      card.appendChild(el("div", "rec-title", f.title));
+      if (f.saving) card.appendChild(el("div", "rec-saving", `You'd gain ${f.saving}`));
+      const where = [f.repo, f.tested].filter(Boolean).join(" · ");
+      if (where) card.appendChild(el("div", "rec-where", where));
+      const cmd = el("code", "rec-command", f.command);
+      cmd.title = "Run this in Claude Code";
+      card.appendChild(cmd);
+      box.appendChild(card);
+    }
+    return box;
+  }
+
+  // One answer: a status line ("Working… 4s", then "Worked for 4s"), the text, a Recommendation, and an error if the
+  // run failed.
   function addAnswer() {
     const box = el("div", "msg");
     const status = el("div", "msg-status");
@@ -44,6 +67,10 @@ const Chat = (() => {
     return {
       status, body,
       error(text) { box.appendChild(el("div", "msg-error", text)); },
+      recommend(rec) {
+        box.querySelector(".msg-rec")?.remove();
+        box.appendChild(recommendation(rec));
+      },
     };
   }
 
@@ -56,6 +83,7 @@ const Chat = (() => {
       const a = addAnswer();
       a.status.textContent = worked(m.seconds);
       a.body.textContent = m.text;
+      if (m.recommendation) a.recommend(m.recommendation);
       if (m.error) a.error(m.error);
     }
     placeholder();
@@ -116,6 +144,7 @@ const Chat = (() => {
           if (!line) continue;
           const ev = JSON.parse(line);
           if (ev.type === "text") { a.body.textContent += ev.text; scrollDown(); }
+          else if (ev.type === "recommendation") { a.recommend(ev); scrollDown(); }
           else if (ev.type === "error") a.error(ev.error);
           else if (ev.type === "done") { done = true; clearInterval(timer); a.status.textContent = worked(ev.seconds); }
         }
@@ -183,6 +212,6 @@ const Chat = (() => {
   collapse(localStorage.getItem("parkho.chatCollapsed") === "1");
 
   load();
-  // Later tickets add figures (#28), context chips (#29) and recommendations (#30) to the answer here.
+  // Later tickets add figures (#28) and context chips (#29) to the answer here.
   return { ask: (q) => { if (!busy) { setBusy(true); ask(q); } }, focus: () => input.focus() };
 })();
