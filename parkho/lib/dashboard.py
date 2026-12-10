@@ -16,18 +16,21 @@ API (every answer is JSON):
     GET /api/sessions               one row per Session started in a date range (local dates, both ends included)
         from, to    YYYY-MM-DD; default: the last 30 days up to today
         repo        a repo (git root) to keep; repeat it for several (any of them). Every FILTERS entry works so.
+        work_type   code_change | testing | documentation | code_review | question | other (repeatable)
         sort        started | title | cost | tokens | active   (default started)
         order       desc | asc                         (default desc)
         offset, limit                                  (default 0, 50; limit at most 200)
       -> {"from", "to", "total", "offset", "next_offset" (null at the end), "sessions": [row, ...]}
       row: session_id, title, started, ended (UTC ISO), active_s, repo, cost_usd (the priced part, at API prices),
-           partly_unpriced (bool), unpriced_tokens, tokens {input, cache_write, cache_read, output, total}
+           partly_unpriced (bool), unpriced_tokens, tokens {input, cache_write, cache_read, output, total},
+           prs [{repo, number, url}], work_types (one or two, main first; rules in work_type.py)
     GET /api/daily                  the chart: one value per local day of the range, by each Session's start day
         from, to, repo              as /api/sessions, so the total is the sum of the table's rows
         metric      sessions | cost | active   (default sessions)
       -> {"from", "to", "metric", "total", "days": [{"day": "YYYY-MM-DD", "value"}, ...]} (every day, 0 when none)
     GET /api/filters                the filter menu: {"first_day" (null with no Session), "repo": [{value, label,
-                                    sessions}, ...] most sessions first}
+                                    sessions}, ...] most sessions first, "work_type": [{value, label, sessions}, ...]
+                                    in a fixed order, only types some Session has}
 
 A Session's cost and tokens are the sums over its Runs (the run table), as everywhere else in Parkho. Its active
 time is the store's active_s: the sum over its turns of the gaps between records, a gap over 5 minutes counting as
@@ -53,6 +56,7 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import hook_io  # noqa: E402
+import work_type  # noqa: E402
 
 HOST = "127.0.0.1"
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -113,7 +117,18 @@ def _repo_options(conn) -> list[dict]:
 # The filter button's filters. Each: query parameter -> (SQL over `session s` with {marks} for the chosen values,
 # options for the menu). A parameter may repeat (repo=a&repo=b): a Session passes if it matches any value. To add a
 # filter, add an entry here: /api/sessions, /api/daily and /api/filters pick it up.
-FILTERS = {"repo": ("s.repo IN ({marks})", _repo_options)}
+def _work_type_options(conn) -> list[dict]:
+    if not _has_work_types(conn):
+        return []
+    n = dict(conn.execute("""SELECT w.work_type, count(*) FROM session_work_type w
+                             JOIN session s ON s.session_id = w.session_id WHERE s.turns > 0
+                             GROUP BY w.work_type""").fetchall())
+    return [{"value": t, "label": work_type.LABELS[t], "sessions": n[t]} for t in work_type.ORDER if n.get(t)]
+
+
+FILTERS = {"repo": ("s.repo IN ({marks})", _repo_options),
+           "work_type": ("s.session_id IN (SELECT session_id FROM session_work_type WHERE work_type IN ({marks}))",
+                         _work_type_options)}
 
 
 def session_filter(q: dict) -> tuple[str, tuple, date, date]:
@@ -197,8 +212,10 @@ def sessions(conn, q: dict) -> dict:
             "tokens": {"input": r["t_in"], "cache_write": r["t_cw"], "cache_read": r["t_cr"], "output": r["t_out"],
                        "total": r["tokens_total"]}} for r in rows]
     prs = pull_requests(conn, [r["session_id"] for r in out])
+    types = work_types(conn, [r["session_id"] for r in out])
     for r in out:
         r["prs"] = prs.get(r["session_id"], [])
+        r["work_types"] = types.get(r["session_id"], [])
     nxt = offset + len(out)
     return {"from": start.isoformat(), "to": end.isoformat(), "total": total, "offset": offset,
             "next_offset": nxt if nxt < total else None, "sessions": out}
@@ -218,6 +235,24 @@ def pull_requests(conn, session_ids: list[str]) -> dict[str, list[dict]]:
         out.setdefault(r["session_id"], []).append({
             "repo": r["pr_repo"], "number": r["pr_number"],
             "url": f"https://github.com/{r['pr_repo']}/pull/{r['pr_number']}"})
+    return out
+
+
+def _has_work_types(conn) -> bool:
+    """A store from before #25 (schema < 21) has no work types until it is refreshed."""
+    return bool(conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_work_type'")
+                .fetchone())
+
+
+def work_types(conn, session_ids: list[str]) -> dict[str, list[str]]:
+    """Each session's work types (the table session_work_type; rules in work_type.py), main type first."""
+    if not session_ids or not _has_work_types(conn):
+        return {}
+    out: dict[str, list[str]] = {}
+    for r in conn.execute(f"""SELECT session_id, work_type FROM session_work_type
+                              WHERE session_id IN ({",".join("?" * len(session_ids))}) ORDER BY session_id, rank""",
+                          session_ids):
+        out.setdefault(r["session_id"], []).append(r["work_type"])
     return out
 
 

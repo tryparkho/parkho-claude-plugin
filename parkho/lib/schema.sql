@@ -220,6 +220,17 @@ CREATE TABLE IF NOT EXISTS session (
   mcp_servers         TEXT                -- JSON list: MCP servers the session could call (its tool lists, its calls)
 );
 
+-- L4: each session's work type (glossary; rules in work_type.py), one row per type: every session with turns has
+-- one or two. To group cost by work type: JOIN run ON run.session_id; a session with two types counts under both
+-- (rank = 1 only gives each session once, by its main type).
+CREATE TABLE IF NOT EXISTS session_work_type (
+  session_id TEXT NOT NULL,
+  work_type  TEXT NOT NULL,           -- code_change | testing | documentation | code_review | question | other
+  rank       INTEGER NOT NULL,        -- 1: the main type (the highest score), 2: the second
+  PRIMARY KEY (session_id, work_type)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS session_work_type_type ON session_work_type(work_type);
+
 -- L4: one row per repository + branch: the sessions that worked on it.
 CREATE TABLE IF NOT EXISTS task (
   task_key  TEXT PRIMARY KEY,

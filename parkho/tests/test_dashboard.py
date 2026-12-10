@@ -374,6 +374,68 @@ class RepoFilter(DashboardTestCase):
         self.assertEqual(menu["repo"][0]["label"], "shop")     # most sessions first
 
 
+class WorkTypes(DashboardTestCase):
+    """Each Session's work type (glossary), from fixed rules over what it did: one fixture session per work type and
+    one with two."""
+
+    SESSIONS = {
+        "testing": [("Please run the whole test suite now", [("Read", "src/app.py"),
+                                                              ("Bash", "python3 -m unittest discover -s tests", None)])],
+        "documentation": [("Please update the readme and the guide", [("Edit", "README.md"),
+                                                                      ("Write", "docs/guide.md")])],
+        "code_change": [("Please rename the helper in the app", [("Read", "src/app.py"), ("Edit", "src/app.py"),
+                                                                 ("Edit", "src/util.py")])],
+        "code_review": [("Please review pull request twelve for me", [("Bash", "gh pr diff 12", None),
+                                                                      ("Bash", "git diff main", None),
+                                                                      ("Read", "src/app.py")])],
+        "question": [("How does the app load its config", [("Read", "src/app.py"), ("Read", "src/config.py")])],
+        "other": [("Please push the branch and start the stack", [("Bash", "git push", None),
+                                                                  ("Bash", "docker compose up -d", None)])],
+        "two": [("Please fix the bug and run the tests", [("Edit", "src/app.py"), ("Edit", "src/util.py"),
+                                                          ("Bash", "pytest -q", None)])],
+    }
+
+    def setUp(self) -> None:
+        super().setUp()
+        repo = self.repo("shop")
+        self.ids = {name: self.session_of_runs(repo, runs, ts=f"2026-12-01T1{i}:00:00Z")
+                    for i, (name, runs) in enumerate(self.SESSIONS.items())}
+        self.digest()
+        self.base = self.serve()
+
+    def page(self, query: str = "") -> dict:
+        return self.get(f"{self.base}/api/sessions?from=2026-12-01&to=2026-12-01&{query}")
+
+    def test_each_session_gets_its_work_type_and_one_can_get_two(self):
+        got = {r["session_id"]: r["work_types"] for r in self.page()["sessions"]}
+        self.assertEqual({name: got[sid] for name, sid in self.ids.items()},
+                         {"testing": ["testing"], "documentation": ["documentation"], "code_change": ["code_change"],
+                          "code_review": ["code_review"], "question": ["question"], "other": ["other"],
+                          "two": ["code_change", "testing"]})
+
+    def test_the_work_type_filter_keeps_sessions_of_any_chosen_type_in_the_table_and_the_chart(self):
+        page = self.page("work_type=testing")
+        self.assertEqual({r["session_id"] for r in page["sessions"]}, {self.ids["testing"], self.ids["two"]})
+        chart = self.get(f"{self.base}/api/daily?metric=sessions&from=2026-12-01&to=2026-12-01"
+                         "&work_type=documentation&work_type=question")
+        self.assertEqual(chart["total"], 2)
+
+    def test_the_filter_menu_lists_each_work_type_with_its_sessions(self):
+        menu = self.get(f"{self.base}/api/filters")["work_type"]
+        self.assertEqual([(o["value"], o["label"], o["sessions"]) for o in menu],
+                         [("code_change", "Code change", 2), ("testing", "Testing", 2),
+                          ("documentation", "Documentation", 1), ("code_review", "Code review", 1),
+                          ("question", "Question", 1), ("other", "Other", 1)])
+
+    def test_a_rebuild_gives_every_session_the_same_answer(self):
+        before = {r["session_id"]: r["work_types"] for r in self.page()["sessions"]}
+        conn = self.conn()
+        conn.execute("BEGIN IMMEDIATE")
+        ingest.rederive(conn, in_transaction=True)
+        conn.execute("COMMIT")
+        self.assertEqual({r["session_id"]: r["work_types"] for r in self.page()["sessions"]}, before)
+
+
 class Launch(DashboardTestCase):
     """/parkho:dashboard calls the MCP tool `dashboard`: it starts the server once and gives its address."""
 

@@ -5,7 +5,7 @@
 "use strict";
 
 const Filters = (() => {
-  const KINDS = { repo: "Repo" };          // query parameter -> menu label
+  const KINDS = { repo: "Repo", work_type: "Work type" };   // query parameter -> menu label
   const PRESETS = [["7d", "Last 7 days"], ["30d", "Last 30 days"], ["quarter", "This quarter"],
                    ["last-quarter", "Last quarter"], ["all", "All time"], ["custom", "Custom dates"]];
   const state = { preset: "30d", from: null, to: null, chosen: {}, options: {}, firstDay: null };

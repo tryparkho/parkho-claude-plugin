@@ -24,6 +24,7 @@ from pathlib import Path
 
 import units
 import work_profile
+import work_type
 from extract import opens_pr, server_of_tool, similarity, word_overlap
 from lessons import git_root  # noqa: F401 (rollup.git_root: the hook needs it without importing rollup)
 from turns import parse_ts
@@ -454,7 +455,7 @@ def _insert(conn, table: str, row: dict) -> None:
 def rebuild(conn) -> dict:
     """Rebuilds L4 to L6 from the stored L0 to L3. Call inside a transaction."""
     for table in ("help_score", "lesson", "change_score", "opportunity_candidate", "opportunity", "profile", "manifest_dep", "workflow_run", "workflow",
-                  "run_turn", "run", "task", "session"):
+                  "run_turn", "run", "task", "session_work_type", "session"):
         conn.execute(f"DELETE FROM {table}")
     files = {r["file_key"]: dict(r) for r in conn.execute("SELECT * FROM source_file")}
     turns_by_file: dict[str, list[dict]] = defaultdict(list)
@@ -670,6 +671,14 @@ def rebuild(conn) -> dict:
             t["last_ts"] = s["end_ts"]
     for t in tasks.values():
         _insert(conn, "task", t)
+    # L4: each session's work type (work_type.py), from its tool calls and its subagents'
+    calls_by_session: dict[str, list[dict]] = defaultdict(list)
+    for e in conn.execute("SELECT session_id, tool, paths, status, command_class, command_template_id FROM event "
+                          "WHERE kind = 'tool_call' AND copied_from IS NULL"):
+        calls_by_session[e["session_id"]].append(dict(e))
+    conn.executemany("INSERT INTO session_work_type (session_id, work_type, rank) VALUES (?, ?, ?)",
+                     [(sid, wt, i + 1) for (sid,) in conn.execute("SELECT session_id FROM session WHERE turns > 0")
+                      for i, wt in enumerate(work_type.classify(calls_by_session.get(sid, []), commands))])
 
     # Kept: what changed in your setup since the last rollup (setup_changes.py), now that everything above is current
     import setup_changes

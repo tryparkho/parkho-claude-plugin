@@ -32,6 +32,10 @@ th.col-prs { cursor: default; }
 td.col-prs a { color: var(--accent); text-decoration: none; }
 td.col-prs a:hover { text-decoration: underline; }
 td.col-prs .more-prs { color: var(--muted); }
+th.col-work { cursor: default; }
+td.col-work { white-space: nowrap; }
+td.col-work .work-icon { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+td.col-work .more-work { color: var(--muted); }
 .untitled { color: var(--muted); }
 .plus { color: var(--muted); }
 .note { color: var(--muted); padding: 10px 14px; margin: 0; }

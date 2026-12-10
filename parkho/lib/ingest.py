@@ -37,7 +37,7 @@ from turns import build_turns, parse_ts  # noqa: E402
 SCHEMA = (Path(__file__).resolve().parent / "schema.sql").read_text()
 # Bump when the event, turn or error_template tables change. Those tables are then dropped and re-derived
 # from L1; source_file (L0) and record (L1) are never dropped.
-SCHEMA_VERSION = 20  # 4: event.copied_from; 5: run.investigation; 6: command templates, hosts, opportunity;
+SCHEMA_VERSION = 21  # 4: event.copied_from; 5: run.investigation; 6: command templates, hosts, opportunity;
                      # 7: word hashes, error chains, run endings and starting commit, repeated-work route
                      # 8: event.arg_files and rule_source, opportunity.also; 9: event.quoted_chars,
                      # session.mcp_servers; 10: public skills (profile, manifest_dep, opportunity_candidate, and the
@@ -52,13 +52,15 @@ SCHEMA_VERSION = 20  # 4: event.copied_from; 5: run.investigation; 6: command te
                      # 18: fix offers (#15): fix_forecast, and the kept tables job, fix_draft and offer
                      # 19: change_score.after_runs; the kept tables trial and trial_assignment (#19)
                      # 20: event.pr_repo, pr_number (the pull request a run opened, #24)
+                     # 21: session_work_type (each session's work type, #25)
 DERIVED_TABLES = ("event", "turn", "error_template", "command_template", "session", "task", "run", "run_turn",
                   "workflow", "workflow_run", "opportunity", "opportunity_candidate", "profile", "manifest_dep", "change_score",
-                  "lesson", "help_score", "fix_forecast")
+                  "lesson", "help_score", "fix_forecast", "session_work_type")
 # The code that builds L4 to L6: a change to any of it rebuilds them on the next run (rollup_code).
 ROLLUP_MODULES = ("rollup.py", "opportunities.py", "work_profile.py", "catalog.py", "claude_setup.py",
                   "setup_changes.py", "scorecard.py", "lessons.py",
-                  "holdout.py", "units.py", "prices.json", "sequential.py", "inferred.py", "forecast.py", "trials.py")
+                  "holdout.py", "units.py", "prices.json", "sequential.py", "inferred.py", "forecast.py", "trials.py",
+                  "work_type.py")
 DEFAULT_ROOT = Path(os.environ.get("PSL_ROOT") or "~/.claude/projects").expanduser()
 # Files in the data folder that the plugin's welcome reads (hooks/digest.py; hooks.json names CHECKED too):
 CHECKED = ".checked"    # the user has listed opportunities once: the welcome stops for good
