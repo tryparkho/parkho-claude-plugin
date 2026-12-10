@@ -206,7 +206,8 @@ class Agent(ChatTestCase):
         self.assertEqual(at("--setting-sources"), "")
         self.assertIn("--strict-mcp-config", argv)
         self.assertEqual(at("--tools"), "")
-        self.assertEqual(at("--allowedTools"), "mcp__dash__sql")
+        allowed = argv[argv.index("--allowedTools") + 1:argv.index("--permission-mode")]
+        self.assertEqual(allowed, ["mcp__dash__sql", "mcp__dash__fixes", "mcp__dash__recommend"])
         self.assertEqual(at("--output-format"), "stream-json")
         servers = json.loads(at("--mcp-config"))["mcpServers"]
         self.assertEqual(list(servers), ["dash"])
@@ -353,3 +354,78 @@ class SqlTool(ChatTestCase):
         write, text = self.tool_results("DELETE FROM session", "SELECT template FROM error_template")
         self.assertIn("SELECT", write["error"])
         self.assertIn("transcript text", text["error"])
+
+
+class Recommendations(ChatTestCase):
+    """#30: an answer may end with a Recommendation, drawn first from the fixes Parkho already found."""
+
+    SAVING = "~18 fewer step-ins a month · ~$3.60 at API prices · ~36 min of Claude's time"
+
+    def fixture_opportunity(self) -> str:
+        """One qualifying opportunity (the same release commands by hand on 4 days) with a known forecast; returns
+        its short id, the one /parkho:apply-fix takes."""
+        api = self.repo("api")
+        for d in (4, 3, 2, 1):
+            self.session_of_runs(api, [(f"release the package now please {d}", [
+                ("Bash", "npm run build", None), ("Bash", "npm version patch", None), ("Bash", "npm publish", None)])],
+                ts=recent(d))
+        self.digest()
+        [row] = self.rows("SELECT opportunity_key FROM opportunity WHERE qualifies = 1")
+        key = row["opportunity_key"]
+        conn = self.conn()
+        conn.execute("UPDATE fix_forecast SET step_ins_mid = 18, step_ins_low = 9, step_ins_high = 27, "
+                     "dollars_mid = 3.6, seconds_mid = 2160 WHERE opportunity_key = ?", (key,))
+        conn.commit()
+        import offers
+        return offers.ref_of(conn, key)
+
+    @staticmethod
+    def recommendations(events: list[dict]) -> list[dict]:
+        return [e for e in events if e["type"] == "recommendation"]
+
+    def test_the_fixes_tool_lists_each_fix_with_its_id_saving_and_apply_command(self):
+        ref = self.fixture_opportunity()
+        self.script({"tool": "fixes", "input": {}}, {"text": "{result}"})
+        fix = json.loads(self.text(self.ask(self.serve(), "what should I fix?")))
+        self.assertEqual(fix["id"], ref)
+        self.assertEqual(fix["title"], "You run the same commands by hand")
+        self.assertEqual(fix["saving"], self.SAVING)
+        self.assertEqual(fix["command"], f"/parkho:apply-fix {ref}")
+        self.assertEqual(fix["repo"], "api")
+
+    def test_a_recommendation_that_matches_a_fix_names_it_its_saving_and_its_apply_command(self):
+        ref = self.fixture_opportunity()
+        self.script({"tool": "fixes", "input": {}},
+                    {"text": "Releases are your most repeated work."},
+                    {"tool": "recommend", "input": {"fix": ref, "text": "Make the release one command."}})
+        base = self.serve()
+        events = self.ask(base, "what should I fix?")
+        [rec] = self.recommendations(events)
+        self.assertEqual(rec["kind"], "fix")
+        self.assertEqual(rec["text"], "Make the release one command.")
+        self.assertEqual(rec["fix"]["id"], ref)
+        self.assertEqual(rec["fix"]["title"], "You run the same commands by hand")
+        self.assertEqual(rec["fix"]["saving"], self.SAVING)
+        self.assertEqual(rec["fix"]["command"], f"/parkho:apply-fix {ref}")
+        self.assertEqual(events[-1]["type"], "done")
+        # kept with the answer, so a reload shows it again
+        [_, answer] = self.get(f"{base}/api/chat")["messages"]
+        self.assertEqual(answer["recommendation"], rec)
+
+    def test_advice_with_no_matching_fix_is_labelled_general_advice(self):
+        self.fixture_opportunity()
+        self.script({"tool": "recommend", "input": {"text": "Start a new session for each separate task."}})
+        [rec] = self.recommendations(self.ask(self.serve(), "how do I keep sessions cheap?"))
+        self.assertEqual(rec["kind"], "general")
+        self.assertIsNone(rec["fix"])
+        self.assertEqual(rec["label"], "General advice: not from a fix Parkho found")
+        self.assertEqual(rec["text"], "Start a new session for each separate task.")
+
+    def test_a_fix_id_parkho_never_found_is_refused_so_the_agent_cannot_invent_one(self):
+        self.fixture_opportunity()
+        self.script({"tool": "recommend", "input": {"fix": "zzzz", "text": "Apply it."}}, {"text": "ok"})
+        events = self.ask(self.serve(), "what should I fix?")
+        [tool] = [e for e in events if e["type"] == "tool"]
+        self.assertFalse(tool["ok"])
+        self.assertIn("fixes", tool["error"])
+        self.assertEqual(self.recommendations(events), [])
