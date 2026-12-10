@@ -74,6 +74,11 @@ td.col-model .more-models { color: var(--muted); }
 #chat-input { flex: 1; resize: none; border: none; outline: none; background: none; color: var(--text); font: inherit;
               padding: 4px 0; max-height: 160px; }
 #chat-send { border: 1px solid var(--line) !important; }
+#chat-context { margin-bottom: 6px; }
+#chat-context[hidden] { display: none; }
+#chat-context .chip { max-width: 100%; }
+#chat-context .chip-label { overflow: hidden; text-overflow: ellipsis; }
+#session-rows tr[data-session-id] { cursor: pointer; }
 
 /* Top bar: range picker, chips, filter button (#22) */
 .bar-tools { display: flex; align-items: center; gap: 10px; }

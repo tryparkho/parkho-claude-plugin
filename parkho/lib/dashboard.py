@@ -38,9 +38,13 @@ API (every answer is JSON):
 The chat pane (chat.py). POSTs send JSON, and only from this server's own page:
     GET  /api/chat                  the current chat: {"chat_id", "busy", "messages": [{"role": "user", "text"},
                                     {"role": "assistant", "text", "seconds", "tools": [...], "error"?}, ...]}
-    POST /api/chat {"question"}     answers it in the current chat; the reply streams as JSON lines
+    POST /api/chat {"question", "context"?}
+                                    answers it in the current chat; the reply streams as JSON lines
                                     (application/x-ndjson; chat.py lists the event types), "done" last.
-                                    409 while another question runs
+                                    409 while another question runs. context (#29): {"filters": the page's
+                                    Filters.query(), "session": a session_id}, both optional, {} = all history;
+                                    checked here (chat_context) and given to the agent as WHERE conditions; 400 if
+                                    it does not check out
     POST /api/chat/new              New chat: forgets the current one; -> the new, empty chat
 
 A Session's cost and tokens are the sums over its Runs (the run table), as everywhere else in Parkho. Its active
@@ -54,6 +58,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -285,6 +290,70 @@ def work_types(conn, session_ids: list[str]) -> dict[str, list[str]]:
     return out
 
 
+def _literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _inline(sql: str, params: tuple) -> str:
+    """The clause with its ? marks replaced by SQL string literals, for the agent to paste into its queries."""
+    values = iter(params)
+    return re.sub(r"\?", lambda _: _literal(str(next(values))), sql)
+
+
+ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def chat_context(conn, context) -> str | None:
+    """POST /api/chat's `context` -> the text put before the question for the agent; None when the page sent none.
+    Every part is checked first, and what reaches the agent is built here, never copied from the page:
+        {"filters": Filters.query() (from, to and any FILTERS name with its chosen values),
+         "session": a session_id picked from the table}
+    Both are optional; {} (the chip removed) means all history. Each part becomes a line with a WHERE condition over
+    `session s`. Raises BadRequest for anything it cannot check."""
+    if context is None:
+        return None
+    if not isinstance(context, dict) or set(context) - {"filters", "session"}:
+        raise BadRequest("context must be an object with filters and/or session")
+    lines = []
+    picked = context.get("filters")
+    if picked is not None:
+        if not isinstance(picked, dict):
+            raise BadRequest("context filters must be an object")
+        unknown = set(picked) - {"from", "to"} - set(FILTERS)
+        if unknown:
+            raise BadRequest(f"unknown filter: {', '.join(sorted(unknown))}")
+        for end in ("from", "to"):
+            if not isinstance(picked.get(end), str) or not ISO_DAY.fullmatch(picked[end]):
+                raise BadRequest(f"context {end} must be a date (YYYY-MM-DD)")
+        q: dict = {"from": picked["from"], "to": picked["to"]}
+        start, stop = date_range(q)
+        words = [f"Sessions started {start.isoformat()} to {stop.isoformat()} (local dates)"]
+        for name, (_, options) in FILTERS.items():
+            values = picked.get(name)
+            if values is None:
+                continue
+            if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+                raise BadRequest(f"context {name} must be a list of values")
+            labels = {o["value"]: o["label"] for o in options(conn)}
+            for v in values:
+                if v not in labels:
+                    raise BadRequest(f"unknown {name}: {v}")
+            if values:
+                q[name] = values
+                words.append(f"{name}: " + ", ".join(" ".join(labels[v].split()) for v in values))
+        where, params, _, _ = session_filter(q)
+        lines.append(f"- Range and filters: {'; '.join(words)}. WHERE {_inline(where, params)}")
+    sid = context.get("session")
+    if sid is not None:
+        if not isinstance(sid, str) or not conn.execute("SELECT 1 FROM session WHERE session_id = ?",
+                                                        (sid,)).fetchone():
+            raise BadRequest("context session is not a Session in the store")
+        lines.append(f"- One Session, picked from the table: {sid}. WHERE s.session_id = {_literal(sid)}")
+    if not lines:
+        return "Dashboard context: none; the question covers all history."
+    return "Dashboard context (set on the dashboard, checked by it; each condition is over `session s`):\n" + "\n".join(lines)
+
+
 def session_models(conn, session_ids: list[str]) -> dict[str, list[dict]]:
     """Every model each session's API requests used (its own and its subagents'), costliest first, with the cost
     at API prices, the tokens, and the tokens no price covers. Only the requests of its Runs count, as for the
@@ -462,7 +531,16 @@ class Handler(BaseHTTPRequestHandler):
             raise BadRequest("question is empty")
         if len(question) > MAX_QUESTION:
             raise BadRequest(f"question is longer than {MAX_QUESTION} characters")
-        stream = chat.ask(self.data, question.strip())
+        context = None
+        if body.get("context") is not None:
+            conn = hook_io.open_store(self.data)
+            if conn is None:
+                raise BadRequest("No store yet: start a Claude Code session, then reload.")
+            try:
+                context = chat_context(conn, body["context"])
+            finally:
+                conn.close()
+        stream = chat.ask(self.data, question.strip(), context)
         first = next(stream)            # raises chat.Busy before any reply is sent
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson")

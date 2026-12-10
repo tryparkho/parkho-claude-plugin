@@ -70,6 +70,13 @@ How things are counted
   partly unknown, so say "at least".
 - Count only sessions with turns > 0, as the dashboard does.
 
+Dashboard context
+- A question may start with "Dashboard context": the date range and filters set on the dashboard, and a Session the
+  user picked from its table. Each line ends with a WHERE condition over `session s`; apply every one to your
+  queries (join run, workflow_run and the rest on session_id) unless the question plainly asks about something else.
+  Say the range you answered for. "none" means the question covers all history.
+- A picked Session is what "this session" means; the dashboard has no other view of a Session's detail.
+
 The tables you can read (SQLite)
 """
 
@@ -126,9 +133,11 @@ def new_chat(data: Path) -> dict:
     return state
 
 
-def claude_args(data: Path, chat_id: str, resume: bool, question: str) -> list[str]:
+def claude_args(data: Path, chat_id: str, resume: bool, question: str, context: str | None = None) -> list[str]:
     """One question's claude -p run: stream-json with partial messages, only the chat tool server, no built-in tool,
-    none of the user's settings, plugins, hooks or MCP servers. Not --bare: it would need an API key."""
+    none of the user's settings, plugins, hooks or MCP servers. Not --bare: it would need an API key. The dashboard's
+    context (already checked by dashboard.chat_context) goes before the question, so each question carries its own."""
+    prompt = f"{context}\n\nQuestion: {question}" if context else question
     import replay
     cfg = {"mcpServers": {SERVER: {"command": sys.executable,
                                    "args": [str(LIB / "chat_tools.py"), "--data", str(data)]}}}
@@ -136,7 +145,7 @@ def claude_args(data: Path, chat_id: str, resume: bool, question: str) -> list[s
             "--setting-sources", "", "--strict-mcp-config", "--mcp-config", json.dumps(cfg), "--tools", "",
             "--allowedTools", *[f"mcp__{SERVER}__{t}" for t in TOOLS], "--permission-mode", "dontAsk",
             "--system-prompt", system_prompt(), "--max-turns", str(MAX_TURNS), "--max-budget-usd", MAX_BUDGET_USD,
-            "--resume" if resume else "--session-id", chat_id, "--", question]
+            "--resume" if resume else "--session-id", chat_id, "--", prompt]
 
 
 def _claude_events(args: list[str], cwd: Path, log: Path) -> Iterator[dict]:
@@ -241,10 +250,11 @@ def busy() -> bool:
     return _LOCK.locked()
 
 
-def ask(data: Path, question: str) -> Iterator[dict]:
+def ask(data: Path, question: str, context: str | None = None) -> Iterator[dict]:
     """Answers one question in the current chat, as the page's stream (module docstring). The question and the
     answer (even a partial one) are saved to the current chat. The first next() raises Busy while another question
-    is running, so the caller can refuse before it starts its reply."""
+    is running, so the caller can refuse before it starts its reply. context: text from dashboard.chat_context, sent
+    to the agent with the question; the chat shows the question only."""
     if not _LOCK.acquire(blocking=False):
         raise Busy("A question is still being answered.")
     began = time.monotonic()
@@ -256,7 +266,7 @@ def ask(data: Path, question: str) -> Iterator[dict]:
         cwd = workdir(data)
         cwd.mkdir(parents=True, exist_ok=True)
         try:
-            args = claude_args(data, state["chat_id"], bool(state.get("started")), question)
+            args = claude_args(data, state["chat_id"], bool(state.get("started")), question, context)
         except Exception as e:  # replay.Refused: no claude command
             events: Iterator[dict] = iter([{"type": "error", "error": f"Cannot start Claude: {e}."}])
         else:

@@ -47,6 +47,7 @@
     </header>
     <button type="button" id="chat-expand" class="icon" title="Show the chat">⇤</button>
     <div id="chat-messages" aria-live="polite"></div>
+    <div id="chat-context" class="chips" aria-label="Context sent with your question" hidden></div>
     <form id="chat-form">
       <textarea id="chat-input" rows="2" placeholder="Ask a question" disabled></textarea>
       <button type="submit" id="chat-send" class="icon" title="Ask" disabled>↑</button>
@@ -58,6 +59,14 @@
 <script src="/overview.js"></script>
 <script>Filters.onChange((q) => { Overview.setQuery(q); Sessions.setQuery(q); });</script>
 <script src="/chat.js"></script>
+<script>
+  Filters.onChange((q) => Chat.setFilters(q, Filters.describe()));
+  document.getElementById("session-rows").addEventListener("click", (e) => {   // a row: ask about that Session
+    const tr = e.target.closest("tr[data-session-id]");
+    if (!tr || e.target.closest("a, button")) return;
+    Chat.setSession(tr.dataset.sessionId, tr.querySelector(".col-title")?.textContent);
+  });
+</script>
 <script src="/freshness.js"></script>
 </body>
 </html>
