@@ -32,6 +32,26 @@ const Sessions = (() => {
     return td;
   }
 
+  // The first pull request the session opened as a link, then "+N" for the others (all listed on hover).
+  function prs(list) {
+    const td = cell("", "col-prs");
+    if (!list.length) return td;
+    const link = document.createElement("a");
+    link.href = list[0].url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = `#${list[0].number}`;
+    td.appendChild(link);
+    if (list.length > 1) {
+      const plus = document.createElement("span");
+      plus.className = "more-prs";
+      plus.textContent = ` +${list.length - 1}`;
+      td.appendChild(plus);
+    }
+    td.title = list.map((p) => `${p.repo}#${p.number}`).join("\n");
+    return td;
+  }
+
   function row(s) {
     const tr = document.createElement("tr");
     tr.dataset.sessionId = s.session_id;
@@ -53,6 +73,7 @@ const Sessions = (() => {
     tr.appendChild(cell(count(t.total), "num",
       `Input ${whole(t.input)}\nCache writes ${whole(t.cache_write)}\nCache reads ${whole(t.cache_read)}\n` +
       `Output ${whole(t.output)}`));
+    tr.appendChild(prs(s.prs || []));
     tr.appendChild(cell(ago(s.started), "num", new Date(s.started).toLocaleString()));
     return tr;
   }

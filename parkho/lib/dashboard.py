@@ -116,9 +116,29 @@ def sessions(conn, q: dict) -> dict:
             "unpriced_tokens": r["unpriced_tokens"],
             "tokens": {"input": r["t_in"], "cache_write": r["t_cw"], "cache_read": r["t_cr"], "output": r["t_out"],
                        "total": r["tokens_total"]}} for r in rows]
+    prs = pull_requests(conn, [r["session_id"] for r in out])
+    for r in out:
+        r["prs"] = prs.get(r["session_id"], [])
     nxt = offset + len(out)
     return {"from": start.isoformat(), "to": end.isoformat(), "total": total, "offset": offset,
             "next_offset": nxt if nxt < total else None, "sessions": out}
+
+
+def pull_requests(conn, session_ids: list[str]) -> dict[str, list[dict]]:
+    """The pull requests each session opened (its own and its subagents' `gh pr create`), oldest first: repo,
+    number and link. A store from before #24 (schema < 20) has none until it is refreshed."""
+    if not session_ids or "pr_number" not in {c[1] for c in conn.execute("PRAGMA table_info(event)")}:
+        return {}
+    marks = ",".join("?" * len(session_ids))
+    out: dict[str, list[dict]] = {}
+    for r in conn.execute(f"""
+            SELECT session_id, pr_repo, pr_number, min(ts) AS first FROM event
+            WHERE session_id IN ({marks}) AND pr_number IS NOT NULL AND copied_from IS NULL
+            GROUP BY session_id, pr_repo, pr_number ORDER BY first, pr_number""", session_ids):
+        out.setdefault(r["session_id"], []).append({
+            "repo": r["pr_repo"], "number": r["pr_number"],
+            "url": f"https://github.com/{r['pr_repo']}/pull/{r['pr_number']}"})
+    return out
 
 
 API = {"/api/sessions": sessions}

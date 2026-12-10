@@ -116,6 +116,8 @@ CREATE TABLE IF NOT EXISTS event (
   result_chars      INTEGER,
   duration_ms       INTEGER,
   user_modified     INTEGER,            -- 1: you changed the agent's proposed edit
+  pr_repo           TEXT,               -- Bash `gh pr create` that succeeded: the pull request it opened, as
+  pr_number         INTEGER,            -- owner/name and number (no other text from its output)
   -- reply
   chars             INTEGER,
   stop_reason       TEXT,
