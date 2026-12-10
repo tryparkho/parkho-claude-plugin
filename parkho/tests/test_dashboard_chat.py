@@ -32,6 +32,9 @@ for step in script:
     n += 1
     if "exit" in step:
         sys.exit(step["exit"])
+    if "hang" in step:          # closes its output but keeps running
+        sys.stdout.flush(), os.close(1)
+        __import__("time").sleep(step["hang"])
     if "wait_for" in step:      # holds the run until the test creates this file
         while not os.path.exists(step["wait_for"]):
             __import__("time").sleep(0.05)
@@ -239,6 +242,16 @@ class Failures(ChatTestCase):
         [_, answer] = self.get(f"{base}/api/chat")["messages"]
         self.assertEqual(answer["text"], "Part of an answer")
         self.assertIn("stopped", answer["error"])
+
+    def test_a_run_that_closes_its_output_but_never_exits_is_stopped_and_says_so(self):
+        base = self.serve()
+        self.script({"text": "Part of an answer"}, {"hang": 60})
+        events = self.ask(base, "how much did we spend?")
+        self.assertEqual(self.text(events), "Part of an answer")
+        self.assertEqual([e["type"] for e in events[-2:]], ["error", "done"])
+        [_, answer] = self.get(f"{base}/api/chat")["messages"]
+        self.assertIn("stopped", answer["error"])
+        self.assertFalse(self.get(f"{base}/api/chat")["busy"])
 
     def test_with_no_claude_command_it_says_so(self):
         os.environ["PSL_CLAUDE_BIN"] = ""

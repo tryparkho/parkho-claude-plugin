@@ -197,7 +197,10 @@ def _claude_events(args: list[str], cwd: Path, log: Path) -> Iterator[dict]:
                 continue
             if isinstance(ev, dict):
                 yield ev
-        proc.wait(timeout=10)
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass    # its output closed but it kept running: stopped below, and its exit code reports it
     finally:
         timer.cancel()
         if proc.poll() is None:
@@ -206,6 +209,7 @@ def _claude_events(args: list[str], cwd: Path, log: Path) -> Iterator[dict]:
                 proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 replay.stop_group(proc, signal.SIGKILL)
+                proc.wait()
         proc.stdout.close()
     if proc.returncode not in (0, None):
         yield {"type": "_exit", "code": proc.returncode}
