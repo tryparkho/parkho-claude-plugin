@@ -68,6 +68,13 @@ class RangeAndFilters(ContextTestCase):
         # the chat shows the question as asked, without the context
         self.assertEqual(self.get(f"{base}/api/chat")["messages"][0]["text"], "how much did we spend?")
 
+    def test_every_filter_of_the_dashboard_reaches_the_agent(self):
+        self.titled_session(self.repo("api"), "Sonnet work", ts=recent(1), model="claude-sonnet-5")
+        self.digest()
+        self.ask_with(self.serve(), "how much?",
+                      {"filters": {"from": local_day(29), "to": local_day(0), "model": ["claude-sonnet-5"]}})
+        self.assertEqual(self.picked(self.prompt()), [["Sonnet work"]])
+
     def test_with_the_chip_removed_the_question_covers_all_history(self):
         self.ask_with(self.serve(), "how much did we spend?", {})
         prompt = self.prompt()
