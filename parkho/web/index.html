@@ -34,10 +34,20 @@
     </section>
   </main>
   <aside id="chat">
-    <header class="bar"><h2>Ask about your sessions</h2></header>
-    <div id="chat-messages"><p class="note">Chat comes in a later release.</p></div>
+    <div id="chat-resize" role="separator" aria-orientation="vertical" aria-label="Resize the chat pane"
+         title="Drag to resize"></div>
+    <header class="bar">
+      <h2>Ask about your sessions</h2>
+      <div class="chat-tools">
+        <button type="button" id="chat-new" title="Start over: forget this conversation">New chat</button>
+        <button type="button" id="chat-collapse" class="icon" title="Hide the chat" aria-expanded="true">⇥</button>
+      </div>
+    </header>
+    <button type="button" id="chat-expand" class="icon" title="Show the chat">⇤</button>
+    <div id="chat-messages" aria-live="polite"></div>
     <form id="chat-form">
-      <input id="chat-input" type="text" placeholder="Ask a question" disabled>
+      <textarea id="chat-input" rows="2" placeholder="Ask a question" disabled></textarea>
+      <button type="submit" id="chat-send" class="icon" title="Ask" disabled>↑</button>
     </form>
   </aside>
 </div>
