@@ -159,7 +159,7 @@ CREATE TABLE IF NOT EXISTS turn (
   start_ts               TEXT,
   end_ts                 TEXT,
   duration_ms            INTEGER,           -- Claude Code's own turn_duration when present
-  active_s               INTEGER,           -- gaps over 5 minutes not counted
+  active_s               INTEGER,           -- time between records, each gap over 5 minutes counted as 5 minutes
   tool_calls             INTEGER NOT NULL,
   errors                 INTEGER NOT NULL,  -- not counting soft errors
   soft_errors            INTEGER NOT NULL,

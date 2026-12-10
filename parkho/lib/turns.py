@@ -13,7 +13,7 @@ from extract import EXTRACTOR_VERSION, similarity
 from units import approved_by_you
 
 OPENERS = ("prompt", "slash", "notice")
-IDLE_GAP_S = 300            # a gap longer than this is not counted as active time
+IDLE_GAP_S = 300            # a gap longer than this counts as this much active time (capped, not dropped)
 ASK_AGAIN_WINDOW_S = 600    # a near-identical request within this window counts as asking again
 ASK_AGAIN_SIMILARITY = 0.6
 ASK_AGAIN_MIN_WORDS = 4     # "yes", "go on" are never compared
