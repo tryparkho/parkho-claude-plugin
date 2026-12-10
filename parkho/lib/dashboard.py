@@ -17,6 +17,14 @@ API (every answer is JSON):
       row: session_id, title, started (UTC ISO), cost_usd (the priced part, at API prices), partly_unpriced (bool),
            unpriced_tokens, tokens {input, cache_write, cache_read, output, total}
 
+The chat pane (chat.py). POSTs send JSON, and only from this server's own page:
+    GET  /api/chat                  the current chat: {"chat_id", "busy", "messages": [{"role": "user", "text"},
+                                    {"role": "assistant", "text", "seconds", "tools": [...], "error"?}, ...]}
+    POST /api/chat {"question"}     answers it in the current chat; the reply streams as JSON lines
+                                    (application/x-ndjson; chat.py lists the event types), "done" last.
+                                    409 while another question runs
+    POST /api/chat/new              New chat: forgets the current one; -> the new, empty chat
+
 A Session's cost and tokens are the sums over its Runs (the run table), as everywhere else in Parkho.
 
 Standard library only. Python 3.9 or newer.
@@ -37,6 +45,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import chat  # noqa: E402
 import hook_io  # noqa: E402
 
 HOST = "127.0.0.1"
@@ -155,6 +164,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path == "/api/health":
             return self._json(200, {"ok": True})
+        if url.path == "/api/chat":
+            return self._json(200, {**chat.current(self.data), "busy": chat.busy()})
         if url.path in API:
             q = {k: v[-1] for k, v in parse_qs(url.query).items()}
             conn = hook_io.open_store(self.data)
@@ -171,6 +182,75 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, (WEB / name).read_bytes(), ctype)
         return self._json(404, {"error": "not found"})
 
+    def _own_page(self) -> bool:
+        """A POST must come from this server's page: JSON (a cross-site form cannot send it without a preflight,
+        which this server never answers) and, when the browser names an Origin, this server's own."""
+        if self.headers.get_content_type() != "application/json":
+            return False
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return True
+        o = urlparse(origin)
+        return o.hostname in ("127.0.0.1", "localhost") and o.port == self.server.server_address[1]
+
+    def _body(self) -> dict:
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > MAX_BODY:
+            raise BadRequest("the request is too long")
+        try:
+            body = json.loads(self.rfile.read(n) or b"{}")
+        except ValueError:
+            raise BadRequest("the body is not JSON") from None
+        if not isinstance(body, dict):
+            raise BadRequest("the body must be a JSON object")
+        return body
+
+    def do_POST(self) -> None:  # noqa: N802
+        Handler.touched[0] = time.monotonic()
+        if not self._local_host() or not self._own_page():
+            return self._json(403, {"error": "local requests from the dashboard page only"})
+        url = urlparse(self.path)
+        try:
+            body = self._body()
+            if url.path == "/api/chat/new":
+                return self._json(200, {**chat.new_chat(self.data), "busy": False})
+            if url.path == "/api/chat":
+                return self._chat(body)
+        except BadRequest as e:
+            return self._json(400, {"error": str(e)})
+        except chat.Busy as e:
+            return self._json(409, {"error": str(e)})
+        return self._json(404, {"error": "not found"})
+
+    def _chat(self, body: dict) -> None:
+        """POST /api/chat: the answer streams as JSON lines while claude works."""
+        question = body.get("question")
+        if not isinstance(question, str) or not question.strip():
+            raise BadRequest("question is empty")
+        if len(question) > MAX_QUESTION:
+            raise BadRequest(f"question is longer than {MAX_QUESTION} characters")
+        stream = chat.ask(self.data, question.strip())
+        first = next(stream)            # raises chat.Busy before any reply is sent
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.close_connection = True    # no length: the stream ends when the connection does
+        try:
+            ev = first
+            while True:
+                self.wfile.write(json.dumps(ev).encode() + b"\n")
+                self.wfile.flush()
+                Handler.touched[0] = time.monotonic()
+                ev = next(stream)
+        except StopIteration:
+            pass
+        except OSError:                 # the page went away: stop the run, keep what was said
+            stream.close()
+
+
+MAX_BODY = 64 * 1024
+MAX_QUESTION = 4000
 
 NO_BROWSER = "PSL_DASHBOARD_NO_BROWSER"   # tests: start the server, never open a browser
 
