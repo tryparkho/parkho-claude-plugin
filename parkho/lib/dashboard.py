@@ -16,18 +16,21 @@ API (every answer is JSON):
     GET /api/sessions               one row per Session started in a date range (local dates, both ends included)
         from, to    YYYY-MM-DD; default: the last 30 days up to today
         repo        a repo (git root) to keep; repeat it for several (any of them). Every FILTERS entry works so.
+        model       a model id: keeps Sessions with an API request on it, its own or a subagent's
         sort        started | title | cost | tokens | active   (default started)
         order       desc | asc                         (default desc)
         offset, limit                                  (default 0, 50; limit at most 200)
       -> {"from", "to", "total", "offset", "next_offset" (null at the end), "sessions": [row, ...]}
       row: session_id, title, started, ended (UTC ISO), active_s, repo, cost_usd (the priced part, at API prices),
-           partly_unpriced (bool), unpriced_tokens, tokens {input, cache_write, cache_read, output, total}
+           partly_unpriced (bool), unpriced_tokens, tokens {input, cache_write, cache_read, output, total},
+           prs [{repo, number, url}], entrypoint (where it ran: cli, claude-desktop, sdk-ts, sdk-py, ... or null),
+           models [{model, cost_usd, tokens, unpriced_tokens}] costliest first; their costs add up to cost_usd
     GET /api/daily                  the chart: one value per local day of the range, by each Session's start day
         from, to, repo              as /api/sessions, so the total is the sum of the table's rows
         metric      sessions | cost | active   (default sessions)
       -> {"from", "to", "metric", "total", "days": [{"day": "YYYY-MM-DD", "value"}, ...]} (every day, 0 when none)
     GET /api/filters                the filter menu: {"first_day" (null with no Session), "repo": [{value, label,
-                                    sessions}, ...] most sessions first}
+                                    sessions}, ...] most sessions first, "model": the same for models}
 
 The chat pane (chat.py). POSTs send JSON, and only from this server's own page:
     GET  /api/chat                  the current chat: {"chat_id", "busy", "messages": [{"role": "user", "text"},
@@ -62,6 +65,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import chat  # noqa: E402
 import hook_io  # noqa: E402
+import units  # noqa: E402
 
 HOST = "127.0.0.1"
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -113,6 +117,17 @@ def date_range(q: dict) -> tuple[date, date]:
     return start, end
 
 
+# A session's API requests (its own and its subagents'), each once, that name a real model ("<synthetic>" does not)
+MODEL_REQUESTS = "e.kind = 'usage' AND e.copied_from IS NULL AND e.model IS NOT NULL AND e.model NOT LIKE '<%'"
+
+
+def _model_options(conn) -> list[dict]:
+    rows = conn.execute(f"""SELECT e.model, count(DISTINCT e.session_id) AS n FROM event e
+                            JOIN session s ON s.session_id = e.session_id
+                            WHERE s.turns > 0 AND {MODEL_REQUESTS} GROUP BY e.model ORDER BY n DESC, e.model""")
+    return [{"value": r["model"], "label": r["model"], "sessions": r["n"]} for r in rows]
+
+
 def _repo_options(conn) -> list[dict]:
     rows = conn.execute("""SELECT s.repo, count(*) AS n FROM session s WHERE s.turns > 0 AND s.repo IS NOT NULL
                            GROUP BY s.repo ORDER BY n DESC, s.repo""").fetchall()
@@ -122,7 +137,9 @@ def _repo_options(conn) -> list[dict]:
 # The filter button's filters. Each: query parameter -> (SQL over `session s` with {marks} for the chosen values,
 # options for the menu). A parameter may repeat (repo=a&repo=b): a Session passes if it matches any value. To add a
 # filter, add an entry here: /api/sessions, /api/daily and /api/filters pick it up.
-FILTERS = {"repo": ("s.repo IN ({marks})", _repo_options)}
+FILTERS = {"repo": ("s.repo IN ({marks})", _repo_options),
+           "model": (f"s.session_id IN (SELECT e.session_id FROM event e WHERE {MODEL_REQUESTS} "
+                     "AND e.model IN ({marks}))", _model_options)}
 
 
 def session_filter(q: dict) -> tuple[str, tuple, date, date]:
@@ -188,7 +205,8 @@ def sessions(conn, q: dict) -> dict:
     limit = _int(q.get("limit"), PAGE, 1, MAX_PAGE)
     total = conn.execute(f"SELECT count(*) FROM session s WHERE {where}", params).fetchone()[0]
     rows = conn.execute(f"""
-        SELECT s.session_id, s.title, s.start_ts, s.end_ts, s.repo, coalesce(s.active_s, 0) AS active_s,
+        SELECT s.session_id, s.title, s.start_ts, s.end_ts, s.repo, s.entrypoint,
+               coalesce(s.active_s, 0) AS active_s,
                coalesce(sum(r.cost_usd), 0) AS cost_usd, coalesce(sum(r.unpriced_tokens), 0) AS unpriced_tokens,
                coalesce(sum(r.tokens_input), 0) AS t_in, coalesce(sum(r.tokens_cache_write), 0) AS t_cw,
                coalesce(sum(r.tokens_cache_read), 0) AS t_cr, coalesce(sum(r.tokens_output), 0) AS t_out,
@@ -200,14 +218,16 @@ def sessions(conn, q: dict) -> dict:
         ORDER BY {SORTS[sort]} {order}, s.start_ts {order}, s.session_id {order}
         LIMIT ? OFFSET ?""", (*params, limit, offset)).fetchall()
     out = [{"session_id": r["session_id"], "title": r["title"], "started": r["start_ts"], "ended": r["end_ts"],
-            "active_s": r["active_s"], "repo": r["repo"],
+            "active_s": r["active_s"], "repo": r["repo"], "entrypoint": r["entrypoint"],
             "cost_usd": round(r["cost_usd"], 6), "partly_unpriced": r["unpriced_tokens"] > 0,
             "unpriced_tokens": r["unpriced_tokens"],
             "tokens": {"input": r["t_in"], "cache_write": r["t_cw"], "cache_read": r["t_cr"], "output": r["t_out"],
                        "total": r["tokens_total"]}} for r in rows]
     prs = pull_requests(conn, [r["session_id"] for r in out])
+    models = session_models(conn, [r["session_id"] for r in out])
     for r in out:
         r["prs"] = prs.get(r["session_id"], [])
+        r["models"] = models.get(r["session_id"], [])
     nxt = offset + len(out)
     return {"from": start.isoformat(), "to": end.isoformat(), "total": total, "offset": offset,
             "next_offset": nxt if nxt < total else None, "sessions": out}
@@ -227,6 +247,40 @@ def pull_requests(conn, session_ids: list[str]) -> dict[str, list[dict]]:
         out.setdefault(r["session_id"], []).append({
             "repo": r["pr_repo"], "number": r["pr_number"],
             "url": f"https://github.com/{r['pr_repo']}/pull/{r['pr_number']}"})
+    return out
+
+
+def session_models(conn, session_ids: list[str]) -> dict[str, list[dict]]:
+    """Every model each session's API requests used (its own and its subagents'), costliest first, with the cost
+    at API prices, the tokens, and the tokens no price covers. Only the requests of its Runs count, as for the
+    session's cost, so the models' costs add up to it."""
+    if not session_ids:
+        return {}
+    marks = ",".join("?" * len(session_ids))
+    prices = units.load_prices()
+    got: dict[str, dict[str, dict]] = {}
+    for e in conn.execute(f"""
+            SELECT e.session_id, e.model, e.usage_mode, e.tokens_input, e.tokens_cache_write_5m,
+                   e.tokens_cache_write_1h, e.tokens_cache_read, e.tokens_out
+            FROM event e JOIN run_turn rt ON rt.file_key = e.file_key AND rt.seq = e.turn_seq
+            WHERE e.session_id IN ({marks}) AND {MODEL_REQUESTS}""", session_ids):
+        split = {"input": e["tokens_input"] or 0, "cache_write_5m": e["tokens_cache_write_5m"] or 0,
+                 "cache_write_1h": e["tokens_cache_write_1h"] or 0, "cache_read": e["tokens_cache_read"] or 0,
+                 "output": e["tokens_out"] or 0}
+        n = sum(split.values())
+        m = got.setdefault(e["session_id"], {}).setdefault(
+            e["model"], {"model": e["model"], "cost_usd": 0.0, "tokens": 0, "unpriced_tokens": 0})
+        m["tokens"] += n
+        dollars = units.request_cost(e["model"], split, e["usage_mode"], prices) if n else 0.0
+        if dollars is None:
+            m["unpriced_tokens"] += n
+        else:
+            m["cost_usd"] += dollars
+    out = {}
+    for sid, by_model in got.items():
+        for m in by_model.values():
+            m["cost_usd"] = round(m["cost_usd"], 6)
+        out[sid] = sorted(by_model.values(), key=lambda m: (-m["cost_usd"], -m["tokens"], m["model"]))
     return out
 
 
