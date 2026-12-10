@@ -479,8 +479,11 @@ class Handler(BaseHTTPRequestHandler):
     def _own_page(self) -> bool:
         """A POST must come from this server's page: JSON (a cross-site form cannot send it without a preflight,
         which this server never answers) and, when the browser names an Origin, this server's own."""
-        if self.headers.get_content_type() != "application/json":
-            return False
+        return self.headers.get_content_type() == "application/json" and self._own_origin()
+
+    def _own_origin(self) -> bool:
+        """No Origin (a request not from a browser page), or this server's own page. "null" (a sandboxed frame, a
+        file page) and other local servers are refused."""
         origin = self.headers.get("Origin")
         if origin is None:
             return True
@@ -503,8 +506,7 @@ class Handler(BaseHTTPRequestHandler):
         Handler.touched[0] = time.monotonic()
         url = urlparse(self.path)
         if url.path == "/api/refresh":
-            origin = urlparse(self.headers.get("Origin") or "").hostname
-            if not self._local_host() or origin not in (None, "127.0.0.1", "localhost"):
+            if not self._local_host() or not self._own_origin():
                 return self._json(403, {"error": "local requests only"})
             try:
                 refresh(self.data)

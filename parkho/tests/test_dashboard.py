@@ -592,12 +592,19 @@ class Freshness(DashboardTestCase):
 
     def test_a_refresh_from_another_site_is_refused(self):
         base = self.serve()
-        req = urllib.request.Request(f"{base}/api/refresh", data=b"", method="POST",
-                                     headers={"Origin": "https://evil.example"})
-        with self.assertRaises(urllib.error.HTTPError) as e:
-            urllib.request.urlopen(req, timeout=10)
-        self.assertEqual(e.exception.code, 403)
-        e.exception.close()
+        # another site, a sandboxed frame or file page ("null"), and another local server
+        for origin in ("https://evil.example", "null", "http://127.0.0.1:1"):
+            req = urllib.request.Request(f"{base}/api/refresh", data=b"", method="POST", headers={"Origin": origin})
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(req, timeout=10)
+            self.assertEqual(e.exception.code, 403, origin)
+            e.exception.close()
+
+    def test_a_refresh_from_the_dashboard_page_itself_runs(self):
+        base = self.serve()
+        req = urllib.request.Request(f"{base}/api/refresh", data=b"", method="POST", headers={"Origin": base})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            self.assertEqual(r.status, 200)
 
 
 class ModelColumn(DashboardTestCase):
