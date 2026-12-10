@@ -31,13 +31,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claude_setup  # noqa: E402
 import hook_io  # noqa: E402
 import rollup  # noqa: E402
-from extract import EXTRACTOR_VERSION, SessionText, extract, mcp_servers_listed, to_evidence  # noqa: E402
+from extract import EXTRACTOR_VERSION, SessionText, extract, mcp_servers_listed, opens_pr, to_evidence  # noqa: E402
 from turns import build_turns, parse_ts  # noqa: E402
 
 SCHEMA = (Path(__file__).resolve().parent / "schema.sql").read_text()
 # Bump when the event, turn or error_template tables change. Those tables are then dropped and re-derived
 # from L1; source_file (L0) and record (L1) are never dropped.
-SCHEMA_VERSION = 19  # 4: event.copied_from; 5: run.investigation; 6: command templates, hosts, opportunity;
+SCHEMA_VERSION = 20  # 4: event.copied_from; 5: run.investigation; 6: command templates, hosts, opportunity;
                      # 7: word hashes, error chains, run endings and starting commit, repeated-work route
                      # 8: event.arg_files and rule_source, opportunity.also; 9: event.quoted_chars,
                      # session.mcp_servers; 10: public skills (profile, manifest_dep, opportunity_candidate, and the
@@ -51,6 +51,7 @@ SCHEMA_VERSION = 19  # 4: event.copied_from; 5: run.investigation; 6: command te
                      # 17: change_score method, other runs, always-valid range, runs left (#17); kept verdict_seen
                      # 18: fix offers (#15): fix_forecast, and the kept tables job, fix_draft and offer
                      # 19: change_score.after_runs; the kept tables trial and trial_assignment (#19)
+                     # 20: event.pr_repo, pr_number (the pull request a run opened, #24)
 DERIVED_TABLES = ("event", "turn", "error_template", "command_template", "session", "task", "run", "run_turn",
                   "workflow", "workflow_run", "opportunity", "opportunity_candidate", "profile", "manifest_dep", "change_score",
                   "lesson", "help_score", "fix_forecast")
@@ -257,22 +258,25 @@ def apply_events(conn, file_key, session_id, agent_id, events, results) -> int:
         added += 1
     for r in results:
         call = conn.execute(
-            "SELECT line_no, block, ts FROM event WHERE file_key = ? AND tool_use_id = ? AND kind = 'tool_call'",
+            """SELECT e.line_no, e.block, e.ts, c.template FROM event e
+               LEFT JOIN command_template c ON c.id = e.command_template_id
+               WHERE e.file_key = ? AND e.tool_use_id = ? AND e.kind = 'tool_call'""",
             (file_key, r["tool_use_id"]),
         ).fetchone()
         if not call:
             continue
+        pr = (r.get("pr_repo"), r.get("pr_number")) if opens_pr(call["template"]) else (None, None)
         started, ended = parse_ts(call["ts"]), parse_ts(r.get("result_ts"))
         duration = round((ended - started).total_seconds() * 1000) if started and ended else None
         conn.execute(
             """UPDATE event SET status = ?, soft_error = ?, decided_by = ?, reason = ?, rule_source = ?, exit_code = ?,
                    error_template_id = ?, result_line = ?, result_chars = ?, duration_ms = ?, user_modified = ?,
-                   subagent_id = COALESCE(?, subagent_id)
+                   subagent_id = COALESCE(?, subagent_id), pr_repo = ?, pr_number = ?
                WHERE file_key = ? AND line_no = ? AND block = ?""",
             (r.get("status"), r.get("soft_error"), r.get("decided_by"), r.get("reason"), r.get("rule_source"),
              r.get("exit_code"),
              error_template_id(conn, r.get("error_template")), r.get("result_line"), r.get("result_chars"),
-             duration, r.get("user_modified"), r.get("subagent_id"), file_key, call["line_no"], call["block"]),
+             duration, r.get("user_modified"), r.get("subagent_id"), *pr, file_key, call["line_no"], call["block"]),
         )
     return added
 
@@ -502,6 +506,11 @@ def rollup_code(conn=None) -> str:
     return h.hexdigest()[:16]
 
 
+def _mark_read(conn, read_at: str, session: str | None) -> None:
+    if not session:
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('read_at', ?)", (read_at,))
+
+
 def run(root: Path, data_dir: Path, quiet: bool = False, session: str | None = None) -> dict:
     """Reads what is new in every transcript, or with `session` only that session's own files (hooks/nudge.py runs
     this at the end of each turn so the session is in the store before it ends), then rolls up if anything changed."""
@@ -526,6 +535,7 @@ def run(root: Path, data_dir: Path, quiet: bool = False, session: str | None = N
 
     totals = {"files": 0, "changed": 0, "lines": 0, "records": 0, "events": 0, "gone": 0}
     seen = set()
+    read_at = now()  # with every transcript read (not one session's), the dashboard's "Updated Xm ago"
     replays = data_dir / "replays"  # replay.py's worktrees: never your runs
     skip = tuple({project_dir_name(replays), project_dir_name(replays.resolve())})
     for path, file_key, session_id, agent_id, project_dir in discover(root, skip):
@@ -548,6 +558,7 @@ def run(root: Path, data_dir: Path, quiet: bool = False, session: str | None = N
     stored_code = conn.execute("SELECT value FROM meta WHERE key = 'rollup_code'").fetchone()
     if not totals["changed"] and not totals["gone"] and not totals["help_delivered"] and stored_code and stored_code[0] == rollup_code(conn):
         totals["rolled_up"] = False  # nothing new: L4 to L6 are already current
+        _mark_read(conn, read_at, session)
         conn.close()
         return totals
     conn.execute("BEGIN")
@@ -555,6 +566,7 @@ def run(root: Path, data_dir: Path, quiet: bool = False, session: str | None = N
         totals["copies_changed"] = mark_copies(conn)
         totals.update(rollup.rebuild(conn))  # L4 to L6, in full: cheap, and keeps global facts consistent
         conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('rollup_code', ?)", (rollup_code(conn),))
+        _mark_read(conn, read_at, session)  # in the same commit: a reader never sees the time before the sessions
         conn.execute("COMMIT")
     except BaseException:
         conn.execute("ROLLBACK")

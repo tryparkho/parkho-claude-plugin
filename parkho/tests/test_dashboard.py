@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -198,6 +199,75 @@ class SessionsEndpoint(DashboardTestCase):
             e.exception.close()
 
 
+# What `git push && gh pr create` prints: the push's own "create a pull request" hint, then the new PR's URL.
+PR_CREATE_OUTPUT = """remote: Create a pull request for 'fix-billing' on GitHub by visiting:
+remote:      https://github.com/acme/shop/pull/new/fix-billing
+To github.com:acme/shop.git
+ * [new branch]      fix-billing -> fix-billing
+
+Creating pull request for fix-billing into main in acme/shop
+
+https://github.com/acme/shop/pull/42
+"""
+
+
+class PullRequests(DashboardTestCase):
+    """The PRs a session opened: number and repo, read from the result of `gh pr create`."""
+
+    RANGE = "from=2026-11-15&to=2026-12-05"
+
+    def prs(self, base: str) -> dict:
+        return {r["session_id"]: r["prs"] for r in self.get(f"{base}/api/sessions?{self.RANGE}")["sessions"]}
+
+    def test_a_pr_opened_by_a_chained_command_shows_its_number_repo_and_link(self):
+        repo = self.repo("shop")
+        sid = self.session_of_runs(repo, [("please push this branch and open a pull request", [
+            ("Bash", "git push -u origin fix-billing && gh pr create --fill", None, PR_CREATE_OUTPUT)])])
+        self.digest()
+        self.assertEqual(self.prs(self.serve())[sid],
+                         [{"repo": "acme/shop", "number": 42, "url": "https://github.com/acme/shop/pull/42"}])
+
+    def test_the_run_records_that_it_opened_a_pr_and_keeps_only_its_repo_and_number(self):
+        repo = self.repo("shop")
+        self.session_of_runs(repo, [("please push this branch and open a pull request", [
+            ("Bash", "git push -u origin fix-billing && gh pr create --fill", None, PR_CREATE_OUTPUT)])])
+        self.digest()
+        self.assertEqual([r["pr_created"] for r in self.rows("SELECT pr_created FROM run")], [1])
+        self.assertEqual(self.rows("SELECT pr_repo, pr_number FROM event WHERE pr_number IS NOT NULL"),
+                         [{"pr_repo": "acme/shop", "pr_number": 42}])
+
+    def test_a_session_that_opened_two_prs_lists_both_oldest_first(self):
+        repo = self.repo("shop")
+        sid = self.session_of_runs(repo, [
+            ("please open a pull request for the billing fix", [
+                ("Bash", "gh pr create --title 'Fix billing' --body 'x'", None, "https://github.com/acme/shop/pull/42\n")]),
+            ("now open another pull request for the docs", [
+                ("Bash", "gh pr create -R acme/docs --fill", None, "https://github.com/acme/docs/pull/7\n")])])
+        self.digest()
+        self.assertEqual([(p["repo"], p["number"]) for p in self.prs(self.serve())[sid]],
+                         [("acme/shop", 42), ("acme/docs", 7)])
+
+    def test_only_a_successful_gh_pr_create_counts(self):
+        repo = self.repo("shop")
+        sid = self.session_of_runs(repo, [("please look at the open pull request now", [
+            ("Bash", "gh pr view 42", None, "Fix billing #42\nhttps://github.com/acme/shop/pull/42\n"),
+            ("Bash", "gh pr create --fill", "a pull request for branch \"fix\" into branch \"main\" already exists:\n"
+                                            "https://github.com/acme/shop/pull/42")])])
+        self.digest()
+        self.assertEqual(self.prs(self.serve())[sid], [])
+
+    def test_a_store_read_by_the_previous_extractor_gets_pr_numbers_after_a_refresh(self):
+        repo = self.repo("shop")
+        sid = self.session_of_runs(repo, [("please open a pull request for the billing fix", [
+            ("Bash", "gh pr create --fill", None, "https://github.com/acme/shop/pull/42\n")])])
+        self.digest()
+        with self.conn() as c:   # as a store from before #24 would be: no PR read, and an older extractor
+            c.execute("UPDATE event SET pr_repo = NULL, pr_number = NULL")
+            c.execute("UPDATE meta SET value = '11' WHERE key = 'extractor_version'")
+        self.digest()
+        self.assertEqual([p["number"] for p in self.prs(self.serve())[sid]], [42])
+
+
 class Launch(DashboardTestCase):
     """/parkho:dashboard calls the MCP tool `dashboard`: it starts the server once and gives its address."""
 
@@ -255,4 +325,69 @@ class Server(DashboardTestCase):
             self.get(f"{self.serve()}/api/sessions")
         self.assertEqual(e.exception.code, 503)
         self.assertIn("No store yet", json.loads(e.exception.read())["error"])
+        e.exception.close()
+
+
+class Freshness(DashboardTestCase):
+    """#26: the page refreshes the store on open, every 5 minutes and on a click of "Updated Xm ago"."""
+
+    def post(self, url: str) -> dict:
+        req = urllib.request.Request(url, data=b"", method="POST")
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read())
+
+    def test_a_new_session_appears_after_a_refresh(self):
+        repo = self.repo("shop")
+        old = self.titled_session(repo, "Already read", ts="2026-12-01T10:00:00Z")
+        self.digest()
+        base = self.serve()
+        new = self.titled_session(repo, "Written since", ts="2026-12-01T11:00:00Z")
+        url = f"{base}/api/sessions?from=2026-12-01&to=2026-12-01"
+        self.assertEqual([r["session_id"] for r in self.get(url)["sessions"]], [old])
+        self.post(f"{base}/api/refresh")
+        self.assertEqual([r["session_id"] for r in self.get(url)["sessions"]], [new, old])
+
+    def test_updated_is_when_the_store_last_read_the_transcripts(self):
+        self.titled_session(self.repo("shop"), "One")
+        before = datetime.now(timezone.utc).replace(microsecond=0)
+        self.digest()                       # a hook's digest counts too, not only the page's refreshes
+        base = self.serve()
+        updated = datetime.fromisoformat(self.get(f"{base}/api/freshness")["updated"])
+        self.assertLessEqual(before, updated)
+        self.assertLess(updated - before, timedelta(seconds=30))
+        time.sleep(1.1)                     # the time is kept to the second
+        answer = self.post(f"{base}/api/refresh")
+        self.assertLess(updated, datetime.fromisoformat(answer["updated"]))
+        self.assertEqual(self.get(f"{base}/api/freshness"), answer)
+
+    def test_a_store_never_read_has_no_updated_time(self):
+        self.assertEqual(self.get(f"{self.serve()}/api/freshness"), {"updated": None})
+
+    def test_clicks_at_once_all_get_the_new_session(self):
+        repo = self.repo("shop")
+        self.titled_session(repo, "Already read")
+        self.digest()
+        base = self.serve()
+        new = self.titled_session(repo, "Written since", ts="2026-12-01T11:00:00Z")
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            answers = list(pool.map(lambda _: self.post(f"{base}/api/refresh"), range(4)))
+        self.assertTrue(all(a["updated"] for a in answers))
+        ids = [r["session_id"] for r in self.get(f"{base}/api/sessions?from=2026-12-01&to=2026-12-01")["sessions"]]
+        self.assertEqual(ids[0], new)
+
+    def test_the_page_loads_the_updated_button_script(self):
+        base = self.serve()
+        with urllib.request.urlopen(f"{base}/", timeout=10) as r:
+            self.assertIn('src="/freshness.js"', r.read().decode())
+        with urllib.request.urlopen(f"{base}/freshness.js", timeout=10) as r:
+            self.assertIn("/api/refresh", r.read().decode())
+
+    def test_a_refresh_from_another_site_is_refused(self):
+        base = self.serve()
+        req = urllib.request.Request(f"{base}/api/refresh", data=b"", method="POST",
+                                     headers={"Origin": "https://evil.example"})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req, timeout=10)
+        self.assertEqual(e.exception.code, 403)
         e.exception.close()

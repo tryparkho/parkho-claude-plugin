@@ -24,7 +24,7 @@ from pathlib import Path
 
 import units
 import work_profile
-from extract import server_of_tool, similarity, word_overlap
+from extract import opens_pr, server_of_tool, similarity, word_overlap
 from lessons import git_root  # noqa: F401 (rollup.git_root: the hook needs it without importing rollup)
 from turns import parse_ts
 
@@ -136,7 +136,7 @@ def run_facts(steps: list[dict], main_file: str, commands: dict[int, str]) -> tu
         "steps_before_edit": first_edit,
         "commits_made": sum(1 for e in ok if e["command_class"] == "git commit"),
         "pushed": int(any(e["command_class"] == "git push" for e in ok)),
-        "pr_created": int(any(commands.get(e["command_template_id"], "").startswith("gh pr create") for e in ok)),
+        "pr_created": int(any(opens_pr(commands.get(e["command_template_id"])) for e in ok)),
         "files_changed": len(changed),
         "last_check": checks[-1]["command_class"] if checks else None,
         "last_check_ok": (int(checks[-1]["status"] == "ok") if checks else None),

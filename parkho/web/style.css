@@ -28,6 +28,10 @@ tbody tr:last-child td { border-bottom: none; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .col-title { width: 100%; }
 td.col-title { max-width: 0; overflow: hidden; text-overflow: ellipsis; }
+th.col-prs { cursor: default; }
+td.col-prs a { color: var(--accent); text-decoration: none; }
+td.col-prs a:hover { text-decoration: underline; }
+td.col-prs .more-prs { color: var(--muted); }
 .untitled { color: var(--muted); }
 .plus { color: var(--muted); }
 .note { color: var(--muted); padding: 10px 14px; margin: 0; }
@@ -61,3 +65,8 @@ td.col-title { max-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #chat-input { flex: 1; resize: none; border: none; outline: none; background: none; color: var(--text); font: inherit;
               padding: 4px 0; max-height: 160px; }
 #chat-send { border: 1px solid var(--line) !important; }
+#bar-tools { display: flex; align-items: center; gap: 8px; }
+#updated { margin-left: auto; border: none; background: none; color: var(--muted); font: inherit; cursor: pointer;
+           padding: 4px 6px; border-radius: 6px; white-space: nowrap; }
+#updated:hover { color: var(--text); background: var(--hover); }
+#updated[aria-busy="true"] { cursor: progress; }
