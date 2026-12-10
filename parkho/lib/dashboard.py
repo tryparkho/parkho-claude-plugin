@@ -10,14 +10,23 @@ API (every answer is JSON):
     GET /api/health                 {"ok": true}; the page calls it now and then, so the idle timer does not run out
     GET /api/sessions               one row per Session started in a date range (local dates, both ends included)
         from, to    YYYY-MM-DD; default: the last 30 days up to today
-        sort        started | title | cost | tokens   (default started)
+        repo        a repo (git root) to keep; repeat it for several (any of them). Every FILTERS entry works so.
+        sort        started | title | cost | tokens | active   (default started)
         order       desc | asc                         (default desc)
         offset, limit                                  (default 0, 50; limit at most 200)
       -> {"from", "to", "total", "offset", "next_offset" (null at the end), "sessions": [row, ...]}
-      row: session_id, title, started (UTC ISO), cost_usd (the priced part, at API prices), partly_unpriced (bool),
-           unpriced_tokens, tokens {input, cache_write, cache_read, output, total}
+      row: session_id, title, started, ended (UTC ISO), active_s, repo, cost_usd (the priced part, at API prices),
+           partly_unpriced (bool), unpriced_tokens, tokens {input, cache_write, cache_read, output, total}
+    GET /api/daily                  the chart: one value per local day of the range, by each Session's start day
+        from, to, repo              as /api/sessions, so the total is the sum of the table's rows
+        metric      sessions | cost | active   (default sessions)
+      -> {"from", "to", "metric", "total", "days": [{"day": "YYYY-MM-DD", "value"}, ...]} (every day, 0 when none)
+    GET /api/filters                the filter menu: {"first_day" (null with no Session), "repo": [{value, label,
+                                    sessions}, ...] most sessions first}
 
-A Session's cost and tokens are the sums over its Runs (the run table), as everywhere else in Parkho.
+A Session's cost and tokens are the sums over its Runs (the run table), as everywhere else in Parkho. Its active
+time is the store's active_s: the sum over its turns of the gaps between records, a gap over 5 minutes counting as
+5 minutes (turns.IDLE_GAP_S); the time between turns, waiting for you, is not in it.
 
 Standard library only. Python 3.9 or newer.
 """
@@ -49,7 +58,8 @@ DEFAULT_DAYS = 30
 PAGE, MAX_PAGE = 50, 200
 IDLE_EXIT_S = 3600          # with no request for this long (the page closed), the server stops
 
-SORTS = {"started": "s.start_ts", "title": "lower(coalesce(s.title, ''))", "cost": "cost_usd", "tokens": "tokens_total"}
+SORTS = {"started": "s.start_ts", "title": "lower(coalesce(s.title, ''))", "cost": "cost_usd", "tokens": "tokens_total",
+         "active": "active_s"}
 
 
 class BadRequest(Exception):
@@ -85,9 +95,71 @@ def date_range(q: dict) -> tuple[date, date]:
     return start, end
 
 
+def _repo_options(conn) -> list[dict]:
+    rows = conn.execute("""SELECT s.repo, count(*) AS n FROM session s WHERE s.turns > 0 AND s.repo IS NOT NULL
+                           GROUP BY s.repo ORDER BY n DESC, s.repo""").fetchall()
+    return [{"value": r["repo"], "label": Path(r["repo"]).name or r["repo"], "sessions": r["n"]} for r in rows]
+
+
+# The filter button's filters. Each: query parameter -> (SQL over `session s` with {marks} for the chosen values,
+# options for the menu). A parameter may repeat (repo=a&repo=b): a Session passes if it matches any value. To add a
+# filter, add an entry here: /api/sessions, /api/daily and /api/filters pick it up.
+FILTERS = {"repo": ("s.repo IN ({marks})", _repo_options)}
+
+
+def session_filter(q: dict) -> tuple[str, tuple, date, date]:
+    """The WHERE clause (over `session s`) shared by the table and the chart: Sessions with turns, started in the
+    range, passing every filter given. Returns (sql, params, from, to)."""
+    start, end = date_range(q)
+    sql, params = ["s.turns > 0 AND date(s.start_ts, 'localtime') BETWEEN ? AND ?"], [start.isoformat(),
+                                                                                       end.isoformat()]
+    for name, (template, _) in FILTERS.items():
+        values = q.get(name)
+        if isinstance(values, str):
+            values = [values]
+        values = [v for v in values or [] if v]
+        if values:
+            sql.append("(" + template.format(marks=", ".join("?" * len(values))) + ")")
+            params += values
+    return " AND ".join(sql), tuple(params), start, end
+
+
+def filters(conn, q: dict) -> dict:
+    """GET /api/filters: the filter menu's choices (each filter's options) and the first day with a Session (the
+    start of "All time")."""
+    first = conn.execute("SELECT min(date(start_ts, 'localtime')) FROM session WHERE turns > 0").fetchone()[0]
+    return {"first_day": first, **{name: options(conn) for name, (_, options) in FILTERS.items()}}
+
+
+# GET /api/daily metrics: SQL for one Session's value, summed per day. Cost is the Session's Runs' priced cost.
+METRICS = {"sessions": "1",
+           "cost": "(SELECT coalesce(sum(r.cost_usd), 0) FROM run r WHERE r.session_id = s.session_id)",
+           "active": "coalesce(s.active_s, 0)"}
+
+
+def daily(conn, q: dict) -> dict:
+    """GET /api/daily: one value per local day of the range (days with nothing are 0), by each Session's start day,
+    so the total is the sum of the table's rows for the same range and filters."""
+    metric = q.get("metric") or "sessions"
+    if metric not in METRICS:
+        raise BadRequest(f"metric must be one of {', '.join(METRICS)}")
+    where, params, start, end = session_filter(q)
+    got = {r[0]: r[1] for r in conn.execute(f"""
+        SELECT date(s.start_ts, 'localtime') AS day, sum({METRICS[metric]}) FROM session s
+        WHERE {where} GROUP BY day""", params)}
+    days, d = [], start
+    while d <= end:
+        v = got.get(d.isoformat(), 0)
+        days.append({"day": d.isoformat(), "value": round(v, 6) if metric == "cost" else v})
+        d += timedelta(days=1)
+    total = sum(got.values())
+    return {"from": start.isoformat(), "to": end.isoformat(), "metric": metric,
+            "total": round(total, 6) if metric == "cost" else total, "days": days}
+
+
 def sessions(conn, q: dict) -> dict:
     """GET /api/sessions: one row per Session started in the range, sorted and paged."""
-    start, end = date_range(q)
+    where, params, start, end = session_filter(q)
     sort = q.get("sort") or "started"
     if sort not in SORTS:
         raise BadRequest(f"sort must be one of {', '.join(SORTS)}")
@@ -96,11 +168,9 @@ def sessions(conn, q: dict) -> dict:
         raise BadRequest("order must be asc or desc")
     offset = _int(q.get("offset"), 0, 0, 10**9)
     limit = _int(q.get("limit"), PAGE, 1, MAX_PAGE)
-    where = "s.turns > 0 AND date(s.start_ts, 'localtime') BETWEEN ? AND ?"
-    params = (start.isoformat(), end.isoformat())
     total = conn.execute(f"SELECT count(*) FROM session s WHERE {where}", params).fetchone()[0]
     rows = conn.execute(f"""
-        SELECT s.session_id, s.title, s.start_ts,
+        SELECT s.session_id, s.title, s.start_ts, s.end_ts, s.repo, coalesce(s.active_s, 0) AS active_s,
                coalesce(sum(r.cost_usd), 0) AS cost_usd, coalesce(sum(r.unpriced_tokens), 0) AS unpriced_tokens,
                coalesce(sum(r.tokens_input), 0) AS t_in, coalesce(sum(r.tokens_cache_write), 0) AS t_cw,
                coalesce(sum(r.tokens_cache_read), 0) AS t_cr, coalesce(sum(r.tokens_output), 0) AS t_out,
@@ -111,7 +181,8 @@ def sessions(conn, q: dict) -> dict:
         GROUP BY s.session_id
         ORDER BY {SORTS[sort]} {order}, s.start_ts {order}, s.session_id {order}
         LIMIT ? OFFSET ?""", (*params, limit, offset)).fetchall()
-    out = [{"session_id": r["session_id"], "title": r["title"], "started": r["start_ts"],
+    out = [{"session_id": r["session_id"], "title": r["title"], "started": r["start_ts"], "ended": r["end_ts"],
+            "active_s": r["active_s"], "repo": r["repo"],
             "cost_usd": round(r["cost_usd"], 6), "partly_unpriced": r["unpriced_tokens"] > 0,
             "unpriced_tokens": r["unpriced_tokens"],
             "tokens": {"input": r["t_in"], "cache_write": r["t_cw"], "cache_read": r["t_cr"], "output": r["t_out"],
@@ -121,7 +192,7 @@ def sessions(conn, q: dict) -> dict:
             "next_offset": nxt if nxt < total else None, "sessions": out}
 
 
-API = {"/api/sessions": sessions}
+API = {"/api/sessions": sessions, "/api/daily": daily, "/api/filters": filters}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -156,7 +227,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/health":
             return self._json(200, {"ok": True})
         if url.path in API:
-            q = {k: v[-1] for k, v in parse_qs(url.query).items()}
+            q = {k: v if k in FILTERS else v[-1] for k, v in parse_qs(url.query).items()}
             conn = hook_io.open_store(self.data)
             if conn is None:
                 return self._json(503, {"error": "No store yet: start a Claude Code session, then reload."})

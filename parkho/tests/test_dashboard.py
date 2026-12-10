@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -196,6 +197,111 @@ class SessionsEndpoint(DashboardTestCase):
             self.assertEqual(e.exception.code, 400)
             self.assertIn(word, json.loads(e.exception.read())["error"])
             e.exception.close()
+
+
+class DailyEndpoint(DashboardTestCase):
+    """The daily chart: one value per local day of the range, by the day each Session started."""
+
+    def test_sessions_per_day_cover_every_day_of_the_range(self):
+        repo = self.repo("shop")
+        self.titled_session(repo, "One", ts="2026-12-01T12:00:00Z")
+        self.titled_session(repo, "Two", ts="2026-12-01T13:00:00Z")
+        self.titled_session(repo, "Three", ts="2026-12-03T12:00:00Z")
+        self.titled_session(repo, "Outside", ts="2026-12-05T12:00:00Z")
+        self.digest()
+        chart = self.get(f"{self.serve()}/api/daily?metric=sessions&from=2026-12-01&to=2026-12-04")
+        self.assertEqual(chart["metric"], "sessions")
+        self.assertEqual(chart["days"], [{"day": "2026-12-01", "value": 2}, {"day": "2026-12-02", "value": 0},
+                                         {"day": "2026-12-03", "value": 1}, {"day": "2026-12-04", "value": 0}])
+        self.assertEqual(chart["total"], 3)
+
+    def test_cost_per_day_adds_up_the_sessions_started_that_day_and_matches_the_table(self):
+        repo = self.repo("shop")
+        self.titled_session(repo, "Small", ts="2026-12-01T12:00:00Z", usage={"input_tokens": 1000, "output_tokens": 0})
+        self.titled_session(repo, "Big", ts="2026-12-01T13:00:00Z", usage={"input_tokens": 0, "output_tokens": 1000})
+        self.titled_session(repo, "Next day", ts="2026-12-02T12:00:00Z",
+                            usage={"input_tokens": 2000, "output_tokens": 0})
+        self.digest()
+        base = self.serve()
+        chart = self.get(f"{base}/api/daily?metric=cost&from=2026-12-01&to=2026-12-02")
+        self.assertEqual([d["day"] for d in chart["days"]], ["2026-12-01", "2026-12-02"])
+        self.assertAlmostEqual(chart["days"][0]["value"], 0.005 + 0.025)
+        self.assertAlmostEqual(chart["days"][1]["value"], 0.01)
+        self.assertAlmostEqual(chart["total"], 0.04)
+        table = self.get(f"{base}/api/sessions?from=2026-12-01&to=2026-12-02")["sessions"]
+        self.assertAlmostEqual(sum(r["cost_usd"] for r in table), chart["total"])
+
+    def test_active_time_per_day_counts_a_long_gap_as_five_minutes(self):
+        repo = self.repo("shop")
+        # prompt 10:00:00, Bash call 10:00:05, Claude's reply 20 minutes later: 5 s + 300 s (the gap, capped)
+        sid = str(uuid.uuid4())
+        lines = session_lines(sid, repo, ts="2026-12-01T10:00:00Z")
+        lines.append(record("assistant", sid, "2026-12-01T10:20:05Z", [{"type": "text", "text": "done"}], repo,
+                            lines[-1]["uuid"]))
+        self.write(self.root / ingest.project_dir_name(repo) / f"{sid}.jsonl",
+                   "".join(json.dumps(r) + "\n" for r in lines))
+        short = self.titled_session(repo, "Short", ts="2026-12-01T12:00:00Z")
+        self.digest()
+        base = self.serve()
+        rows = {r["session_id"]: r for r in self.get(f"{base}/api/sessions?from=2026-12-01&to=2026-12-01")["sessions"]}
+        self.assertEqual(rows[sid]["active_s"], 305)
+        self.assertEqual(datetime.fromisoformat(rows[sid]["ended"]),
+                         datetime(2026, 12, 1, 10, 20, 5, tzinfo=timezone.utc))
+        self.assertEqual(rows[short]["active_s"], 5)     # prompt to the Bash call; the tool result has no time
+        chart = self.get(f"{base}/api/daily?metric=active&from=2026-12-01&to=2026-12-01")
+        self.assertEqual(chart["days"], [{"day": "2026-12-01", "value": 310}])
+
+    def test_an_unknown_metric_is_refused(self):
+        self.titled_session(self.repo("shop"), "One")
+        self.digest()
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.get(f"{self.serve()}/api/daily?metric=tokens")
+        self.assertEqual(e.exception.code, 400)
+        self.assertIn("metric", json.loads(e.exception.read())["error"])
+        e.exception.close()
+
+
+class RepoFilter(DashboardTestCase):
+    """The filter button's first filter: one or more repos, applied to the table and the chart alike."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.shop, self.blog, self.docs = self.repo("shop"), self.repo("blog"), self.repo("docs")
+        self.s1 = self.titled_session(self.shop, "Shop one", ts="2026-12-01T12:00:00Z")
+        self.s2 = self.titled_session(self.shop, "Shop two", ts="2026-12-02T12:00:00Z")
+        self.b1 = self.titled_session(self.blog, "Blog one", ts="2026-12-02T13:00:00Z")
+        self.d1 = self.titled_session(self.docs, "Docs one", ts="2026-12-02T14:00:00Z")
+        self.digest()
+        self.base = self.serve()
+
+    def query(self, *repos: Path) -> str:
+        return "from=2026-12-01&to=2026-12-02&" + urllib.parse.urlencode([("repo", str(r)) for r in repos])
+
+    def test_one_repo_keeps_only_its_sessions_in_the_table_and_the_chart(self):
+        page = self.get(f"{self.base}/api/sessions?{self.query(self.shop)}")
+        self.assertEqual({r["session_id"] for r in page["sessions"]}, {self.s1, self.s2})
+        self.assertEqual(page["total"], 2)
+        chart = self.get(f"{self.base}/api/daily?metric=sessions&{self.query(self.shop)}")
+        self.assertEqual([d["value"] for d in chart["days"]], [1, 1])
+
+    def test_several_repos_keep_the_sessions_of_any_of_them(self):
+        page = self.get(f"{self.base}/api/sessions?{self.query(self.shop, self.blog)}")
+        self.assertEqual({r["session_id"] for r in page["sessions"]}, {self.s1, self.s2, self.b1})
+        chart = self.get(f"{self.base}/api/daily?metric=sessions&{self.query(self.shop, self.blog)}")
+        self.assertEqual(chart["total"], 3)
+
+    def test_rows_name_their_repo(self):
+        [row] = self.get(f"{self.base}/api/sessions?{self.query(self.docs)}")["sessions"]
+        self.assertEqual(Path(row["repo"]).resolve(), self.docs.resolve())
+
+    def test_the_filter_menu_lists_every_repo_with_its_sessions_and_the_first_day(self):
+        menu = self.get(f"{self.base}/api/filters")
+        self.assertEqual(menu["first_day"], "2026-12-01")
+        repos = {Path(o["value"]).resolve(): o for o in menu["repo"]}
+        self.assertEqual(set(repos), {self.shop.resolve(), self.blog.resolve(), self.docs.resolve()})
+        self.assertEqual(repos[self.shop.resolve()]["label"], "shop")
+        self.assertEqual(repos[self.shop.resolve()]["sessions"], 2)
+        self.assertEqual(menu["repo"][0]["label"], "shop")     # most sessions first
 
 
 class Launch(DashboardTestCase):
