@@ -22,13 +22,14 @@ from urllib.parse import urlsplit
 import units
 
 # Bump when extract() changes what it produces; ingest then re-derives L2 and L3 from L1.
-EXTRACTOR_VERSION = 11  # 2: heredocs, shell functions; 3: investigation marker; 4: command templates, hosts;
+EXTRACTOR_VERSION = 12  # 2: heredocs, shell functions; 3: investigation marker; 4: command templates, hosts;
                         # 5: hosts only from network commands, never from heredoc text; 6: hashed request words;
                         # 7: files a shell command names, the settings a blocking rule came from, a Python
                         #    traceback's error named by its last line; 8: "rejected"/"interrupted" wording read
                         #    only in failed results; 9: pasted text that repeats the session's own output;
                         # 10: a WebFetch of an article (blog, news, press, customer stories) reaches no host
                         # 11: the token split per API request (input, cache writes, cache read) and its pricing mode
+                        # 12: the pull request a `gh pr create` opened (repo and number only), also when chained
 
 # A prompt carrying this text was written for the investigating agent (mcp_server.py), not by you doing
 # your own work; its runs are kept out of workflows so the agent's sessions never count as repeated work.
@@ -163,6 +164,24 @@ def command_class(cmd: str) -> str:
             return f"{prog} {toks[1]}"
         return prog
     return "cd"
+
+
+# `gh pr create` anywhere in a command, also after `git push &&`; the URL it prints names the new pull request
+# (the "/pull/new/<branch>" hint git push prints has no number, so it never matches).
+OPENS_PR = re.compile(r"(?:^|[;&|(]\s*)gh\s+pr\s+create\b")
+PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)\b")
+
+
+def opens_pr(command: str | None) -> bool:
+    """Whether a shell command (or its normalized template) runs `gh pr create`."""
+    return bool(command and OPENS_PR.search(HEREDOC.sub("", command).strip().lower()))
+
+
+def pr_opened(output: str) -> tuple[str, int] | None:
+    """The pull request a successful `gh pr create` printed: (owner/name, number), the last URL in its output.
+    Nothing else of the output is kept."""
+    found = PR_URL.findall(output or "")
+    return (found[-1][0], int(found[-1][1])) if found else None
 
 
 def summarize(name: str, inp: dict) -> str:
@@ -640,6 +659,9 @@ def _result_update(ev: dict, b: dict, line_no: int) -> dict:
             upd["soft_error"] = int(soft)
     else:
         upd["status"] = "ok"
+        pr = pr_opened(text)  # the kept result holds its last 2 KB, where the URL is
+        if pr:  # kept only when the call ran `gh pr create` (ingest.apply_events checks the command)
+            upd["pr_repo"], upd["pr_number"] = pr
     return upd
 
 
