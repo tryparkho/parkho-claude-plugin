@@ -606,6 +606,32 @@ class Freshness(DashboardTestCase):
         with urllib.request.urlopen(req, timeout=60) as r:
             self.assertEqual(r.status, 200)
 
+    def test_clicks_that_waited_for_a_failed_refresh_get_its_error(self):
+        import concurrent.futures
+        import fcntl
+        import sqlite3
+        self.titled_session(self.repo("shop"), "One")
+        self.digest()
+        base = self.serve()
+        with sqlite3.connect(self.data / "index.sqlite") as c:   # a store from a newer Parkho: ingest refuses it
+            c.execute("UPDATE meta SET value = '999' WHERE key = 'schema_version'")
+        c.close()
+
+        def click(_):
+            try:
+                self.post(f"{base}/api/refresh")
+                return 200
+            except urllib.error.HTTPError as e:
+                e.close()
+                return e.code
+        with (self.data / ".ingest.lock").open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)    # a hook's digest is running: the first refresh waits for it
+            with concurrent.futures.ThreadPoolExecutor(3) as pool:
+                codes = pool.map(click, range(3))
+                time.sleep(1)                   # all three clicks arrive while the first refresh waits
+                fcntl.flock(held, fcntl.LOCK_UN)
+                self.assertEqual(list(codes), [500, 500, 500])
+
 
 class ModelColumn(DashboardTestCase):
     """The Model column (#23): every model a session used with its cost, costliest first, where the session ran,

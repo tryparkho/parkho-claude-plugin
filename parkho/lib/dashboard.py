@@ -406,23 +406,30 @@ API = {"/api/sessions": sessions, "/api/daily": daily, "/api/filters": filters}
 
 REFRESH_TIMEOUT_S = 600
 _refresh_lock = threading.Lock()
-_refreshes = [0]            # refreshes finished by this server
+_refreshes = [0, None]      # refreshes finished by this server, and the last one's error (None: it worked)
 
 
 def refresh(data: Path) -> None:
     """POST /api/refresh: reads new transcript lines into the store, as /parkho's refresh tool does (ingest.py --wait,
     which holds <data>/.ingest.lock, so it never runs beside a hook's digest). Clicks that arrive while a refresh runs
-    wait for that one instead of starting another. Page requests are not held up: they read the store meanwhile."""
+    wait for that one instead of starting another, and get its outcome (its error when it failed). Page requests are
+    not held up: they read the store meanwhile."""
     seen = _refreshes[0]
     with _refresh_lock:
-        if _refreshes[0] != seen:   # one finished while this request waited: it read everything new already
-            return
-        out = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "ingest.py"), "--data", str(data),
-                              "--wait"], capture_output=True, text=True, timeout=REFRESH_TIMEOUT_S,
-                             stdin=subprocess.DEVNULL)
-        _refreshes[0] += 1
-    if out.returncode != 0:
-        raise RuntimeError(f"refresh failed: {(out.stderr or out.stdout).strip()[-800:]}")
+        if _refreshes[0] == seen:   # else one finished while this request waited: it read everything new already
+            error = None
+            try:
+                out = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "ingest.py"), "--data",
+                                      str(data), "--wait"], capture_output=True, text=True,
+                                     timeout=REFRESH_TIMEOUT_S, stdin=subprocess.DEVNULL)
+                if out.returncode != 0:
+                    error = f"refresh failed: {(out.stderr or out.stdout).strip()[-800:]}"
+            except (OSError, subprocess.SubprocessError) as e:
+                error = f"refresh failed: {e}"
+            _refreshes[0], _refreshes[1] = _refreshes[0] + 1, error
+        error = _refreshes[1]
+    if error:
+        raise RuntimeError(error)
 
 
 class Handler(BaseHTTPRequestHandler):
