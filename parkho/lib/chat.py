@@ -158,10 +158,13 @@ def _save(data: Path, state: dict) -> None:
 
 def new_chat(data: Path) -> dict:
     """New chat: forgets the current conversation and starts a fresh one. Raises Busy while a question runs."""
-    if _LOCK.locked():
+    if not _LOCK.acquire(blocking=False):   # held while saving, so a question cannot start in between
         raise Busy("A question is still being answered.")
-    state = {"chat_id": str(uuid.uuid4()), "started": False, "messages": []}
-    _save(data, state)
+    try:
+        state = {"chat_id": str(uuid.uuid4()), "started": False, "messages": []}
+        _save(data, state)
+    finally:
+        _LOCK.release()
     return state
 
 
