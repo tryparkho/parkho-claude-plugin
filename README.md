@@ -17,6 +17,6 @@ From then on, a session can start with one fix ready, as a card above the prompt
 
 with **Apply**, **See the change** and **Not now**. Without the card, one short line names `/parkho:apply <key>`. `/parkho:settings` sets how many sessions a week Parkho may use to test fixes, in the background too (off until you allow it), and turns on the daily catalog download.
 
-What's new in 0.4.0, details, data locations and requirements: [parkho/README.md](parkho/README.md). To get new versions, see [Updating](parkho/README.md#updating): Claude Code does not update this plugin on its own until you turn auto-update on.
+What's new in 0.5.0 (a dashboard of your sessions, `/parkho:dashboard`), details, data locations and requirements: [parkho/README.md](parkho/README.md). To get new versions, see [Updating](parkho/README.md#updating): Claude Code does not update this plugin on its own until you turn auto-update on.
 
 MIT licence.

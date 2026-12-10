@@ -63,24 +63,14 @@ const Sessions = (() => {
     return td;
   }
 
-  // Work type (lib/work_type.py): the main type's icon, then "+1" when there is a second; hover names them.
-  const WORK_TYPES = { code_change: ["</>", "Code change"], testing: ["✓", "Testing"],
-                       documentation: ["¶", "Documentation"], code_review: ["±", "Code review"],
-                       question: ["?", "Question"], other: ["·", "Other"] };
+  // Work type (lib/work_type.py): short words, both types when there are two ("Code + Test"); hover names them in full.
+  const WORK_TYPES = { code_change: ["Code", "Code change"], testing: ["Test", "Testing"],
+                       documentation: ["Docs", "Documentation"], code_review: ["Review", "Code review"],
+                       question: ["Question", "Question"], other: ["Other", "Other"] };
   function workTypes(list) {
     const td = cell("", "col-work");
     if (!list.length) return td;
-    const [icon] = WORK_TYPES[list[0]] || ["·"];
-    const main = document.createElement("span");
-    main.className = "work-icon";
-    main.textContent = icon;
-    td.appendChild(main);
-    if (list.length > 1) {
-      const plus = document.createElement("span");
-      plus.className = "more-work";
-      plus.textContent = ` +${list.length - 1}`;
-      td.appendChild(plus);
-    }
+    td.textContent = list.map((t) => (WORK_TYPES[t] || [t])[0]).join(" + ");
     td.title = list.map((t) => (WORK_TYPES[t] || [null, t])[1]).join("\n");
     td.setAttribute("aria-label", td.title.replace(/\n/g, ", "));
     return td;

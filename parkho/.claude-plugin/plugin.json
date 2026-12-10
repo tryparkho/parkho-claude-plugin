@@ -1,7 +1,7 @@
 {
   "name": "parkho",
   "displayName": "Parkho",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Finds the work you repeat and where Claude struggles in your own Claude Code history, then applies the cheapest fix: a CLAUDE.md line, a script, a hook, a slash command, a skill, an MCP server, or a reviewed public skill. Start with /parkho:check-opportunities. Parkho never sends your data.",
   "author": {
     "name": "Parkho"

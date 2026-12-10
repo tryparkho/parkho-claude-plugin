@@ -34,8 +34,6 @@ td.col-prs a:hover { text-decoration: underline; }
 td.col-prs .more-prs { color: var(--muted); }
 th.col-work { cursor: default; }
 td.col-work { white-space: nowrap; }
-td.col-work .work-icon { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-td.col-work .more-work { color: var(--muted); }
 .untitled { color: var(--muted); }
 th.col-model { cursor: default; }
 td.col-model { white-space: nowrap; }
