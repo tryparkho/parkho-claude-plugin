@@ -1,7 +1,11 @@
 // The chat pane (right): questions about the user's sessions, answered by a Claude Code agent on their plan (#27).
 // The server keeps the current chat (GET /api/chat), so a reload shows it again. An answer streams from
 // POST /api/chat as JSON lines: text pieces, tool calls, an error, then "done" with the seconds it took.
-// Figures (#28) are drawn by figures.js under the text. Kinds this page does not know are ignored. Text always goes in via textContent.
+// Figures (#28) are drawn by figures.js under the text; a "recommendation" event (#30) is shown after them as its
+// own block. Kinds this page does not know are ignored. Text always goes in via textContent.
+// Context chips (#29) above the box go with every question: the dashboard's range and filters (Filters.query(),
+// whatever filters exist) and a Session clicked in the table. Removed, the question covers all history; a change of
+// range or filters brings the range chip back. The server checks the context and words it for the agent.
 "use strict";
 
 const Chat = (() => {
@@ -12,6 +16,8 @@ const Chat = (() => {
   const input = document.getElementById("chat-input");
   const send = document.getElementById("chat-send");
   const newChat = document.getElementById("chat-new");
+  const chips = document.getElementById("chat-context");
+  const context = { filters: null, filtersLabel: "", useFilters: true, session: null };
   const EMPTY = "Ask about your sessions: what you spent, which work costs the most, where Claude struggles.";
   const MIN_W = 280, MAX_W = 720, DEFAULT_W = 360, RAIL_W = 44;
   let busy = false;
@@ -21,6 +27,37 @@ const Chat = (() => {
     if (cls) e.className = cls;
     if (text !== undefined) e.textContent = text;
     return e;
+  }
+
+  function chip(kind, label, onRemove) {
+    const c = el("span", "chip", undefined);
+    c.title = `${kind} · ${label}`;
+    c.append(el("span", "chip-kind", `${kind} · `), el("span", "chip-label", label));
+    const x = el("button", undefined, "×");
+    x.type = "button";
+    x.setAttribute("aria-label", `Remove ${kind} from the question`);
+    x.addEventListener("click", () => { onRemove(); renderContext(); input.focus(); });
+    c.appendChild(x);
+    return c;
+  }
+
+  function renderContext() {
+    chips.replaceChildren();
+    if (context.useFilters && context.filters) {
+      chips.appendChild(chip("Sessions", context.filtersLabel, () => { context.useFilters = false; }));
+    }
+    if (context.session) {
+      chips.appendChild(chip("Session", context.session.title, () => { context.session = null; }));
+    }
+    chips.hidden = !chips.childElementCount;
+  }
+
+  // What goes with the question: {} when every chip is removed (all history).
+  function contextBody() {
+    const body = {};
+    if (context.useFilters && context.filters) body.filters = context.filters;
+    if (context.session) body.session = context.session.id;
+    return body;
   }
 
   function scrollDown() { list.scrollTop = list.scrollHeight; }
@@ -34,7 +71,29 @@ const Chat = (() => {
     list.appendChild(el("div", "msg-user", text));
   }
 
-  // One answer: a status line ("Working… 4s", then "Worked for 4s"), the text, and an error if the run failed.
+  // The answer's Recommendation: a fix Parkho found (its title, estimated saving and the command to run), or advice
+  // labelled general advice.
+  function recommendation(rec) {
+    const box = el("div", `msg-rec ${rec.kind === "fix" ? "rec-fix" : "rec-general"}`);
+    box.append(el("div", "rec-head", "Recommendation"), el("div", "rec-label", rec.label || ""),
+               el("div", "rec-text", rec.text || ""));
+    const f = rec.fix;
+    if (f) {
+      const card = el("div", "rec-card");
+      card.appendChild(el("div", "rec-title", f.title));
+      if (f.saving) card.appendChild(el("div", "rec-saving", `You'd gain ${f.saving}`));
+      const where = [f.repo, f.tested].filter(Boolean).join(" · ");
+      if (where) card.appendChild(el("div", "rec-where", where));
+      const cmd = el("code", "rec-command", f.command);
+      cmd.title = "Run this in Claude Code";
+      card.appendChild(cmd);
+      box.appendChild(card);
+    }
+    return box;
+  }
+
+  // One answer: a status line ("Working… 4s", then "Worked for 4s"), the text, a Recommendation, and an error if the
+  // run failed.
   function addAnswer() {
     const box = el("div", "msg");
     const status = el("div", "msg-status");
@@ -46,6 +105,10 @@ const Chat = (() => {
       status, body,
       figure(spec) { const f = Figures.draw(spec); if (f) figures.appendChild(f); },
       error(text) { box.appendChild(el("div", "msg-error", text)); },
+      recommend(rec) {
+        box.querySelector(".msg-rec")?.remove();
+        box.appendChild(recommendation(rec));
+      },
     };
   }
 
@@ -59,6 +122,7 @@ const Chat = (() => {
       a.status.textContent = worked(m.seconds);
       a.body.textContent = m.text;
       (m.figures || []).forEach(a.figure);
+      if (m.recommendation) a.recommend(m.recommendation);
       if (m.error) a.error(m.error);
     }
     placeholder();
@@ -99,7 +163,7 @@ const Chat = (() => {
     let done = false;
     try {
       const res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" },
-                                             body: JSON.stringify({ question }) });
+                                             body: JSON.stringify({ question, context: contextBody() }) });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         a.error(body.error || "Could not ask.");
@@ -120,6 +184,7 @@ const Chat = (() => {
           const ev = JSON.parse(line);
           if (ev.type === "text") { a.body.textContent += ev.text; scrollDown(); }
           else if (ev.type === "figure") { a.figure(ev.figure); scrollDown(); }
+          else if (ev.type === "recommendation") { a.recommend(ev); scrollDown(); }
           else if (ev.type === "error") a.error(ev.error);
           else if (ev.type === "done") { done = true; clearInterval(timer); a.status.textContent = worked(ev.seconds); }
         }
@@ -187,6 +252,18 @@ const Chat = (() => {
   collapse(localStorage.getItem("parkho.chatCollapsed") === "1");
 
   load();
-  // Later tickets add figures (#28), context chips (#29) and recommendations (#30) to the answer here.
-  return { ask: (q) => { if (!busy) { setBusy(true); ask(q); } }, focus: () => input.focus() };
+  renderContext();
+  return {
+    ask: (q) => { if (!busy) { setBusy(true); ask(q); } },
+    focus: () => input.focus(),
+    // The dashboard's range and filters (Filters.onChange): the context chip, shown again on every change.
+    setFilters(q, label) { context.filters = q; context.filtersLabel = label; context.useFilters = true; renderContext(); },
+    // A Session clicked in the table: the session chip; the chat is the Session's detail view.
+    setSession(id, title) {
+      context.session = { id, title: title || "Untitled session" };
+      renderContext();
+      if (pane.classList.contains("collapsed")) document.getElementById("chat-expand").click();
+      input.focus();
+    },
+  };
 })();

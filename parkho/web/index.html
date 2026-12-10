@@ -20,6 +20,7 @@
         <thead>
           <tr>
             <th data-sort="title" class="col-title">Session</th>
+            <th class="col-model" title="The model with the most estimated cost, +N for the others (subagents, switches); hover a value for each model's cost. The mark before it is where the session ran.">Model</th>
             <th data-sort="cost" class="num" title="Estimated at API prices; your plan bills differently">Cost</th>
             <th data-sort="tokens" class="num">Tokens</th>
             <th class="col-prs" title="Pull requests the session opened with gh pr create">PRs</th>
@@ -45,6 +46,7 @@
     </header>
     <button type="button" id="chat-expand" class="icon" title="Show the chat">⇤</button>
     <div id="chat-messages" aria-live="polite"></div>
+    <div id="chat-context" class="chips" aria-label="Context sent with your question" hidden></div>
     <form id="chat-form">
       <textarea id="chat-input" rows="2" placeholder="Ask a question" disabled></textarea>
       <button type="submit" id="chat-send" class="icon" title="Ask" disabled>↑</button>
@@ -57,6 +59,14 @@
 <script>Filters.onChange((q) => { Overview.setQuery(q); Sessions.setQuery(q); });</script>
 <script src="/figures.js"></script>
 <script src="/chat.js"></script>
+<script>
+  Filters.onChange((q) => Chat.setFilters(q, Filters.describe()));
+  document.getElementById("session-rows").addEventListener("click", (e) => {   // a row: ask about that Session
+    const tr = e.target.closest("tr[data-session-id]");
+    if (!tr || e.target.closest("a, button")) return;
+    Chat.setSession(tr.dataset.sessionId, tr.querySelector(".col-title")?.textContent);
+  });
+</script>
 <script src="/freshness.js"></script>
 </body>
 </html>

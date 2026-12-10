@@ -13,6 +13,11 @@ ask() turns claude's stream-json into the page's stream, one JSON object per lin
     {"type": "tool", "name": "sql", "input": {...}, "ok": false, "error": "refused: ..."}
     {"type": "figure", "figure": {...}}                     a figure the agent showed (#28): a spec checked by
                                                             chat_tools.figure_spec, drawn under the answer's text
+    {"type": "recommendation", "kind": "fix", "label": "From a fix Parkho found", "text": "...",
+     "fix": {"id", "title", "saving", "command", "repo", "workflow", "tested"}}
+    {"type": "recommendation", "kind": "general", "label": "General advice: ...", "text": "...", "fix": null}
+                                                            the answer's Recommendation (#30), from the recommend tool;
+                                                            shown after the text, kept as the answer's "recommendation"
     {"type": "error", "error": "..."}                       the run failed; the answer so far stays
     {"type": "done", "seconds": 3, "chat_id": "..."}        always last: "Worked for 3s"
 Later kinds are added here as new "type"s; the page ignores types it does not know. A saved answer keeps its figures
@@ -58,7 +63,8 @@ How to answer
   local day. "Last week" means the last 7 days up to today unless the user says otherwise.
 
 Figures (the figure tool)
-- Answer shape: your text first, then figures. The page draws each figure under your text, in its own style.
+- Answer shape: your text first, then figures (then a Recommendation, if any). The page draws each figure under
+  your text, in its own style.
 - Show a figure when it says more than a sentence: a comparison, a trend, or several rows. A question with one
   number as its answer needs no figure, or a number figure only when it is the headline. One or two figures is
   usually enough (at most 4). Do not repeat a figure's values as a list in your text; say what it shows.
@@ -73,6 +79,12 @@ Figures (the figure tool)
 - Units: usd (an estimated cost at API prices), count, seconds (Claude's time and other durations), percent (0-100),
   tokens. Put the unit in the spec, not in labels. Every value comes from a sql result.
 - If the tool refuses a figure, it says why: fix the spec and call it again.
+Recommendations
+- When the user asks what to do (what to fix, how to spend less, where to start), end with one Recommendation through
+  the recommend tool, after your text. Draw it first from the fixes Parkho already found: call the fixes tool, and if
+  one fits, pass its id as `fix`; the dashboard then shows that fix, its estimated saving and its /parkho:apply-fix
+  command, so never write a saving or a command yourself. Only when no fix fits, leave `fix` out: it is shown as
+  general advice. A plain question of fact gets no Recommendation.
 
 Words (use these, not their synonyms)
 - Session: one Claude Code conversation, start to end, holding one or more runs (not "trace" or "chat").
@@ -87,6 +99,13 @@ How things are counted
 - run.unpriced_tokens > 0 means some requests have no API price (fast mode or an unknown model): that cost is
   partly unknown, so say "at least".
 - Count only sessions with turns > 0, as the dashboard does.
+
+Dashboard context
+- A question may start with "Dashboard context": the date range and filters set on the dashboard, and a Session the
+  user picked from its table. Each line ends with a WHERE condition over `session s`; apply every one to your
+  queries (join run, workflow_run and the rest on session_id) unless the question plainly asks about something else.
+  Say the range you answered for. "none" means the question covers all history.
+- A picked Session is what "this session" means; the dashboard has no other view of a Session's detail.
 
 The tables you can read (SQLite)
 """
@@ -144,9 +163,11 @@ def new_chat(data: Path) -> dict:
     return state
 
 
-def claude_args(data: Path, chat_id: str, resume: bool, question: str) -> list[str]:
+def claude_args(data: Path, chat_id: str, resume: bool, question: str, context: str | None = None) -> list[str]:
     """One question's claude -p run: stream-json with partial messages, only the chat tool server, no built-in tool,
-    none of the user's settings, plugins, hooks or MCP servers. Not --bare: it would need an API key."""
+    none of the user's settings, plugins, hooks or MCP servers. Not --bare: it would need an API key. The dashboard's
+    context (already checked by dashboard.chat_context) goes before the question, so each question carries its own."""
+    prompt = f"{context}\n\nQuestion: {question}" if context else question
     import replay
     cfg = {"mcpServers": {SERVER: {"command": sys.executable,
                                    "args": [str(LIB / "chat_tools.py"), "--data", str(data)]}}}
@@ -154,7 +175,7 @@ def claude_args(data: Path, chat_id: str, resume: bool, question: str) -> list[s
             "--setting-sources", "", "--strict-mcp-config", "--mcp-config", json.dumps(cfg), "--tools", "",
             "--allowedTools", *[f"mcp__{SERVER}__{t}" for t in TOOLS], "--permission-mode", "dontAsk",
             "--system-prompt", system_prompt(), "--max-turns", str(MAX_TURNS), "--max-budget-usd", MAX_BUDGET_USD,
-            "--resume" if resume else "--session-id", chat_id, "--", question]
+            "--resume" if resume else "--session-id", chat_id, "--", prompt]
 
 
 def _claude_events(args: list[str], cwd: Path, log: Path) -> Iterator[dict]:
@@ -237,6 +258,13 @@ def page_events(events: Iterator[dict]) -> Iterator[dict]:
                             yield {"type": "figure", "figure": chat_tools.figure_spec(given)}
                         except chat_tools.ToolError:
                             pass
+                    if out["name"] == "recommend" and out["ok"]:
+                        try:
+                            rec = json.loads(_tool_text(b.get("content")))
+                        except ValueError:
+                            continue
+                        if isinstance(rec, dict):
+                            yield {"type": "recommendation", **rec}
         elif kind == "result":
             result = ev
         elif kind == "_exit" and result is None:
@@ -264,10 +292,11 @@ def busy() -> bool:
     return _LOCK.locked()
 
 
-def ask(data: Path, question: str) -> Iterator[dict]:
+def ask(data: Path, question: str, context: str | None = None) -> Iterator[dict]:
     """Answers one question in the current chat, as the page's stream (module docstring). The question and the
     answer (even a partial one) are saved to the current chat. The first next() raises Busy while another question
-    is running, so the caller can refuse before it starts its reply."""
+    is running, so the caller can refuse before it starts its reply. context: text from dashboard.chat_context, sent
+    to the agent with the question; the chat shows the question only."""
     if not _LOCK.acquire(blocking=False):
         raise Busy("A question is still being answered.")
     began = time.monotonic()
@@ -279,7 +308,7 @@ def ask(data: Path, question: str) -> Iterator[dict]:
         cwd = workdir(data)
         cwd.mkdir(parents=True, exist_ok=True)
         try:
-            args = claude_args(data, state["chat_id"], bool(state.get("started")), question)
+            args = claude_args(data, state["chat_id"], bool(state.get("started")), question, context)
         except Exception as e:  # replay.Refused: no claude command
             events: Iterator[dict] = iter([{"type": "error", "error": f"Cannot start Claude: {e}."}])
         else:
@@ -295,6 +324,8 @@ def ask(data: Path, question: str) -> Iterator[dict]:
                 answer["tools"].append(ev)
             elif ev["type"] == "figure":
                 answer.setdefault("figures", []).append(ev["figure"])
+            elif ev["type"] == "recommendation":
+                answer["recommendation"] = ev
             elif ev["type"] == "error":
                 answer["error"] = ev["error"]
             yield ev

@@ -52,29 +52,6 @@ except Exception:  # noqa: BLE001 (rule 3: an import that fails is an error too:
     raise
 
 CHECKED = ".checked"   # ingest.CHECKED (not imported: ingest is heavy)
-QUERY = ("SELECT o.opportunity_key, o.signal, o.summary, o.subject, o.repo, f.*, "
-         "       x.status AS draft_status, x.applied_ts AS draft_applied, x.diff IS NOT NULL AS has_diff, "
-         "       t.result AS test_result "
-         "FROM opportunity o JOIN fix_forecast f ON f.opportunity_key = o.opportunity_key "
-         "LEFT JOIN test_run t ON t.id = f.test_id "
-         "LEFT JOIN decision d ON d.opportunity_key = o.opportunity_key "
-         "LEFT JOIN fix_draft x ON x.opportunity_key = o.opportunity_key AND x.version = "
-         "  (SELECT max(version) FROM fix_draft y WHERE y.opportunity_key = o.opportunity_key) "
-         "WHERE o.qualifies = 1 AND d.opportunity_key IS NULL")
-
-
-def _ready(r) -> bool:
-    return r["draft_status"] == "ready" and not r["draft_applied"] and bool(r["has_diff"])
-
-
-def _gains(r) -> bool:
-    return (r["step_ins_mid"] or 0) > 0 or (r["dollars_mid"] or 0) > 0 or (r["seconds_mid"] or 0) >= 30
-
-
-def offers_rank(r) -> tuple:
-    return ((r["step_ins_mid"] or 0), (r["dollars_mid"] if r["dollars_mid"] is not None else 0),
-            (r["tokens_mid"] or 0), (r["seconds_mid"] or 0))
-
 
 # ---------------------------------------------------------------- choose, render, record
 
@@ -92,13 +69,8 @@ def choose(conn, data: Path, now: datetime) -> tuple[str, object] | None:
     if not hook_io.help_on(conn):
         return None
     held |= {t["opportunity_key"] for t in on_trial}  # a fix on trial is not offered again meanwhile
-    rows = [r for r in conn.execute(QUERY).fetchall()
-            if r["opportunity_key"] not in held and r["signal"] not in offers.NOT_OFFERED
-            and r["draft_status"] != "duplicate" and not r["draft_applied"] and _gains(r)
-            and r["test_result"] not in offers.NO_CARD]  # tested: hurts or within noise means no card
-    if not rows:
-        return None
-    return "offer", max(rows, key=lambda r: (_ready(r), offers_rank(r)))
+    rows = [r for r in offers.offerable(conn) if r["opportunity_key"] not in held]
+    return ("offer", rows[0]) if rows else None
 
 
 def render_offer(conn, data: Path, row, lines: int, chars: int, band: bool = False) -> dict:
@@ -106,7 +78,7 @@ def render_offer(conn, data: Path, row, lines: int, chars: int, band: bool = Fal
     (without the band, /parkho:apply asks it)."""
     key = row["opportunity_key"]
     ref = offers.ref_of(conn, key)
-    ready = _ready(row)
+    ready = offers.ready_row(row)
     ask = offers.consent_needed(conn, data, key) if band else None
     trial = ready and trials.why_not(conn, offers.newest_draft(conn, key)) is None
     line, _ = offers.card(dict(row), row, offers.test_of(conn, key), ref, ready, units.cost_unit(conn), ask=ask,

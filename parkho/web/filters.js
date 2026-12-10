@@ -5,7 +5,7 @@
 "use strict";
 
 const Filters = (() => {
-  const KINDS = { repo: "Repo" };          // query parameter -> menu label
+  const KINDS = { repo: "Repo", model: "Model" };   // query parameter -> menu label
   const PRESETS = [["7d", "Last 7 days"], ["30d", "Last 30 days"], ["quarter", "This quarter"],
                    ["last-quarter", "Last quarter"], ["all", "All time"], ["custom", "Custom dates"]];
   const state = { preset: "30d", from: null, to: null, chosen: {}, options: {}, firstDay: null };
@@ -173,8 +173,20 @@ const Filters = (() => {
   loadOptions();
   document.addEventListener("parkho:refreshed", loadOptions);   // a new repo or an earlier first day
 
+  // The range and chosen filters in words, for the chat's context chip: "Last 30 days · Repo: shop".
+  function describe() {
+    const preset = PRESETS.find(([v]) => v === state.preset);
+    const parts = [state.preset === "custom" || !preset ? `${short(state.from)} – ${short(state.to)}` : preset[1]];
+    Object.entries(KINDS).forEach(([kind, label]) => {
+      const values = state.chosen[kind] || [];
+      if (values.length) parts.push(`${label}: ${values.map((v) => labelOf(kind, v)).join(", ")}`);
+    });
+    return parts.join(" · ");
+  }
+
   return {
     query,
+    describe,
     // fn(query) runs now and on every change of range or filters.
     onChange(fn) { listeners.push(fn); fn(query()); },
   };
