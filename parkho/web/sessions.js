@@ -14,6 +14,17 @@ const Sessions = (() => {
   const count = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M`
     : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
   const whole = (n) => n.toLocaleString();
+  function duration(s) {
+    if (s < 60) return `${s}s`;
+    const m = Math.round(s / 60);
+    if (m < 60) return `${m}m`;
+    return `${(m / 60).toFixed(1)}h`;
+  }
+  const span = (a, b) => {
+    const start = new Date(a), end = new Date(b || a);
+    const sameDay = start.toDateString() === end.toDateString();
+    return `${start.toLocaleString()} to ${sameDay ? end.toLocaleTimeString() : end.toLocaleString()}`;
+  };
 
   function ago(iso) {
     const s = (Date.now() - new Date(iso).getTime()) / 1000;
@@ -53,6 +64,7 @@ const Sessions = (() => {
     tr.appendChild(cell(count(t.total), "num",
       `Input ${whole(t.input)}\nCache writes ${whole(t.cache_write)}\nCache reads ${whole(t.cache_read)}\n` +
       `Output ${whole(t.output)}`));
+    tr.appendChild(cell(duration(s.active_s), "num", span(s.started, s.ended)));
     tr.appendChild(cell(ago(s.started), "num", new Date(s.started).toLocaleString()));
     return tr;
   }
@@ -61,8 +73,11 @@ const Sessions = (() => {
     if (state.loading || state.next === null) return;
     state.loading = true;
     const generation = state.generation;
-    const params = new URLSearchParams({ ...state.query, sort: state.sort, order: state.order,
-                                         offset: state.next, limit: 50 });
+    const params = new URLSearchParams();
+    Object.entries({ ...state.query, sort: state.sort, order: state.order, offset: state.next, limit: 50 })
+      .forEach(([k, v]) => (Array.isArray(v) ? v : [v]).forEach((x) => {   // a filter's values repeat: repo=a&repo=b
+        if (x !== null && x !== undefined) params.append(k, x);
+      }));
     try {
       const res = await fetch(`/api/sessions?${params}`);
       const body = await res.json();

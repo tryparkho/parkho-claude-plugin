@@ -344,7 +344,8 @@ class Server(DashboardTestCase):
             html = r.read().decode()
         self.assertIn('id="sessions"', html)
         self.assertIn('id="chat"', html)
-        for asset in ("/style.css", "/sessions.js", "/chat.js"):
+        self.assertIn('id="overview"', html)
+        for asset in ("/style.css", "/sessions.js", "/filters.js", "/overview.js", "/chat.js"):
             with urllib.request.urlopen(f"{base}{asset}", timeout=10) as r:
                 self.assertEqual(r.status, 200)
 
